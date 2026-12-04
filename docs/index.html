@@ -12,10 +12,32 @@
  #status{margin:14px 0;min-height:1.4em}.err{color:#e5484d}
  canvas{width:100%;height:220px;background:#1b1b1b;border-radius:8px}
  details{margin-top:24px}.hand{margin-right:14px}
+ select{font:inherit;padding:10px;border-radius:10px;border:1px solid #888}
+ .opts label[hidden]{display:none}
+ .opts{display:flex;flex-wrap:wrap;gap:8px 16px;margin:6px 0}.opts label{display:flex;flex-direction:column;font-size:14px;gap:4px}
 </style></head><body>
 <h2>MIDI Maker</h2>
 <p>Paste a YouTube or Instagram piano link and get a MIDI file with the right and left hands on separate tracks. Then practise it with falling notes in the <a href="player.html">player</a>.</p>
 <input id="url" type="url" inputmode="url" placeholder="YouTube or Instagram link" autocapitalize="off">
+<div class="opts">
+  <label>Make
+    <select id="opt-mode">
+      <option value="transcribe">Transcription (the notes played)</option>
+      <option value="cover">Piano cover (AI arrangement, for songs without piano)</option>
+    </select></label>
+  <label id="wrap-source">Listen to
+    <select id="opt-source">
+      <option value="mix">Everything but vocals and drums</option>
+      <option value="piano">Piano only</option>
+    </select></label>
+  <label id="wrap-composer" hidden>Cover style
+    <select id="opt-composer"></select></label>
+  <label>Split hands with
+    <select id="opt-hands">
+      <option value="ml">Learned model</option>
+      <option value="beam">Classic rules</option>
+    </select></label>
+</div>
 <button class="primary" id="go">Make MIDI</button>
 <div id="status"></div>
 <div id="result" hidden>
@@ -49,6 +71,13 @@ if(q.get('mode')){localStorage.mode=q.get('mode')}
 if(q.get('backend')||q.get('key')||q.get('mode'))history.replaceState(null,'',location.pathname)
 $('backend').value=localStorage.backend||'';$('key').value=localStorage.key||'';$('mode').value=localStorage.mode||'jobs';
 if(!localStorage.backend)$('settings').open=true;
+for(let i=1;i<=21;i++)$('opt-composer').add(new Option('Style '+i,'composer'+i));
+const OPTS=['mode','source','composer','hands'];
+for(const k of OPTS){const el=$('opt-'+k);if(localStorage['opt_'+k])el.value=localStorage['opt_'+k];
+  el.onchange=()=>{localStorage['opt_'+k]=el.value;showOpts()}}
+function showOpts(){const c=$('opt-mode').value==='cover';$('wrap-source').hidden=c;$('wrap-composer').hidden=!c}
+showOpts();
+const opts=()=>Object.fromEntries(OPTS.map(k=>[k,$('opt-'+k).value]));
 $('save').onclick=()=>{localStorage.backend=$('backend').value.trim().replace(/\/$/,'');localStorage.key=$('key').value.trim();localStorage.mode=$('mode').value;say('Saved.')};
 const say=(t,err)=>{$('status').textContent=t;$('status').className=err?'err':''};
 const api=(p,o={})=>fetch(localStorage.backend.replace(/\/$/,'')+p+(p.includes('?')?'&':'?')+'key='+encodeURIComponent(localStorage.key||''),o);
@@ -61,7 +90,7 @@ $('go').onclick=async()=>{
     let blob;
     if((localStorage.mode||'jobs')==='stream'){
       const r=await fetch(localStorage.backend.replace(/\/$/,'')+'/api/convert',{method:'POST',
-        headers:{'Content-Type':'application/json','X-Key':localStorage.key||''},body:JSON.stringify({url:$('url').value})});
+        headers:{'Content-Type':'application/json','X-Key':localStorage.key||''},body:JSON.stringify({url:$('url').value,...opts()})});
       if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));
       const rd=r.body.getReader(),dec=new TextDecoder();let buf='',midi=null;
       for(;;){
@@ -78,7 +107,7 @@ $('go').onclick=async()=>{
       if(!midi)throw Error('The connection ended before the MIDI was ready. Try again.');
       blob=new Blob([Uint8Array.from(atob(midi),c=>c.charCodeAt(0))],{type:'audio/midi'});
     }else{
-      const r=await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('url').value})});
+      const r=await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('url').value,...opts()})});
       const j=await r.json();if(!r.ok)throw Error(j.error||r.status);
       for(;;){
         await new Promise(r=>setTimeout(r,2500));

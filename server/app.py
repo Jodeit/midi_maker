@@ -6,7 +6,8 @@ from urllib.parse import urlparse
 from flask import Flask, Response, jsonify, request, send_file, stream_with_context
 
 import models  # noqa: F401  (also enables OS certificate trust)
-from pipeline import make_midi
+from pipeline import HANDS, MODES, SOURCES, make_midi
+from cover import COMPOSERS
 
 KEY = os.environ.get("MIDI_MAKER_KEY") or secrets.token_urlsafe(12)
 ROOT = Path(__file__).resolve().parent.parent
@@ -89,26 +90,33 @@ def create():
         put_status(jid, status="queued", step="Queued", error=None)
         boto3.client("lambda").invoke(
             FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
-            Payload=json.dumps({"job": jid, "url": url, "key": KEY}).encode())
+            Payload=json.dumps({"job": jid, "url": url, "key": KEY, "options": options(data)}).encode())
         return jsonify(id=jid)
     JOBS[jid] = {"status": "queued", "step": "Queued", "error": None}
-    threading.Thread(target=work, args=(jid, url), daemon=True).start()
+    threading.Thread(target=work, args=(jid, url, options(data)), daemon=True).start()
     return jsonify(id=jid)
 
 
-def work(jid, url):
+def work(jid, url, opts):
     job = JOBS[jid]
     with LOCK:
         try:
             job.update(status="running")
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s))
+                             progress=lambda s: job.update(step=s), **opts)
             job.update(status="done", step="Done", file=str(path))
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
             for p in (JOBS_DIR / jid).glob("*.wav"):
                 p.unlink(missing_ok=True)
+
+
+def options(data):
+    """Pipeline options from a request body; unknown values fall back to the defaults."""
+    pick = lambda k, allowed: data.get(k) if data.get(k) in allowed else allowed[0]
+    return {"mode": pick("mode", MODES), "source": pick("source", SOURCES),
+            "hands": pick("hands", HANDS), "composer": pick("composer", COMPOSERS)}
 
 
 def check_url(url):
@@ -125,7 +133,9 @@ def convert():
     """
     if request.method == "OPTIONS":
         return "", 204
-    url = ((request.get_json(silent=True) or {}).get("url") or "").strip()
+    data = request.get_json(silent=True) or {}
+    url = (data.get("url") or "").strip()
+    opts = options(data)
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     events = queue.Queue()
@@ -135,7 +145,7 @@ def convert():
         with LOCK:
             try:
                 path = make_midi(url, JOBS_DIR / jid, log=print,
-                                 progress=lambda s: events.put({"step": s}))
+                                 progress=lambda s: events.put({"step": s}), **opts)
                 events.put({"done": True, "midi": base64.b64encode(Path(path).read_bytes()).decode()})
             except Exception as e:
                 events.put({"error": str(e)})
@@ -171,7 +181,8 @@ def events():
     try:
         put_status(jid, status="running", step="Starting", error=None)
         path = make_midi(url, JOBS_DIR / jid, log=print,
-                         progress=lambda st: put_status(jid, status="running", step=st, error=None))
+                         progress=lambda st: put_status(jid, status="running", step=st, error=None),
+                         **options(data.get("options") or {}))
         s3().upload_file(str(path), BUCKET, f"jobs/{jid}/output.mid")
         put_status(jid, status="done", step="Done", error=None)
     except Exception as e:
