@@ -35,7 +35,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None,
     workdir.mkdir(parents=True, exist_ok=True)
 
     progress("Downloading audio")
-    cmd = ["yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
+    cmd = [tool("yt-dlp"), "--no-playlist", "-x", "--audio-format", "wav",
            "-o", str(workdir / "audio.%(ext)s")]
     cookies = os.environ.get("YTDLP_COOKIES")  # optional: Netscape cookies.txt contents (hosted setups)
     if cookies:
@@ -103,6 +103,12 @@ def split(notes, tempo, hands, log):
         except Exception as e:  # missing package/weights: keep working with the heuristic
             log(f"Learned hand splitter unavailable ({e}); using beam search")
     return split_hands(notes)
+
+
+def tool(name: str) -> str:
+    """Prefer the copy installed next to this Python (a venv's bin isn't always on PATH)."""
+    local = Path(sys.executable).parent / name
+    return str(local) if local.exists() else (shutil.which(name) or name)
 
 
 def device() -> str:
