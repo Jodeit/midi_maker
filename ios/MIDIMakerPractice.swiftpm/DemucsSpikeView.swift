@@ -174,7 +174,7 @@ struct DemucsSpikeView: View {
         try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         let compiled = cacheDir.appendingPathComponent("\(engine.modelName).mlmodelc")
         if !fm.fileExists(atPath: compiled.path) {
-            guard let pkg = Bundle.module.url(forResource: engine.modelName, withExtension: "mlpackage", subdirectory: "Models") else {
+            guard let pkg = Bundle.main.url(forResource: engine.modelName, withExtension: "mlpackage", subdirectory: "Models") else {
                 throw NSError(domain: "Demucs", code: 2, userInfo: [NSLocalizedDescriptionKey:
                     "\(engine.modelName).mlpackage isn't in this build. Copy it into the app's Models folder and rebuild."])
             }

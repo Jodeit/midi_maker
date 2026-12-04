@@ -290,13 +290,7 @@ public final class DemucsSeparator {
                     vImageConvert_Planar16FtoPlanarF(&src, &d, 0)
                 }
             } else {
-                for i in 0..<count {
-                    var h = p[index(i)], f: Float = 0
-                    var src = vImage_Buffer(data: &h, height: 1, width: 1, rowBytes: 2)
-                    var d = vImage_Buffer(data: &f, height: 1, width: 1, rowBytes: 4)
-                    vImageConvert_Planar16FtoPlanarF(&src, &d, 0)
-                    out[i] = f
-                }
+                for i in 0..<count { out[i] = Float(Float16(bitPattern: p[index(i)])) }
             }
         default:
             let p = a.dataPointer.bindMemory(to: Float.self, capacity: count)
