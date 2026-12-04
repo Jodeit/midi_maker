@@ -11,3 +11,9 @@ torchaudio
 setuptools<81
 truststore
 boto3
+# piano cover mode (Pop2Piano)
+transformers>=4.40,<6
+essentia
+scipy
+# learned hand splitter, pinned to a reviewed commit
+piano-hand-assignment @ https://github.com/haveyouwantto/piano-hand-assignment/archive/c98d10952b0de6c3455d266df56891fa1c698aef.tar.gz

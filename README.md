@@ -14,6 +14,14 @@ Paste a YouTube or Instagram piano link, get a MIDI file with the **right hand**
 
 Pipeline: `yt-dlp` → [Demucs](https://github.com/facebookresearch/demucs) (removes vocals/drums) → [Transkun](https://github.com/Yujia-Yan/Transkun) V2 Aug (piano transcription; its weights download automatically on first use) → split by hand.
 
+Options on the page:
+
+- **Make: Transcription** (default) writes down the notes that are played. **Piano cover** instead runs [Pop2Piano](https://github.com/sweetcocoa/pop2piano) on the full mix and writes a playable piano arrangement, which works much better for songs with little or no piano. Pick one of 21 cover styles (the model's "composer" setting) and try a few.
+- **Listen to: Piano only** transcribes just Demucs' piano stem instead of everything but vocals and drums. Fewer stray guitar/synth notes when the song really has piano; quiet piano can come out thinner.
+- **Split hands with: Learned model** (default) uses [piano-hand-assignment](https://github.com/haveyouwantto/piano-hand-assignment), a small BiLSTM + Transformer pair trained on ~30k two-hand scores. **Classic rules** is the original beam search in `server/hands.py`, which is also used automatically if the model can't load.
+
+Model weights download on first use (Pop2Piano is a few hundred MB); the Docker images bake them in.
+
 The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in a small Python server on your own machine, reached through a free Cloudflare tunnel so an iPad can use it.
 
 ## Setup (once, on your Mac)
