@@ -16,6 +16,18 @@ Pipeline: `yt-dlp` → [Demucs](https://github.com/facebookresearch/demucs) (rem
 
 The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in a small Python server on your own machine, reached through a free Cloudflare tunnel so an iPad can use it.
 
+## Practice player
+
+`docs/player.html` is a falling-notes practice page that runs entirely in the browser (no server needed). After **Make MIDI**, tap **Practice** to open the new song in it, or open any file with **Open** / drag and drop:
+
+- **Files:** MIDI (`.mid`), MusicXML (`.musicxml`, `.xml`, `.mxl`; repeats and first/second endings are unrolled) and ABC (`.abc`). For LilyPond, add a `\midi {}` block, run `lilypond`, and open the `.mid` it writes.
+- **Hands:** tracks named Right/Left (as MIDI Maker writes them), a grand staff's upper/lower staff, or otherwise lowest track = left hand. Each hand can be *I play*, *Computer* or *Hide*.
+- **Practice:** *Wait for me* stops at each of your notes until you play it; speed 25–150%; A–B loop (press **Loop** at the start, again at the end); metronome and a one-bar count-in; bar lines with measure numbers; note names; light or dark theme.
+- **Input:** a USB/Bluetooth MIDI keyboard via Web MIDI (Chrome, Edge, Firefox on desktop/Android; **not Safari or iPad**), tapping the on-screen keys, or the computer keys `A W S E D F T G Y H U J K` for C4–C5.
+- Load a file by URL with `player.html?midi=<url>` (the host must allow CORS).
+
+Engine tests: `node tests/player-engine.test.mjs`.
+
 ## Setup (once, on your Mac)
 
 ```bash

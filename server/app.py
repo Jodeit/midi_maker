@@ -49,7 +49,7 @@ def get_status(jid):
 @app.before_request
 def auth():
     # /events carries the key in its JSON body (the Lambda adapter forwards async invokes there)
-    if request.method == "OPTIONS" or request.path in ("/", "/events"):
+    if request.method == "OPTIONS" or request.path in ("/", "/events", "/player.html") or request.path.startswith("/player/"):
         return
     if (request.headers.get("X-Key") or request.args.get("key")) != KEY:
         return jsonify(error="bad key"), 401
@@ -59,6 +59,20 @@ def auth():
 def root():
     # same-Wi-Fi mode: serve the page from here so no tunnel or https is needed
     return send_file(DOCS / "index.html")
+
+
+@app.route("/player.html")
+def player_page():
+    return send_file(DOCS / "player.html")
+
+
+@app.route("/player/<name>")
+def player_asset(name):
+    # flat folder of ES modules; refuse anything that isn't a plain file name in it
+    path = DOCS / "player" / name
+    if not re.fullmatch(r"[a-z0-9-]+\.js", name) or not path.is_file():
+        return jsonify(error="not found"), 404
+    return send_file(path, mimetype="text/javascript")
 
 
 @app.route("/api/jobs", methods=["POST", "OPTIONS"])

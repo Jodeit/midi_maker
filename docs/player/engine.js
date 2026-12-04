@@ -1,0 +1,109 @@
+// Practice engine: song clock, computer-played hands, wait mode, hit/miss judging, loop.
+// No DOM here, so it can be tested on its own.
+
+export class Engine {
+  constructor(score, { play, click = () => {} }) {
+    this.play = play;          // (pitch, durationSec, velocity) -> sound for computer-played notes
+    this.click = click;        // (downbeat) -> metronome tick
+    this.metronome = false;
+    this.countIn = true;       // one bar of clicks before the first note
+    this.hands = { R: 'you', L: 'you' }; // 'you' | 'auto' | 'hide'
+    this.speed = 1;
+    this.wait = true;          // stop at each of your notes until you play it
+    this.window = 0.18;        // seconds (wall clock) a press may be early or late
+    this.loop = null;          // { a, b } in song seconds
+    this.load(score);
+  }
+  load(score) {
+    this.score = score;
+    const b = score.bars || [];
+    this.barLen = b.length > 1 ? Math.min(4, Math.max(1, b[1].t - b[0].t)) : 2;
+    const first = (score.beats || []).filter((x) => x.t < (b[1]?.t ?? 2) - 1e-6);
+    const step = first.length ? this.barLen / first.length : 0.5;
+    this.countBeats = first.map((x, i) => ({ t: -this.barLen + i * step, down: i === 0, count: true }));
+    this.time = this.start;
+    this.playing = false;
+    this.waiting = false;
+    this.reset();
+  }
+  get start() { return this.countIn ? -this.barLen : -0.3; }
+  reset(from = -Infinity) {
+    for (const n of this.score.notes) if (n.t >= from - 1e-6) { n.hit = false; n.miss = false; n.sounded = false; }
+    this.next = this.score.notes.findIndex((n) => n.t >= Math.max(from, this.time) - 1e-6);
+    if (this.next < 0) this.next = this.score.notes.length;
+    this.beats = [...this.countBeats, ...(this.score.beats || [])];
+    this.bi = this.beats.findIndex((b) => b.t >= this.time - 1e-6);
+    if (this.bi < 0) this.bi = this.beats.length;
+  }
+  get stats() {
+    let hit = 0, miss = 0;
+    for (const n of this.score.notes) { if (n.hit) hit++; else if (n.miss) miss++; }
+    return { hit, miss, acc: hit + miss ? Math.round((100 * hit) / (hit + miss)) : null };
+  }
+  mine(n) { return this.hands[n.hand] === 'you'; }
+  seek(t) {
+    this.time = Math.max(this.start, Math.min(t, this.score.duration));
+    this.waiting = false;
+    this.reset(this.time);
+  }
+
+  /** Advance by dt wall-clock seconds. */
+  tick(dt) {
+    if (!this.playing) return;
+    const notes = this.score.notes;
+    const win = this.window * this.speed;
+    let target = this.time + dt * this.speed;
+
+    if (this.wait) {
+      // the first chord of yours that is due and not yet played holds the clock
+      const due = notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win && n.t <= target);
+      if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t <= target)) {
+        target = Math.max(this.time, due.t);
+        this.waiting = true;
+      } else this.waiting = false;
+    }
+
+    // sound computer-played notes the clock passes
+    while (this.next < notes.length && notes[this.next].t <= target) {
+      const n = notes[this.next++];
+      if (this.hands[n.hand] === 'auto' && !n.sounded) { n.sounded = true; this.play(n.p, n.d / this.speed, n.v); }
+    }
+    // without wait mode, your notes that went by unplayed count as misses
+    if (!this.wait) for (const n of notes) {
+      if (n.t > target - win) break;
+      if (this.mine(n) && !n.hit && !n.miss) n.miss = true;
+    }
+    // metronome (always during the count-in)
+    while (this.bi < this.beats.length && this.beats[this.bi].t <= target) {
+      const b = this.beats[this.bi++];
+      if (b.t >= this.time - 1e-6 && (this.metronome || (b.count && this.countIn))) this.click(b.down);
+    }
+    this.time = target;
+
+    if (this.loop && this.time >= this.loop.b) { this.seek(this.loop.a); this.time = this.loop.a; }
+    else if (this.time >= this.score.duration + 0.5) { this.playing = false; this.waiting = false; }
+  }
+
+  /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
+  press(p) {
+    const win = this.window * this.speed + (this.waiting ? 0.05 : 0);
+    let best = null;
+    for (const n of this.score.notes) {
+      if (n.t > this.time + win) break;
+      if (n.p !== p || !this.mine(n) || n.hit || n.miss || n.t < this.time - win) continue;
+      if (!best || Math.abs(n.t - this.time) < Math.abs(best.t - this.time)) best = n;
+    }
+    if (best) { best.hit = true; return 'hit'; }
+    return 'miss';
+  }
+
+  /** Notes sounding now (for lighting keys): pitch -> hand. */
+  active() {
+    const m = new Map();
+    for (const n of this.score.notes) {
+      if (n.t > this.time) break;
+      if (n.t + n.d > this.time && this.hands[n.hand] !== 'hide') m.set(n.p, n.hand);
+    }
+    return m;
+  }
+}
