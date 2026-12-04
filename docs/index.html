@@ -14,12 +14,13 @@
  details{margin-top:24px}.hand{margin-right:14px}
 </style></head><body>
 <h2>MIDI Maker</h2>
-<p>Paste a YouTube or Instagram piano link and get a MIDI file with the right and left hands on separate tracks.</p>
+<p>Paste a YouTube or Instagram piano link and get a MIDI file with the right and left hands on separate tracks. Then practise it with falling notes in the <a href="player.html">player</a>.</p>
 <input id="url" type="url" inputmode="url" placeholder="YouTube or Instagram link" autocapitalize="off">
 <button class="primary" id="go">Make MIDI</button>
 <div id="status"></div>
 <div id="result" hidden>
   <a id="dl"><button class="primary">Download MIDI</button></a>
+  <a id="practice" href="player.html?from=last"><button>🎹 Practice</button></a>
   <button id="play">▶ Preview</button><button id="stop">■ Stop</button>
   <label class="hand"><input type="checkbox" id="rh" checked style="width:auto"> Right</label>
   <label class="hand"><input type="checkbox" id="lh" checked style="width:auto"> Left</label>
@@ -89,10 +90,18 @@ $('go').onclick=async()=>{
       blob=await (await api('/api/jobs/'+j.id+'/midi')).blob();
     }
     $('dl').href=URL.createObjectURL(blob);$('dl').download='two_hands.mid';
+    remember(blob);
     await load(blob);$('result').hidden=false;say('Done.');
   }catch(e){say('Error: '+e.message,1)}
 };
 
+// hand the newest MIDI to the practice player (player.html?from=last)
+async function remember(blob){
+  try{const b=new Uint8Array(await blob.arrayBuffer());let s='';for(const x of b)s+=String.fromCharCode(x);
+    localStorage['midimaker.last']=btoa(s);
+    let name='two_hands.mid';try{const u=new URL($('url').value);name=(u.searchParams.get('v')||u.pathname.split('/').filter(Boolean).pop()||'two_hands')+'.mid'}catch{}
+    localStorage['midimaker.lastName']=name}catch(e){console.warn('could not keep MIDI for the player',e)}
+}
 // ---- preview ----
 let tracks=[],ctx=null,raf=0,total=1;
 async function load(blob){

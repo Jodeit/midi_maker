@@ -1,0 +1,34 @@
+import { buildScore } from './score.js';
+
+/** Standard MIDI file bytes -> score. Uses the @tonejs/midi global (loaded by player.html). */
+export function importMidi(bytes, title) {
+  const m = new window.Midi(bytes);
+  const tracks = m.tracks
+    .filter((t) => t.channel !== 9 && !t.instrument?.percussion)
+    .map((t) => ({
+      name: t.name || t.instrument?.name || '',
+      notes: t.notes.map((n) => ({ t: n.time, d: n.duration, p: n.midi, v: n.velocity })),
+    }));
+  const end = Math.max(1, ...tracks.flatMap((t) => t.notes.map((n) => n.t + n.d)));
+  return buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+}
+
+/** Bars and beats from the file's tempo and time-signature events. */
+function midiGrid(header, end) {
+  const ppq = header.ppq || 480;
+  const sigs = (header.timeSignatures || []).map((s) => ({ ticks: s.ticks, num: s.timeSignature[0], den: s.timeSignature[1] }));
+  if (!sigs.length || sigs[0].ticks > 0) sigs.unshift({ ticks: 0, num: 4, den: 4 });
+  const bars = [], beats = [];
+  let tick = 0, si = 0, inBar = 0, n = 1;
+  for (let guard = 0; guard < 200000; guard++) {
+    while (si + 1 < sigs.length && sigs[si + 1].ticks <= tick + 1e-6) { si++; inBar = 0; }
+    const { num, den } = sigs[si];
+    const t = header.ticksToSeconds(tick);
+    if (t > end + 0.01) break;
+    beats.push({ t, down: inBar === 0 });
+    if (inBar === 0) bars.push({ t, n: n++ });
+    inBar = (inBar + 1) % num;
+    tick += (ppq * 4) / den;
+  }
+  return { bars, beats };
+}

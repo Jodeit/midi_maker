@@ -1,0 +1,165 @@
+// Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
+import { isBlack, noteName } from './score.js';
+
+export const HAND_COLOR = { R: '#4fc3f7', L: '#ffb74d' };
+
+export const THEMES = {
+  dark: { bg: '#12141a', lane: '#161922', octave: '#252a36', bar: '#3a4152', beat: '#1c2029', num: '#6b7385',
+    hitLine: '#3a4152', white: '#f4f1ea', black: '#1d1f24', label: '#0d1016', keyName: '#8a8f99',
+    hand: HAND_COLOR, dim: { R: '#2a6f8f', L: '#94683a' }, miss: '#5b3138' },
+  light: { bg: '#fbf8f1', lane: '#f4f0e6', octave: '#e6dfcf', bar: '#d6ccb6', beat: '#efe9dc', num: '#a39a86',
+    hitLine: '#c9bfa8', white: '#fffdf8', black: '#26272b', label: '#ffffff', keyName: '#9a9384',
+    hand: { R: '#3f8fd2', L: '#e0843c' }, dim: { R: '#a9cbe8', L: '#efc39d' }, miss: '#e6b3b8' },
+};
+
+/** Key layout for pitches lo..hi (widened to whole octaves, at least 3). */
+export function layout(lo, hi, width) {
+  lo = Math.min(lo - 2, 60);
+  lo = Math.max(21, lo - (lo % 12)); // a little room, then down to a C
+  hi = Math.min(108, Math.max(hi + 2, lo + 35));
+  hi = Math.min(108, hi + ((11 - (hi % 12)) % 12)); // up to a B
+  const whites = [];
+  for (let p = lo; p <= hi; p++) if (!isBlack(p)) whites.push(p);
+  const ww = width / whites.length;
+  const keys = new Map();
+  whites.forEach((p, i) => keys.set(p, { x: i * ww, w: ww, black: false }));
+  for (let p = lo; p <= hi; p++) {
+    if (!isBlack(p)) continue;
+    const left = keys.get(p - 1);
+    if (left) keys.set(p, { x: left.x + ww * 0.68, w: ww * 0.64, black: true });
+  }
+  return { lo, hi, keys, ww };
+}
+
+/**
+ * Draw one frame.
+ * view = { score, time, lookahead, lay, keyH, hands, pressed: Map(p -> 'hit'|'miss'|'free'),
+ *          active: Map(p -> hand), loop, labels, waiting }
+ */
+export function draw(g, W, H, v) {
+  const { lay, keyH } = v;
+  const T = v.theme || THEMES.dark;
+  const rollH = H - keyH;
+  g.fillStyle = T.bg;
+  g.fillRect(0, 0, W, H);
+
+  // octave guide lines at each C, plus a faint lane behind black keys
+  for (const [p, k] of lay.keys) {
+    if (k.black) { g.fillStyle = T.lane; g.fillRect(k.x, 0, k.w, rollH); }
+    if (p % 12 === 0) { g.fillStyle = T.octave; g.fillRect(k.x, 0, 1, rollH); }
+  }
+
+  const pxPerSec = rollH / v.lookahead;
+  const yOf = (t) => rollH - (t - v.time) * pxPerSec;
+
+  // beat and bar lines with measure numbers
+  g.textAlign = 'left';
+  g.font = '12px system-ui, sans-serif';
+  for (const b of v.score.beats || []) {
+    if (b.t < v.time - 0.05) continue;
+    if (b.t > v.time + v.lookahead) break;
+    if (!b.down) { g.fillStyle = T.beat; g.fillRect(0, yOf(b.t), W, 1); }
+  }
+  for (const b of v.score.bars || []) {
+    if (b.t < v.time - 0.05) continue;
+    if (b.t > v.time + v.lookahead) break;
+    g.fillStyle = T.bar; g.fillRect(0, yOf(b.t), W, 1);
+  }
+
+  // loop region
+  if (v.loop) {
+    const ya = yOf(v.loop.a), yb = yOf(v.loop.b);
+    g.fillStyle = 'rgba(160,140,255,0.07)';
+    g.fillRect(0, Math.max(0, yb), W, Math.min(rollH, ya) - Math.max(0, yb));
+    g.fillStyle = 'rgba(160,140,255,0.6)';
+    if (yb > 0 && yb < rollH) g.fillRect(0, yb, W, 2);
+    if (ya > 0 && ya < rollH) g.fillRect(0, ya, W, 2);
+  }
+
+  // notes (white-key lanes first so black-key notes sit on top)
+  g.font = `600 ${Math.max(9, Math.min(13, lay.ww * 0.45))}px system-ui, sans-serif`;
+  g.textAlign = 'center';
+  for (const pass of [false, true]) {
+    for (const n of v.score.notes) {
+      if (n.t > v.time + v.lookahead) break;
+      if (n.t + n.d < v.time - 0.05) continue;
+      const mode = v.hands[n.hand];
+      if (mode === 'hide') continue;
+      const k = lay.keys.get(n.p);
+      if (!k || k.black !== pass) continue;
+      const y1 = yOf(n.t), y0 = yOf(n.t + n.d);
+      const top = Math.max(-4, y0), bot = Math.min(rollH, y1);
+      if (bot <= top) continue;
+      const pad = k.black ? 1 : 2;
+      g.fillStyle = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
+      roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(6, k.w / 3));
+      g.fill();
+      if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
+      if (v.labels && bot - top > 16 && k.w > 12) {
+        g.fillStyle = T.label;
+        g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, bot - 5);
+      }
+    }
+  }
+
+  // measure numbers on top of everything in the roll
+  g.textAlign = 'left';
+  g.font = '600 12px system-ui, sans-serif';
+  for (const b of v.score.bars || []) {
+    if (b.t < v.time - 0.05) continue;
+    if (b.t > v.time + v.lookahead) break;
+    const y = yOf(b.t), label = String(b.n), w = g.measureText(label).width + 8;
+    if (y < 16 || y > rollH - 4) continue;
+    g.fillStyle = T.bg; g.globalAlpha = 0.85; g.fillRect(2, y - 16, w, 15); g.globalAlpha = 1;
+    g.fillStyle = T.num; g.fillText(label, 6, y - 4);
+  }
+
+  // hit line
+  g.fillStyle = v.waiting ? '#f5b84f' : T.hitLine;
+  g.fillRect(0, rollH - 2, W, 3);
+
+  // keyboard
+  const lit = (p) => {
+    const pr = v.pressed.get(p);
+    if (pr === 'hit') return '#7ee2a8';
+    if (pr === 'miss') return '#ef6b73';
+    if (pr === 'free') return '#c9cfdb';
+    const h = v.active.get(p);
+    return h ? T.hand[h] : null;
+  };
+  for (const [p, k] of lay.keys) {
+    if (k.black) continue;
+    g.fillStyle = lit(p) || T.white;
+    g.fillRect(k.x + 0.5, rollH + 1, k.w - 1, keyH - 1);
+    if (p % 12 === 0) {
+      g.fillStyle = T.keyName;
+      g.font = `${Math.max(8, Math.min(11, k.w * 0.4))}px system-ui, sans-serif`;
+      g.fillText(noteName(p), k.x + k.w / 2, H - 6);
+    }
+  }
+  for (const [p, k] of lay.keys) {
+    if (!k.black) continue;
+    g.fillStyle = lit(p) || T.black;
+    roundRect(g, k.x, rollH + 1, k.w, keyH * 0.62, 2);
+    g.fill();
+  }
+}
+
+/** Which key is under canvas point (x, y)? Black keys win where they overlap. */
+export function keyAt(lay, keyH, H, x, y) {
+  const rollH = H - keyH;
+  if (y < rollH) return null;
+  let white = null;
+  for (const [p, k] of lay.keys) {
+    if (x < k.x || x > k.x + k.w) continue;
+    if (k.black && y < rollH + keyH * 0.62) return p;
+    if (!k.black) white = p;
+  }
+  return white;
+}
+
+function roundRect(g, x, y, w, h, r) {
+  g.beginPath();
+  if (g.roundRect) g.roundRect(x, y, w, h, r);
+  else g.rect(x, y, w, h);
+}

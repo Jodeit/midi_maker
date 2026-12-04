@@ -1,0 +1,85 @@
+import AVFoundation
+import SwiftUI
+
+/// Where the player lives. Change it in the app's settings sheet (gear button) to point at
+/// your Mac (http://<mac>.local:8000/player.html) or a fork's GitHub Pages site.
+let defaultPlayerURL = "https://jodeit.github.io/midi_maker/player.html"
+
+@main
+struct PracticeApp: App {
+    init() {
+        // Play through the speaker even with the silent switch on, like any music app.
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? AVAudioSession.sharedInstance().setActive(true)
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+        }
+    }
+}
+
+struct ContentView: View {
+    @AppStorage("playerURL") private var playerURL = defaultPlayerURL
+    @State private var showSettings = false
+    @State private var showBluetooth = false
+    @State private var reloadToken = UUID()
+
+    var body: some View {
+        PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
+                      reloadToken: reloadToken,
+                      onBluetoothRequest: { showBluetooth = true })
+            .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .bottomTrailing) {
+                Button { showSettings = true } label: {
+                    Image(systemName: "gearshape.fill")
+                        .padding(10)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .padding(10)
+                .opacity(0.6)
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView(playerURL: $playerURL,
+                             onBluetooth: { showSettings = false; showBluetooth = true },
+                             onReload: { reloadToken = UUID(); showSettings = false })
+            }
+            .sheet(isPresented: $showBluetooth) {
+                BluetoothMIDIView()
+            }
+    }
+}
+
+struct SettingsView: View {
+    @Binding var playerURL: String
+    var onBluetooth: () -> Void
+    var onReload: () -> Void
+    @State private var draft = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("MIDI keyboard") {
+                    Text("USB keyboards work as soon as they are plugged in. Bluetooth keyboards need pairing once.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Pair a Bluetooth MIDI keyboard", action: onBluetooth)
+                }
+                Section("Player address") {
+                    TextField(defaultPlayerURL, text: $draft)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Use this address") {
+                        playerURL = draft.trimmingCharacters(in: .whitespaces).isEmpty ? defaultPlayerURL : draft
+                        onReload()
+                    }
+                    Button("Reset to default") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
+                    Button("Reload page", action: onReload)
+                }
+            }
+            .navigationTitle("Settings")
+            .onAppear { draft = playerURL }
+        }
+    }
+}
