@@ -1,7 +1,7 @@
 import { importMidi } from './import-midi.js';
 import { importMusicXml, importMxl } from './import-musicxml.js';
 import { importAbc } from './import-abc.js';
-import { buildScore, barAt } from './score.js';
+import { buildScore, barAt, gridFromTempo } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
@@ -62,14 +62,26 @@ async function loadFromQuery() {
   show(demo());
 }
 
-/** A short two-hand exercise so the page is never empty. */
+/** A short two-hand exercise so the page is never empty: 8 bars of 4/4 at 100 bpm. */
 function demo() {
-  const R = [], L = [];
-  const mel = [64, 62, 60, 62, 64, 64, 64, 62, 62, 62, 64, 67, 67, 64, 62, 60, 62, 64, 64, 64, 64, 62, 62, 64, 62, 60];
-  mel.forEach((p, i) => R.push({ t: i * 0.5, d: 0.45, p, v: 0.75 }));
-  [48, 55, 52, 55, 48, 55, 52, 55, 43, 50, 47, 50, 48, 55, 52, 55, 48, 55, 52, 55, 43, 50, 47, 50, 48, 48]
-    .forEach((p, i) => L.push({ t: i * 0.5, d: 0.45, p, v: 0.6 }));
-  return buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Warm-up (demo)');
+  const beat = 60 / 100;
+  const line = (pairs, v) => { // [pitch, beats] -> notes laid end to end
+    let t = 0;
+    return pairs.map(([p, b]) => { const n = { t: t * beat, d: b * beat * 0.92, p, v }; t += b; return n; });
+  };
+  const R = line([
+    [64, 1], [62, 1], [60, 1], [62, 1], [64, 1], [64, 1], [64, 2],
+    [62, 1], [62, 1], [62, 2], [64, 1], [67, 1], [67, 2],
+    [64, 1], [62, 1], [60, 1], [62, 1], [64, 1], [64, 1], [64, 1], [64, 1],
+    [62, 1], [62, 1], [64, 1], [62, 1], [60, 4],
+  ], 0.75);
+  const L = line([ // root then fifth, two per bar: C C G C | C C G C
+    [48, 2], [55, 2], [48, 2], [55, 2], [43, 2], [50, 2], [48, 2], [55, 2],
+    [48, 2], [55, 2], [48, 2], [55, 2], [43, 2], [50, 2], [48, 4],
+  ], 0.55);
+  const duration = 32 * beat;
+  return buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Warm-up (demo)',
+    gridFromTempo(100, 4, duration));
 }
 
 $('file').onchange = async (e) => {
