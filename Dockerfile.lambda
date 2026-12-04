@@ -13,12 +13,12 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 # Lambda's filesystem is read-only except /tmp, so bake the models in and keep caches in /tmp
-ENV TORCH_HOME=/opt/torch MIDI_MAKER_MODELS=/opt/models
+ENV TORCH_HOME=/opt/torch MIDI_MAKER_MODELS=/opt/models HF_HOME=/opt/hf
 RUN python -c "from demucs.pretrained import get_model; get_model('htdemucs_6s')"
 COPY . .
-RUN python server/models.py
+RUN python server/models.py && python server/hands_ml.py && python server/cover.py
 
-ENV HOME=/tmp NUMBA_CACHE_DIR=/tmp MPLCONFIGDIR=/tmp MIDI_MAKER_JOBS=/tmp/jobs \
+ENV HF_HUB_OFFLINE=1 HOME=/tmp NUMBA_CACHE_DIR=/tmp MPLCONFIGDIR=/tmp MIDI_MAKER_JOBS=/tmp/jobs \
     HOST=0.0.0.0 PORT=8080 AWS_LWA_PORT=8080 AWS_LWA_PASS_THROUGH_PATH=/events \
     AWS_LWA_READINESS_CHECK_PATH=/
 CMD ["python", "server/app.py"]

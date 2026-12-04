@@ -1,4 +1,5 @@
 import { buildScore } from './score.js';
+import { songIdFrom } from './edit.js';
 
 /** Standard MIDI file bytes -> score. Uses the @tonejs/midi global (loaded by player.html). */
 export function importMidi(bytes, title) {
@@ -10,7 +11,10 @@ export function importMidi(bytes, title) {
       notes: t.notes.map((n) => ({ t: n.time, d: n.duration, p: n.midi, v: n.velocity })),
     }));
   const end = Math.max(1, ...tracks.flatMap((t) => t.notes.map((n) => n.t + n.d)));
-  return buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+  const score = buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+  score.tempo = m.header.tempos?.[0]?.bpm || 120;
+  score.songId = songIdFrom(m.header.meta); // set when midi_maker's server made it: sections can be fixed
+  return score;
 }
 
 /** Bars and beats from the file's tempo and time-signature events. */

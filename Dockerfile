@@ -21,6 +21,8 @@ COPY --chown=user . .
 
 # bake the Transkun V2 Aug model (checksum-verified) into the image
 RUN python server/models.py
+# bake the hand-splitter and Pop2Piano models too
+RUN python server/hands_ml.py && python server/cover.py
 ENV HOST=0.0.0.0 PORT=7860
 EXPOSE 7860
 CMD ["python", "server/app.py"]

@@ -6,6 +6,7 @@ import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
+import { Fixer } from './fix.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
@@ -30,6 +31,7 @@ export async function openFile(name, bytes) {
 
 function show(score) {
   piano.stopAll();
+  fixer?.reset();
   if (!engine) engine = new Engine(score, { play: (p, d, v) => piano.play(p, d, v), click: (down) => piano.click(down) });
   else engine.load(score);
   applyControls();
@@ -39,6 +41,13 @@ function show(score) {
   resize();
   say('');
 }
+
+/** The notes changed (a section fix or undo): resize the keyboard and seek bar to fit. */
+function scoreChanged() {
+  $('seek').max = engine.score.duration.toFixed(2);
+  resize();
+}
+let fixer = null;
 
 async function loadBytes(name, bytes) {
   try { show(await openFile(name, bytes)); } catch (e) { say(e.message, 1); }
@@ -205,6 +214,7 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (engine && lay) {
     engine.tick(dt);
+    fixer?.tick();
     draw(g, W, H, {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, waiting: engine.waiting, theme: THEMES[theme],
@@ -224,6 +234,7 @@ function frame(now) {
 const fmt = (t) => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'); };
 
 applyControls();
+fixer = new Fixer({ engine: () => engine, piano, changed: scoreChanged, say });
 loadFromQuery();
 requestAnimationFrame(frame);
-window.__player = { get engine() { return engine; }, openFile, show };
+window.__player = { get engine() { return engine; }, get fixer() { return fixer; }, openFile, show };

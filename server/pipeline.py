@@ -1,4 +1,9 @@
-"""YouTube URL -> two-hand MIDI.  yt-dlp -> Demucs (drop vocals/drums) -> Transkun V2 Aug -> split by hand."""
+"""YouTube URL -> two-hand MIDI.
+
+Transcribe mode: yt-dlp -> Demucs (drop vocals/drums, or keep only the piano stem) -> Transkun V2 Aug.
+Cover mode:      yt-dlp -> Pop2Piano (writes a piano arrangement from the full mix).
+Then notes are split by hand, with the learned splitter by default and the beam search as fallback.
+"""
 import os, subprocess, sys, shutil
 from pathlib import Path
 
@@ -10,6 +15,9 @@ import models
 from hands import split_hands
 
 KEEP_STEMS = ["piano", "other", "guitar", "bass"]  # everything but vocals/drums
+MODES = ("transcribe", "cover")
+SOURCES = ("mix", "piano")   # transcribe everything but vocals/drums, or only Demucs' piano stem
+HANDS = ("ml", "beam")
 
 
 def run(cmd, log):
@@ -19,12 +27,16 @@ def run(cmd, log):
         raise RuntimeError((p.stderr or p.stdout)[-600:])
 
 
-def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Path:
+def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None,
+              mode="transcribe", source="mix", hands="ml", composer="composer1",
+              song_id=None) -> Path:
+    mode = mode if mode in MODES else "transcribe"
+    source = source if source in SOURCES else "mix"
+    hands = hands if hands in HANDS else "ml"
     workdir.mkdir(parents=True, exist_ok=True)
-    bindir = Path(sys.executable).parent
 
     progress("Downloading audio")
-    cmd = ["yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
+    cmd = [tool("yt-dlp"), "--no-playlist", "-x", "--audio-format", "wav",
            "-o", str(workdir / "audio.%(ext)s")]
     cookies = os.environ.get("YTDLP_COOKIES")  # optional: Netscape cookies.txt contents (hosted setups)
     if cookies:
@@ -34,36 +46,72 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     run(cmd + [url], log)
     wav = workdir / "audio.wav"
 
-    progress("Removing vocals")
+    if mode == "cover":
+        progress("Arranging piano cover")
+        from cover import cover_notes
+        notes = cover_notes(wav, composer=composer, log=log)
+        tempo_src = wav
+    else:
+        tempo_src = separate(wav, workdir, source, log, progress)
+        progress("Transcribing piano")
+        notes = transcribe(tempo_src, workdir, log)
+    if not notes:
+        raise RuntimeError("No notes were found in this audio")
+
+    progress("Splitting hands")
+    tempo = estimate_tempo(tempo_src)
+    right, left = split(notes, tempo, hands, log)
+    out = pretty_midi.PrettyMIDI(initial_tempo=tempo)
+    rh = pretty_midi.Instrument(0, name="Right Hand")
+    lh = pretty_midi.Instrument(0, name="Left Hand")
+    rh.notes = sorted(right, key=lambda n: n.start)
+    lh.notes = sorted(left, key=lambda n: n.start)
+    out.instruments += [rh, lh]
+    if song_id:  # lets the player ask this server to fix sections of the song later
+        out.text_events.append(pretty_midi.Text(f"midimaker-song:{song_id}", 0.0))
+    result = workdir / "output.mid"
+    out.write(str(result))
+    return result
+
+
+def separate(wav: Path, workdir: Path, source: str, log, progress) -> Path:
+    progress("Isolating piano" if source == "piano" else "Removing vocals")
     run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
     stems = workdir / "stems" / "htdemucs_6s" / "audio"
     mix, sr = None, None
-    for name in KEEP_STEMS:
+    for name in (["piano"] if source == "piano" else KEEP_STEMS):
         x, sr = sf.read(stems / f"{name}.wav")
         mix = x if mix is None else mix + x
     novocals = workdir / "novocals.wav"
     sf.write(novocals, mix, sr)
     shutil.rmtree(workdir / "stems", ignore_errors=True)
+    return novocals
 
-    progress("Transcribing piano")
+
+def transcribe(wav: Path, workdir: Path, log) -> list:
     raw = workdir / "raw.mid"
     weight, conf = models.ensure(log)
-    run([str(bindir / "transkun"), str(novocals), str(raw), "--weight", str(weight),
+    bindir = Path(sys.executable).parent
+    run([str(bindir / "transkun"), str(wav), str(raw), "--weight", str(weight),
          "--conf", str(conf), "--device", device()], log)
-
-    progress("Splitting hands")
     src = pretty_midi.PrettyMIDI(str(raw))
-    notes = sorted((n for i in src.instruments for n in i.notes), key=lambda n: n.start)
-    out = pretty_midi.PrettyMIDI(initial_tempo=estimate_tempo(novocals))
-    rh = pretty_midi.Instrument(0, name="Right Hand")
-    lh = pretty_midi.Instrument(0, name="Left Hand")
-    right, left = split_hands(notes)
-    rh.notes = sorted(right, key=lambda n: n.start)
-    lh.notes = sorted(left, key=lambda n: n.start)
-    out.instruments += [rh, lh]
-    result = workdir / "output.mid"
-    out.write(str(result))
-    return result
+    return [n for i in src.instruments for n in i.notes]
+
+
+def split(notes, tempo, hands, log):
+    if hands == "ml":
+        try:
+            from hands_ml import split_hands_ml
+            return split_hands_ml(notes, tempo, log)
+        except Exception as e:  # missing package/weights: keep working with the heuristic
+            log(f"Learned hand splitter unavailable ({e}); using beam search")
+    return split_hands(notes)
+
+
+def tool(name: str) -> str:
+    """Prefer the copy installed next to this Python (a venv's bin isn't always on PATH)."""
+    local = Path(sys.executable).parent / name
+    return str(local) if local.exists() else (shutil.which(name) or name)
 
 
 def device() -> str:
