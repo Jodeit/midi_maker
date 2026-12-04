@@ -35,7 +35,17 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 - Load a file by URL with `player.html?midi=<url>` (the host must allow CORS).
 - **iPad with a MIDI keyboard:** use the small app in [`ios/`](ios/README.md) (Swift Playgrounds, no Mac needed). It gives the player Web MIDI through CoreMIDI, for USB and Bluetooth keyboards.
 
-Engine tests: `node tests/player-engine.test.mjs`.
+### Fix a section
+
+When a part of the transcription is wrong, loop it (**Loop** at its start, again at its end) and tap **Fix section**. The server re-runs the models on just that stretch of the recording and offers versions to pick from:
+
+- **Clean-ups** of what you have now: drop stray notes, snap to the beat, thinner chords, and the hand split redone two ways.
+- **Re-runs**: Transkun on the band without vocals and drums, and on the piano stem alone.
+- **New takes**: three Pop2Piano covers in random styles. Tap Fix again for three more.
+
+Tap a version to put it in place, then **Listen** with the piano, the original recording, or both. **Use this** keeps it, **Undo** puts it back, and **Save** downloads the edited MIDI. The server keeps the audio of the last 30 songs in `songs/` (`MIDI_MAKER_SONGS`), so this needs the server that made the song, running on your Mac. It doesn't work on Lambda. MIDI made before this feature can't be fixed, because it doesn't record which song it came from.
+
+Tests: `node tests/player-engine.test.mjs`, `node tests/player-edit.test.mjs`, `python tests/test_sections.py`.
 
 ## Setup (once, on your Mac)
 

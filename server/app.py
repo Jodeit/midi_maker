@@ -8,10 +8,12 @@ from flask import Flask, Response, jsonify, request, send_file, stream_with_cont
 import models  # noqa: F401  (also enables OS certificate trust)
 from pipeline import HANDS, MODES, SOURCES, make_midi
 from cover import COMPOSERS
+import sections
 
 KEY = os.environ.get("MIDI_MAKER_KEY") or secrets.token_urlsafe(12)
 ROOT = Path(__file__).resolve().parent.parent
 JOBS_DIR = Path(os.environ.get("MIDI_MAKER_JOBS", ROOT / "jobs"))
+SONGS_DIR = Path(os.environ.get("MIDI_MAKER_SONGS", ROOT / "songs"))  # kept across restarts, for section fixes
 DOCS = ROOT / "docs"
 ALLOWED_HOSTS = ("youtube.com", "youtu.be", "instagram.com")
 JOBS: dict = {}
@@ -103,13 +105,24 @@ def work(jid, url, opts):
         try:
             job.update(status="running")
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s), **opts)
+                             progress=lambda s: job.update(step=s), song_id=jid, **opts)
+            remember_song(jid, JOBS_DIR / jid, path, opts)
             job.update(status="done", step="Done", file=str(path))
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
             for p in (JOBS_DIR / jid).glob("*.wav"):
                 p.unlink(missing_ok=True)
+
+
+def remember_song(jid, workdir, midi_path, opts):
+    """Keep the song's audio so the player can ask for fixes to parts of it later."""
+    try:
+        import pretty_midi
+        tempo = float(pretty_midi.PrettyMIDI(str(midi_path)).get_tempo_changes()[1][0])
+        sections.keep_song(SONGS_DIR, jid, workdir / "audio.wav", {**opts, "tempo": tempo})
+    except Exception as e:  # never fail the job over this
+        print(f"could not keep song {jid} for section fixes: {e}", flush=True)
 
 
 def options(data):
@@ -145,7 +158,10 @@ def convert():
         with LOCK:
             try:
                 path = make_midi(url, JOBS_DIR / jid, log=print,
-                                 progress=lambda s: events.put({"step": s}), **opts)
+                                 progress=lambda s: events.put({"step": s}),
+                                 song_id=None if ON_LAMBDA else jid, **opts)
+                if not ON_LAMBDA:
+                    remember_song(jid, JOBS_DIR / jid, path, opts)
                 events.put({"done": True, "midi": base64.b64encode(Path(path).read_bytes()).decode()})
             except Exception as e:
                 events.put({"error": str(e)})
@@ -220,9 +236,63 @@ def midi(jid):
     return send_file(j["file"], mimetype="audio/midi", as_attachment=True, download_name="two_hands.mid")
 
 
+def song_or_404(sid):
+    if ON_LAMBDA:
+        return None, (jsonify(error="Section fixes need the server on your Mac (run.sh), not Lambda"), 501)
+    if not JOB_ID.match(sid) or not (SONGS_DIR / sid / "meta.json").exists():
+        return None, (jsonify(error="This server no longer has that song's audio. Make the MIDI again to fix sections."), 404)
+    return sid, None
+
+
+@app.route("/api/songs/<sid>/fix", methods=["POST", "OPTIONS"])
+def fix_section(sid):
+    """Body: {start, end, notes: [{p,t,d,v,hand}] the player has in that range}. Returns candidates."""
+    if request.method == "OPTIONS":
+        return "", 204
+    sid, err = song_or_404(sid)
+    if err:
+        return err
+    data = request.get_json(silent=True) or {}
+    try:
+        a, b = float(data["start"]), float(data["end"])
+        notes = [{"p": int(n["p"]), "t": float(n["t"]), "d": float(n["d"]), "v": float(n.get("v", 0.7)),
+                  "hand": "L" if n.get("hand") == "L" else "R"} for n in data.get("notes", [])[:5000]]
+    except (KeyError, TypeError, ValueError):
+        return jsonify(error="bad request"), 400
+    if not (0 <= a < b):
+        return jsonify(error="Pick a section first"), 400
+    with LOCK:
+        try:
+            return jsonify(sections.fix(SONGS_DIR, sid, a, b, notes, log=print))
+        except ValueError as e:
+            return jsonify(error=str(e)), 400
+
+
+@app.route("/api/songs/<sid>/audio")
+def song_audio(sid):
+    """The original recording from start to end (mono, 22 kHz WAV), to compare against."""
+    sid, err = song_or_404(sid)
+    if err:
+        return err
+    try:
+        a = max(0.0, float(request.args.get("start", 0)))
+        b = float(request.args.get("end", a + 30))
+    except ValueError:
+        return jsonify(error="bad range"), 400
+    if not a < b <= a + 120:
+        return jsonify(error="bad range"), 400
+    import io, tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "clip.wav"
+        sections.clip(SONGS_DIR, sid, a, b, out, mono_sr=22050)
+        body = io.BytesIO(out.read_bytes())
+    return send_file(body, mimetype="audio/wav")
+
+
 if __name__ == "__main__":
     shutil.rmtree(JOBS_DIR, ignore_errors=True)
     JOBS_DIR.mkdir(parents=True)
+    SONGS_DIR.mkdir(parents=True, exist_ok=True)
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and not os.environ.get("MIDI_MAKER_KEY"):
         raise SystemExit("Set MIDI_MAKER_KEY on the Lambda function")
     port = int(os.environ.get("PORT", 8000))

@@ -36,5 +36,8 @@ export class Piano {
   up(p) { try { (this.held.get(p) || this.voice).triggerRelease(freq(p), this.Tone.now()); this.held.delete(p); } catch {} }
   stopAll() { try { this.sampler.releaseAll(); this.synth.releaseAll(); } catch {} this.held.clear(); }
   set volume(db) { this.out.volume.value = db; }
+  set muted(on) { this.out.mute = on; }
+  /** The Web Audio context Tone plays through (for the original-song clip). */
+  get context() { return this.Tone.getContext().rawContext; }
 }
 export { noteName };

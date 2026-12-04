@@ -35,6 +35,19 @@
  body.light .rh{color:#3f8fd2}body.light .lh{color:#e0843c}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
+ button:disabled{opacity:.45;cursor:default}
+ #fixPanel{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:min(760px,calc(100% - 24px));max-height:52%;display:flex;flex-direction:column;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:0 6px 24px #0006;z-index:2}
+ #fixPanel[hidden]{display:none}
+ .fx-head,.fx-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+ #fxStatus{color:var(--dim);flex:1}
+ #fxList{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:6px;overflow:auto}
+ .fx-c{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;padding:7px 9px}
+ .fx-c small{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+ .fx-c span{color:var(--dim);font-size:12px}
+ .fx-c.on{background:#3b3466;border-color:#7a6ff0}
+ body.light .fx-c.on{background:#e7e2fb}
+ #fxUse{background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:700}
+ body.light #fxUse{color:#fff}
  @media (max-width:700px){h1{max-width:100%;width:100%}}
 </style></head><body>
 <header>
@@ -47,6 +60,9 @@
     <button id="restart" title="Back to start (or loop start)">⏮</button>
     <button id="play" title="Play / pause (Space)">▶</button>
     <button id="loop" title="Press at the loop start, again at the end, again to clear (L)">Loop</button>
+    <button id="fix" title="Re-run the models on the looped part and pick a better version">Fix section</button>
+    <button id="undo" title="Undo the last section fix" hidden>Undo</button>
+    <button id="save" title="Download the edited MIDI" hidden>Save</button>
   </div>
   <div class="grp">
     <label><span class="rh">Right</span><select id="rh"><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select></label>
@@ -70,6 +86,17 @@
   <canvas id="stage"></canvas>
   <div id="msg"></div>
   <div id="waitNote" hidden>Waiting for you…</div>
+  <div id="fixPanel" hidden>
+    <div class="fx-head"><b id="fxTitle">Fix section</b><span id="fxStatus"></span><button id="fxClose" title="Cancel">✕</button></div>
+    <div id="fxList"></div>
+    <div class="fx-foot">
+      <button id="fxListen">▶ Listen</button>
+      <label>Hear <select id="fxHear"><option value="midi">Piano</option><option value="both">Piano + song</option><option value="song">Song only</option></select></label>
+      <span style="flex:1"></span>
+      <button id="fxCancel">Cancel</button>
+      <button id="fxUse">Use this</button>
+    </div>
+  </div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28/build/Midi.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>

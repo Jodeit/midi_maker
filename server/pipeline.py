@@ -28,7 +28,8 @@ def run(cmd, log):
 
 
 def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None,
-              mode="transcribe", source="mix", hands="ml", composer="composer1") -> Path:
+              mode="transcribe", source="mix", hands="ml", composer="composer1",
+              song_id=None) -> Path:
     mode = mode if mode in MODES else "transcribe"
     source = source if source in SOURCES else "mix"
     hands = hands if hands in HANDS else "ml"
@@ -66,6 +67,8 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None,
     rh.notes = sorted(right, key=lambda n: n.start)
     lh.notes = sorted(left, key=lambda n: n.start)
     out.instruments += [rh, lh]
+    if song_id:  # lets the player ask this server to fix sections of the song later
+        out.text_events.append(pretty_midi.Text(f"midimaker-song:{song_id}", 0.0))
     result = workdir / "output.mid"
     out.write(str(result))
     return result
