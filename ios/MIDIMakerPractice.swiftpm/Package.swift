@@ -1,0 +1,43 @@
+// swift-tools-version: 5.9
+
+// iPad/iPhone shell around the web practice player, adding what Safari lacks:
+// MIDI keyboards (USB and Bluetooth) through CoreMIDI. Open this folder in Swift Playgrounds
+// (iPad or Mac) or Xcode, pick your Apple ID team, and run it on the iPad.
+
+import PackageDescription
+import AppleProductTypes
+
+let package = Package(
+    name: "MIDI Maker Practice",
+    platforms: [
+        .iOS("17.0")
+    ],
+    products: [
+        .iOSApplication(
+            name: "MIDI Maker Practice",
+            targets: ["AppModule"],
+            bundleIdentifier: "io.github.jodeit.midimaker.practice",
+            displayVersion: "1.0",
+            bundleVersion: "1",
+            supportedDeviceFamilies: [
+                .pad,
+                .phone
+            ],
+            supportedInterfaceOrientations: [
+                .portrait,
+                .landscapeRight,
+                .landscapeLeft,
+                .portraitUpsideDown(.when(deviceFamilies: [.pad]))
+            ],
+            capabilities: [
+                .bluetoothAlways(purposeString: "Bluetooth lets you connect a wireless MIDI keyboard.")
+            ]
+        )
+    ],
+    targets: [
+        .executableTarget(
+            name: "AppModule",
+            path: "."
+        )
+    ]
+)

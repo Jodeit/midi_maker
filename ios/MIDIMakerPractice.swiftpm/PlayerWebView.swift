@@ -1,0 +1,106 @@
+import SwiftUI
+import WebKit
+
+/// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
+struct PlayerWebView: UIViewRepresentable {
+    let url: URL
+    let reloadToken: UUID
+    var onBluetoothRequest: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let scripts = config.userContentController
+        scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.add(context.coordinator, name: "midi")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.isInspectable = true // Safari > Develop on a Mac can debug the page
+        webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.allowsBackForwardNavigationGestures = true
+        context.coordinator.webView = webView
+        context.coordinator.loaded = (url, reloadToken)
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
+        context.coordinator.loaded = (url, reloadToken)
+        webView.load(URLRequest(url: url))
+    }
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
+        weak var webView: WKWebView?
+        var loaded: (URL, UUID)?
+        let bridge = MIDIBridge()
+        let onBluetoothRequest: () -> Void
+
+        init(onBluetoothRequest: @escaping () -> Void) {
+            self.onBluetoothRequest = onBluetoothRequest
+            super.init()
+            bridge.onSources = { [weak self] sources in
+                guard let data = try? JSONSerialization.data(withJSONObject: sources),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.sources(\(json))")
+            }
+            bridge.onMessage = { [weak self] source, bytes in
+                let list = bytes.map(String.init).joined(separator: ",")
+                self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.receive(\(source),[\(list)])")
+            }
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            switch message.body as? String {
+            case "start": bridge.start()
+            case "bluetooth": onBluetoothRequest()
+            default: break
+            }
+        }
+    }
+}
+
+/// Injected before the page's own scripts: a minimal navigator.requestMIDIAccess backed by the app.
+let webMIDIShim = """
+(() => {
+  if (navigator.requestMIDIAccess) return;
+  const inputs = new Map();
+  let access = null;
+  class NativeInput {
+    constructor(id, name) {
+      Object.assign(this, { id, name, manufacturer: '', type: 'input', state: 'connected', connection: 'open',
+        onmidimessage: null, _listeners: new Set() });
+    }
+    addEventListener(type, fn) { if (type === 'midimessage') this._listeners.add(fn); }
+    removeEventListener(type, fn) { this._listeners.delete(fn); }
+    open() { return Promise.resolve(this); }
+    close() { return Promise.resolve(this); }
+  }
+  window.__nativeMIDI = {
+    sources(list) {
+      const ids = new Set(list.map((s) => String(s.id)));
+      for (const id of [...inputs.keys()]) if (!ids.has(id)) inputs.delete(id);
+      for (const s of list) if (!inputs.has(String(s.id))) inputs.set(String(s.id), new NativeInput(String(s.id), s.name));
+      if (access && access.onstatechange) access.onstatechange({ port: null });
+    },
+    receive(id, bytes) {
+      const input = inputs.get(String(id));
+      if (!input) return;
+      const ev = { data: new Uint8Array(bytes), timeStamp: performance.now(), target: input };
+      if (input.onmidimessage) input.onmidimessage(ev);
+      input._listeners.forEach((fn) => fn(ev));
+    },
+    pairBluetooth() { window.webkit.messageHandlers.midi.postMessage('bluetooth'); },
+  };
+  navigator.requestMIDIAccess = () => {
+    access = access || { inputs, outputs: new Map(), sysexEnabled: false, onstatechange: null,
+      addEventListener() {}, removeEventListener() {} };
+    window.webkit.messageHandlers.midi.postMessage('start');
+    return Promise.resolve(access);
+  };
+})();
+"""

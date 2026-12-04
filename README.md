@@ -25,6 +25,7 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 - **Practice:** *Wait for me* stops at each of your notes until you play it; speed 25–150%; A–B loop (press **Loop** at the start, again at the end); metronome and a one-bar count-in; bar lines with measure numbers; note names; light or dark theme.
 - **Input:** a USB/Bluetooth MIDI keyboard via Web MIDI (Chrome, Edge, Firefox on desktop/Android; **not Safari or iPad**), tapping the on-screen keys, or the computer keys `A W S E D F T G Y H U J K` for C4–C5.
 - Load a file by URL with `player.html?midi=<url>` (the host must allow CORS).
+- **iPad with a MIDI keyboard:** use the small app in [`ios/`](ios/README.md) (Swift Playgrounds, no Mac needed). It gives the player Web MIDI through CoreMIDI, for USB and Bluetooth keyboards.
 
 Engine tests: `node tests/player-engine.test.mjs`.
 

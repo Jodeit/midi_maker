@@ -157,7 +157,14 @@ $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI 
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
-if (midi.supported) navigator.permissions?.query({ name: 'midi' }).then((s) => { if (s.state === 'granted') midi.connect(); }).catch(() => {});
+if (window.__nativeMIDI) {
+  // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
+  midi.onChange = (names) => {
+    $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'Pair Bluetooth keyboard';
+  };
+  midi.connect();
+  $('midiState').onclick = () => window.__nativeMIDI.pairBluetooth();
+} else if (midi.supported) navigator.permissions?.query({ name: 'midi' }).then((s) => { if (s.state === 'granted') midi.connect(); }).catch(() => {});
 
 const touches = new Map();
 canvas.addEventListener('pointerdown', (e) => {
