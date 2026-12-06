@@ -61,7 +61,7 @@ $('go').onclick=async()=>{
   $('result').hidden=true;stopPlayback();
   say('Starting…');
   try{
-    let blob;
+    let blob,j=null;
     if((localStorage.mode||'jobs')==='stream'){
       const r=await fetch(localStorage.backend.replace(/\/$/,'')+'/api/convert',{method:'POST',
         headers:{'Content-Type':'application/json','X-Key':localStorage.accessKey||''},body:JSON.stringify({url:$('url').value})});
@@ -82,7 +82,7 @@ $('go').onclick=async()=>{
       blob=new Blob([Uint8Array.from(atob(midi),c=>c.charCodeAt(0))],{type:'audio/midi'});
     }else{
       const r=await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('url').value})});
-      const j=await r.json();if(!r.ok)throw Error(j.error||r.status);
+      j=await r.json();if(!r.ok)throw Error(j.error||r.status);
       for(;;){
         await new Promise(r=>setTimeout(r,2500));
         const s=await (await api('/api/jobs/'+j.id)).json();
@@ -94,6 +94,9 @@ $('go').onclick=async()=>{
     }
     $('dl').href=URL.createObjectURL(blob);$('dl').download='two_hands.mid';
     remember(blob);
+    // the server keeps the vocals/band/song audio for this job; the player plays it along (stream mode has none)
+    if(j&&j.id)localStorage['midimaker.lastAudio']=localStorage.backend.replace(/\/$/,'')+'/api/jobs/'+j.id+'/audio/{track}?key='+encodeURIComponent(localStorage.accessKey||'');
+    else delete localStorage['midimaker.lastAudio'];
     await load(blob);$('result').hidden=false;say('Done.');
   }catch(e){say('Error: '+e.message,1)}
 };

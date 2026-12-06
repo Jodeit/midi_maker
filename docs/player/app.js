@@ -7,10 +7,13 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
+import { Backing, TRACKS } from './backing.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
+const backing = new Backing();
+let backingChoice = 'vocals'; // the backing the player last picked; used whenever a song has that track
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
@@ -35,6 +38,7 @@ function show(score) {
   score = simplify(score, +$('simplify').value);
   simpLabel(score);
   piano.stopAll();
+  backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
   if (!engine) engine = new Engine(score, { play: (p, d, v) => piano.play(p, d, v), click: (down) => piano.click(down) });
   else engine.load(score);
   applyControls();
@@ -53,7 +57,10 @@ async function loadFromQuery() {
   const q = new URLSearchParams(location.search);
   if (q.get('from') === 'last' && localStorage['midimaker.last']) {
     const b64 = localStorage['midimaker.last'];
-    return loadBytes(localStorage['midimaker.lastName'] || 'two_hands.mid', Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    await loadBytes(localStorage['midimaker.lastName'] || 'two_hands.mid', Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+    const tpl = localStorage['midimaker.lastAudio']; // set by the Make MIDI page when the server kept the stems
+    if (tpl) backing.set(Object.fromEntries(Object.keys(TRACKS).map((t) => [t, tpl.replace('{track}', t)])));
+    return;
   }
   if (q.get('midi') || q.get('file')) {
     const url = q.get('midi') || q.get('file');
@@ -136,18 +143,39 @@ function applyControls() {
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
+    backing: backingChoice, backVol: $('backVol').value,
   });
+  backing.volume = +$('backVol').value / 100;
 }
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme']) if (s[k] != null) $(k).checked = s[k];
+  if (s.backing) backingChoice = s.backing;
+  if (s.backVol != null) $('backVol').value = s.backVol;
 } catch {}
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
+
+// ---------- backing track (vocals etc., when the song came with them) ----------
+backing.onchange = () => {
+  const have = backing.tracks;
+  $('backingGrp').hidden = !have.length;
+  $('backing').replaceChildren(...['off', ...have].map((t) => new Option(t === 'off' ? 'Off' : TRACKS[t], t)));
+  const pick = have.includes(backingChoice) ? backingChoice : 'off';
+  $('backing').value = pick;
+  if (backing.choice !== pick) backing.select(pick);
+};
+$('backing').onchange = () => {
+  backingChoice = $('backing').value;
+  backing.select(backingChoice);
+  backing.unlock();
+  applyControls();
+};
 
 async function togglePlay() {
   if (!engine) return;
   await piano.start();
+  backing.unlock();
   if (engine.time >= engine.score.duration) engine.seek(engine.loop ? engine.loop.a : engine.start);
   engine.playing = !engine.playing;
   if (!engine.playing) piano.stopAll();
@@ -226,7 +254,8 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (engine && lay) {
-    engine.tick(dt);
+    engine.tick(backing.clock(engine, dt));
+    backing.follow(engine);
     draw(g, W, H, {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, waiting: engine.waiting, theme: THEMES[theme],
@@ -248,4 +277,5 @@ const fmt = (t) => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + Strin
 applyControls();
 loadFromQuery();
 requestAnimationFrame(frame);
-window.__player = { get engine() { return engine; }, openFile, show };
+window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show,
+  setBacking: (tracks) => backing.set(tracks) };

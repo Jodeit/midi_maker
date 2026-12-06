@@ -3,22 +3,25 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Song file -> Demucs (drop vocals + drums) -> Transkun -> hand split -> two-hand MIDI, all on the device.
+/// The vocals and band stems are kept too, so the player can play them along with the falling notes.
 struct MakeMIDIView: View {
-    var onOpen: (String, Data) -> Void
+    var onOpen: (Song) -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("fastModels") private var fastModels = false
     @AppStorage("source") private var source = "file"
     @AppStorage("backend") private var backend = ""
     @AppStorage("backendKey") private var backendKey = ""
     @State private var link = ""
+    @State private var recent: [URL] = []
     @State private var song: URL?
     @State private var showImporter = false
     @State private var running = false
     @State private var stage = ""
     @State private var progress = 0.0
     @State private var report = ""
-    @State private var result: (name: String, url: URL, data: Data)?
+    @State private var result: Song?
     @State private var error: String?
+    @State private var library: [Song] = []
 
     var body: some View {
         NavigationStack {
@@ -66,9 +69,28 @@ struct MakeMIDIView: View {
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 if let result {
-                    Section("Done") {
-                        Button("Practice it now") { onOpen(result.name, result.data); dismiss() }
-                        ShareLink(item: result.url) { Label("Save or share the MIDI file", systemImage: "square.and.arrow.up") }
+                    Section {
+                        Button("Practice it now") { onOpen(result); dismiss() }
+                        ShareLink(item: result.midiURL) { Label("Save or share the MIDI file", systemImage: "square.and.arrow.up") }
+                    } header: { Text("Done") } footer: {
+                        if !result.backing.isEmpty { Text("Pick Vocals, Band or Song next to Backing in the player to hear it along with the notes.") }
+                    }
+                }
+                if !recent.isEmpty {
+                    Section("Recent songs") {
+                        ForEach(recent, id: \.self) { url in
+                            HStack {
+                                Button(url.deletingPathExtension().lastPathComponent) {
+                                    if let data = try? Data(contentsOf: url) { onOpen(url.lastPathComponent, data); dismiss() }
+                                }
+                                Spacer()
+                                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                            }
+                        }
+                        .onDelete { idx in
+                            for i in idx { try? FileManager.default.removeItem(at: recent[i]) }
+                            loadRecent()
+                        }
                     }
                 }
                 if !report.isEmpty {
@@ -77,7 +99,30 @@ struct MakeMIDIView: View {
                         Button("Copy details") { UIPasteboard.general.string = report }
                     }
                 }
+                if !library.isEmpty {
+                    // each song opens with its backing tracks (vocals, band, song) when it has them
+                    Section("Recent songs") {
+                        ForEach(library) { song in
+                            HStack {
+                                Button { onOpen(song); dismiss() } label: {
+                                    HStack {
+                                        Text(song.title)
+                                        if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
+                                    }
+                                }
+                                .disabled(running)
+                                Spacer()
+                                ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
+                            }
+                        }
+                        .onDelete { idx in
+                            for i in idx { SongLibrary.delete(library[i]) }
+                            library = SongLibrary.all()
+                        }
+                    }
+                }
             }
+            .onAppear { library = SongLibrary.all() }
             .navigationTitle("Make MIDI from a song")
             .toolbar { Button("Close") { dismiss() }.disabled(running) }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { r in
@@ -91,6 +136,16 @@ struct MakeMIDIView: View {
             }
         }
         .interactiveDismissDisabled(running)
+        .onAppear(perform: loadRecent)
+        .onChange(of: result?.url) { loadRecent() }
+    }
+
+    /// MIDI files this screen has made, newest first (they live in the app's Documents folder).
+    private func loadRecent() {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        recent = files.filter { $0.pathExtension.lowercased() == "mid" }.sorted { date($0) > date($1) }
     }
 
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
@@ -108,15 +163,12 @@ struct MakeMIDIView: View {
         running = true; result = nil; error = nil; report = ""; progress = 0; stage = "Sending the link to your Mac"
         let url = link.trimmingCharacters(in: .whitespaces), base = backend, key = backendKey
         Task.detached(priority: .userInitiated) {
-            let r = await MacBackend.convert(link: url, backend: base, key: key) { s in Task { @MainActor in stage = s } }
+            let song = Song(midiURL: SongLibrary.url(for: MacBackend.fileName(for: url)))
+            let r = await MacBackend.convert(link: url, backend: base, key: key, into: song) { s in Task { @MainActor in stage = s } }
             await MainActor.run {
                 running = false
                 switch r {
-                case .success(let data):
-                    let name = MacBackend.fileName(for: url)
-                    let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
-                    try? data.write(to: file)
-                    result = (name, file, data); stage = "Done."
+                case .success(let song): result = song; stage = "Done."; library = SongLibrary.all()
                 case .failure(let e): error = e.localizedDescription; stage = ""
                 }
             }
@@ -135,7 +187,7 @@ struct MakeMIDIView: View {
                 running = false
                 UIApplication.shared.isIdleTimerDisabled = false
                 switch r {
-                case .success(let out): result = (out.name, out.url, out.data); report = out.report; stage = "Done."
+                case .success(let out): result = out.song; report = out.report; stage = "Done."; library = SongLibrary.all()
                 case .failure(let e): error = e.localizedDescription; stage = ""
                 }
             }
@@ -144,30 +196,40 @@ struct MakeMIDIView: View {
 }
 
 enum Pipeline {
-    struct Output { var name: String; var url: URL; var data: Data; var report: String }
+    struct Output { var song: Song; var report: String }
 
-    static func run(song: URL, fast: Bool, update: @escaping (String, Double) -> Void) async -> Result<Output, Error> {
+    static func run(song file: URL, fast: Bool, update: @escaping (String, Double) -> Void) async -> Result<Output, Error> {
         let peak = PeakMemory()
         let sampler = Task.detached { while !Task.isCancelled { peak.sample(); try? await Task.sleep(nanoseconds: 200_000_000) } }
         defer { sampler.cancel() }
         do {
             let t0 = CFAbsoluteTimeGetCurrent()
             update("Reading the song", 0)
-            let (l, r) = try AudioIO.load(song)
+            let (l, r) = try AudioIO.load(file)
             let songSec = Double(l.count) / 44_100
 
-            // 1. Demucs: keep bass, other, guitar, piano (server/pipeline.py KEEP_STEMS)
+            let song = Song(midiURL: SongLibrary.url(for: file.deletingPathExtension().lastPathComponent + ".mid"))
+
+            // 1. Demucs. Transkun hears bass, other, guitar, piano (server/pipeline.py KEEP_STEMS);
+            //    the player gets the vocals alone and the band without the piano as backing tracks.
             update("Removing vocals and drums", 0)
             var t = CFAbsoluteTimeGetCurrent()
-            var mixL = [Float](repeating: 0, count: l.count), mixR = mixL
+            let mixL: [Float], mixR: [Float]
             let demucsTiming: DemucsSeparator.Timing
             do {
                 let model = try await ModelStore.load(fast ? "HTDemucs6s_fp16" : "HTDemucs6s_fp32", units: fast ? .all : .cpuAndGPU)
-                let (stems, timing) = try DemucsSeparator(model: model).separate(left: l, right: r, keep: [1, 2, 4, 5]) {
+                // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
+                let (out, timing) = try DemucsSeparator(model: model).separate(
+                    left: l, right: r, groups: [[1, 2, 4, 5], [3], [0, 1, 2, 3, 4]]) {
                     update("Removing vocals and drums", $0)
                 }
-                for s in stems { for i in 0..<l.count { mixL[i] += s[0][i]; mixR[i] += s[1][i] } }
+                mixL = out[0][0]
+                mixR = out[0][1]
                 demucsTiming = timing
+                update("Saving vocals and backing tracks", 1)
+                try AudioIO.writeM4A(song.backingURL("vocals"), left: out[1][0], right: out[1][1])
+                try AudioIO.writeM4A(song.backingURL("band"), left: out[2][0], right: out[2][1])
+                try AudioIO.writeM4A(song.backingURL("song"), left: l, right: r)
             }
             let demucsSec = CFAbsoluteTimeGetCurrent() - t
 
@@ -187,10 +249,7 @@ enum Pipeline {
             // 3. Hands + MIDI
             update("Splitting hands", 1)
             let (rh, lh) = Hands.split(notes.filter { $0.pitch > 0 })
-            let data = MIDIFile.write(right: rh, left: lh)
-            let name = song.deletingPathExtension().lastPathComponent + ".mid"
-            let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
-            try data.write(to: url)
+            try MIDIFile.write(right: rh, left: lh).write(to: song.midiURL)
 
             let total = CFAbsoluteTimeGetCurrent() - t0
             let f = { (x: Double) in String(format: "%.1f", x) }
@@ -198,11 +257,11 @@ enum Pipeline {
             \(fast ? "Neural Engine fp16" : "fp32 (Demucs GPU, Transkun CPU)") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
             Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes
             Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)
-            Demucs \(f(demucsSec)) s (network \(f(demucsTiming.modelSeconds)), STFT \(f(demucsTiming.dspSeconds)))
+            Demucs + backing tracks \(f(demucsSec)) s (network \(f(demucsTiming.modelSeconds)), STFT \(f(demucsTiming.dspSeconds)))
             Transkun \(f(tkSec)) s (front end \(f(tkTiming.frontEnd)), network \(f(tkTiming.model)), decode \(f(tkTiming.decode)), \(tkTiming.segments) segments)
             Peak memory \(Int(peak.value)) MB
             """
-            return .success(Output(name: name, url: url, data: data, report: report))
+            return .success(Output(song: song, report: report))
         } catch {
             return .failure(error)
         }
@@ -244,7 +303,9 @@ enum MacBackend {
         return id + ".mid"
     }
 
-    static func convert(link: String, backend: String, key: String, update: @escaping (String) -> Void) async -> Result<Data, Error> {
+    /// Writes the MIDI to `song.midiURL` and, from servers that keep them, the backing tracks next to it.
+    static func convert(link: String, backend: String, key: String, into song: Song,
+                        update: @escaping (String) -> Void) async -> Result<Song, Error> {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         func request(_ path: String, body: [String: String]? = nil) throws -> URLRequest {
             guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
@@ -275,7 +336,16 @@ enum MacBackend {
             }
             let (midi, mresp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)/midi"))
             guard (mresp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "Couldn't fetch the MIDI from your Mac.") }
-            return .success(midi)
+            try midi.write(to: song.midiURL)
+            // older servers don't keep the stems: then the song just has no backing tracks
+            for track in Song.tracks {
+                update("Fetching the \(track) track")
+                try? FileManager.default.removeItem(at: song.backingURL(track))
+                guard let got = try? await URLSession.shared.data(for: request("/api/jobs/\(id)/audio/\(track)")),
+                      (got.1 as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                try? got.0.write(to: song.backingURL(track))
+            }
+            return .success(song)
         } catch {
             if (error as? URLError) != nil {
                 return .failure(Failure(errorDescription: "Can't reach your Mac. Make sure run.sh is running and paste its newest setup link."))

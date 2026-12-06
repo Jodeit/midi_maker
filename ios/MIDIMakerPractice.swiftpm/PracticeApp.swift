@@ -26,7 +26,7 @@ struct ContentView: View {
     @State private var showBluetooth = false
     @State private var showSpike = false
     @State private var showMake = false
-    @State private var song: (id: UUID, name: String, data: Data)?
+    @State private var song: (id: UUID, song: Song)?
     @State private var reloadToken = UUID()
 
     var body: some View {
@@ -63,7 +63,7 @@ struct ContentView: View {
                 BluetoothMIDIView()
             }
             .sheet(isPresented: $showMake) {
-                MakeMIDIView { name, data in song = (UUID(), name, data) }
+                MakeMIDIView { picked in song = (UUID(), picked) }
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()

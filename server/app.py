@@ -209,6 +209,18 @@ def midi(jid):
     return send_file(j["file"], mimetype="audio/midi", as_attachment=True, download_name="two_hands.mid")
 
 
+@app.route("/api/jobs/<jid>/audio/<track>")
+def audio(jid, track):
+    """A backing track for the practice player: vocals, band (everything but piano) or song."""
+    if ON_LAMBDA or track not in ("vocals", "band", "song") or not JOB_ID.match(jid):
+        return jsonify(error="no audio"), 404
+    j = JOBS.get(jid)
+    path = JOBS_DIR / jid / f"{track}.m4a"
+    if not j or j["status"] != "done" or not path.exists():
+        return jsonify(error="no audio"), 404
+    return send_file(path, mimetype="audio/mp4", conditional=True)
+
+
 if __name__ == "__main__":
     shutil.rmtree(JOBS_DIR, ignore_errors=True)
     JOBS_DIR.mkdir(parents=True)
