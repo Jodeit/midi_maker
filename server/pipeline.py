@@ -24,7 +24,9 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     bindir = Path(sys.executable).parent
 
     progress("Downloading audio")
-    cmd = ["yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
+    # run.sh starts the venv's python without activating the venv, so find yt-dlp next to it
+    ytdlp = bindir / "yt-dlp"
+    cmd = [str(ytdlp) if ytdlp.exists() else "yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
            "-o", str(workdir / "audio.%(ext)s")]
     cookies = os.environ.get("YTDLP_COOKIES")  # optional: Netscape cookies.txt contents (hosted setups)
     if cookies:

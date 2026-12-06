@@ -1,0 +1,12 @@
+# For the Core ML conversion scripts and the Python reference checks (run on a Mac).
+torch==2.7.*
+torchaudio==2.7.*
+coremltools>=8.3
+demucs
+einops
+safetensors
+transkun==2.0.1
+moduleconf
+soundfile
+pretty_midi
+numpy

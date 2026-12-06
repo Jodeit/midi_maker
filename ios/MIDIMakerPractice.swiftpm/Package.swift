@@ -37,7 +37,9 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "AppModule",
-            path: "."
+            path: ".",
+            // Core ML models for the on-device stem split test (not in git: see Models/README.md).
+            resources: [.copy("Models")]
         )
     ]
 )
