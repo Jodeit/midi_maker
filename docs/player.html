@@ -35,12 +35,29 @@
  body.light .rh{color:#3f8fd2}body.light .lh{color:#e0843c}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
+ #lyric{position:absolute;top:10px;left:50%;transform:translateX(-50%);max-width:min(90%,46em);text-align:center;pointer-events:none;
+   background:color-mix(in srgb,var(--bg) 80%,transparent);padding:6px 14px;border-radius:10px}
+ #lyric:empty{display:none}
+ #lyric .sec{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+ #lyric .now{font-size:20px;font-weight:600}
+ #lyric .next{font-size:14px;color:var(--dim)}
+ dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:16px;width:min(720px,94vw)}
+ dialog::backdrop{background:#0008}
+ dialog h2{font-size:16px;margin:0 0 4px}
+ dialog p{margin:0 0 10px;color:var(--dim)}
+ #chordText{width:100%;height:min(46vh,380px);font:13px/1.35 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--text);
+   border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
+ .opts{display:flex;flex-wrap:wrap;gap:8px 14px;margin:10px 0}
+ .opts input[type=number]{width:62px;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:5px}
+ .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+ #chordInfo{color:var(--dim);margin-right:auto;align-self:center}
  @media (max-width:700px){h1{max-width:100%;width:100%}}
 </style></head><body>
 <header>
   <h1 id="title">Practice</h1>
   <div class="grp">
-    <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,audio/midi"></label>
+    <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
+    <button id="chordsBtn" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Chords</button>
     <a class="btn" href="./" style="text-decoration:none">Make MIDI</a>
   </div>
   <div class="grp">
@@ -70,7 +87,37 @@
   <canvas id="stage"></canvas>
   <div id="msg"></div>
   <div id="waitNote" hidden>Waiting for you…</div>
+  <div id="lyric"></div>
 </main>
+<dialog id="chordDlg">
+  <form method="dialog">
+    <h2>Piano part from chords</h2>
+    <p>Paste a chord sheet: chord names above the lyrics (as most song sites show them), or ChordPro like
+      <code>[G]Hello [D]world</code>. Each chord gets one bar unless you mark bars with <code>|</code>.</p>
+    <textarea id="chordText" spellcheck="false" placeholder="[Verse]
+G              D
+Walking down the river road
+Em             C
+Nothing here but me
+
+[Chorus]
+| C  G | Am  D | x2"></textarea>
+    <div class="opts">
+      <label>Style <select id="chStyle"></select></label>
+      <label>Tempo <input id="chTempo" type="number" min="30" max="240" placeholder="auto"> bpm</label>
+      <label>Beats per bar <select id="chBpb"><option value="0">auto</option><option>3</option><option>4</option><option>6</option></select></label>
+      <label>Each chord <select id="chLen"><option value="0.5">½ bar</option><option value="1" selected>1 bar</option><option value="2">2 bars</option></select></label>
+      <label>Transpose <input id="chShift" type="number" min="-11" max="11" value="0"></label>
+      <label title="Guitar sheets with a capo sound higher than written. Ticked, the piano plays at the real pitch."><input id="chCapo" type="checkbox" checked> Follow capo <span id="chCapoN"></span></label>
+    </div>
+    <div class="acts">
+      <span id="chordInfo"></span>
+      <button value="cancel">Cancel</button>
+      <button id="chSave" type="button" title="Download the piano part as a MIDI file">Save MIDI</button>
+      <button id="chGo" type="button" style="background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:700">Make piano part</button>
+    </div>
+  </form>
+</dialog>
 <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28/build/Midi.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tone@15.1.22/build/Tone.js"></script>
 <script type="module" src="player/app.js"></script>

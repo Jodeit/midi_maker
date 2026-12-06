@@ -1,6 +1,7 @@
 import { importMidi } from './import-midi.js';
 import { importMusicXml, importMxl } from './import-musicxml.js';
 import { importAbc } from './import-abc.js';
+import { importChords, looksLikeChords, parseSheet, STYLES } from './import-chords.js';
 import { buildScore, barAt, gridFromTempo } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
@@ -24,8 +25,12 @@ export async function openFile(name, bytes) {
   const text = new TextDecoder().decode(bytes);
   if (/\.(musicxml|xml)$/.test(lower) || /<score-(partwise|timewise)/.test(head + text.slice(0, 4000))) return importMusicXml(text, null);
   if (lower.endsWith('.abc') || /^X:\s*\d/m.test(text)) return importAbc(text, null);
+  if (/\.(cho|chordpro|chopro|crd|pro)$/.test(lower) || looksLikeChords(text)) {
+    localStorage['player.chordText'] = text;
+    return importChords(text, chordOpts());
+  }
   if (/\.(ly|ily)$/.test(lower)) throw new Error('LilyPond files need converting first: run "lilypond" with a \\midi block, then open the .mid it writes.');
-  throw new Error('Unknown file type. Open a MIDI, MusicXML (.musicxml, .xml, .mxl) or ABC file.');
+  throw new Error('Unknown file type. Open a MIDI, MusicXML (.musicxml, .xml, .mxl), ABC or chord sheet file.');
 }
 
 function show(score) {
@@ -36,6 +41,7 @@ function show(score) {
   $('title').textContent = score.title;
   document.title = score.title + ' · Practice';
   $('seek').max = score.duration.toFixed(2);
+  lyricKey = null;
   resize();
   say('');
 }
@@ -97,6 +103,87 @@ addEventListener('drop', async (e) => {
   if (f) loadBytes(f.name, new Uint8Array(await f.arrayBuffer()));
 });
 
+// ---------- chord sheets ----------
+for (const [k, label] of Object.entries(STYLES)) $('chStyle').add(new Option(label, k));
+function chordOpts() {
+  return {
+    style: $('chStyle').value, tempo: +$('chTempo').value || 0, beatsPerBar: +$('chBpb').value || 0,
+    barsPerChord: +$('chLen').value || 1, transpose: +$('chShift').value || 0, useCapo: $('chCapo').checked,
+  };
+}
+try {
+  const o = JSON.parse(localStorage['player.chordOpts'] || '{}');
+  if (o.style) $('chStyle').value = o.style; else $('chStyle').value = 'pop';
+  if (o.tempo) $('chTempo').value = o.tempo;
+  if (o.beatsPerBar) $('chBpb').value = o.beatsPerBar;
+  if (o.barsPerChord) $('chLen').value = o.barsPerChord;
+  if (o.useCapo === false) $('chCapo').checked = false;
+} catch {}
+function chordPreview() {
+  const text = $('chordText').value;
+  if (!text.trim()) { $('chordInfo').textContent = ''; $('chCapoN').textContent = ''; return; }
+  const sh = parseSheet(text);
+  const n = sh.lines.reduce((s, l) => s + l.bars.flat().length, 0);
+  $('chCapoN').textContent = sh.capo ? '(capo ' + sh.capo + ')' : '';
+  $('chordInfo').textContent = n ? `${n} chords in ${sh.lines.length} lines` + (sh.title ? ' · ' + sh.title : '') : 'No chords found yet';
+}
+function openChordDialog(text) {
+  if (text != null) $('chordText').value = text;
+  else if (!$('chordText').value) $('chordText').value = localStorage['player.chordText'] || '';
+  chordPreview();
+  if (!$('chordDlg').open) $('chordDlg').showModal();
+}
+function makeFromChords() {
+  const text = $('chordText').value, opts = chordOpts();
+  localStorage['player.chordText'] = text;
+  localStorage['player.chordOpts'] = JSON.stringify(opts);
+  return importChords(text, opts);
+}
+$('chordsBtn').onclick = () => openChordDialog();
+$('chordText').oninput = chordPreview;
+$('chGo').onclick = () => {
+  try { show(makeFromChords()); $('chordDlg').close(); } catch (e) { $('chordInfo').textContent = e.message; }
+};
+$('chSave').onclick = () => {
+  try { saveMidi(makeFromChords()); } catch (e) { $('chordInfo').textContent = e.message; }
+};
+/** Score -> .mid download (two named tracks, so midi_maker and other players keep the hands). */
+function saveMidi(score) {
+  const m = new window.Midi();
+  m.header.setTempo(score.sheet?.tempo || 120);
+  m.header.timeSignatures.push({ ticks: 0, timeSignature: [score.sheet?.beatsPerBar || 4, 4] });
+  m.header.name = score.title;
+  m.header.update();
+  for (const [hand, name] of [['R', 'Right Hand'], ['L', 'Left Hand']]) {
+    const tr = m.addTrack(); tr.name = name;
+    for (const n of score.notes) if (n.hand === hand) tr.addNote({ midi: n.p, time: n.t, duration: n.d, velocity: n.v });
+  }
+  const url = URL.createObjectURL(new Blob([m.toArray()], { type: 'audio/midi' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: score.title.replace(/–/g, '-').replace(/[^\w\s-]+/g, '').trim() + ' (piano).mid' });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// lyrics above the falling notes: the line being sung now, and the next one
+let lyricKey = null;
+function showLyrics(score, t) {
+  const L = score.lyrics;
+  if (!L?.length) { if (lyricKey !== '') { $('lyric').innerHTML = ''; lyricKey = ''; } return; }
+  let i = -1;
+  for (let k = 0; k < L.length && L[k].t <= t + 0.15; k++) i = k;
+  const nextI = L.findIndex((l, k) => k > i && l.text);
+  const key = i + ':' + nextI;
+  if (key === lyricKey) return;
+  lyricKey = key;
+  const esc = (x) => x.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+  let sec = '';
+  for (let k = i; k >= 0; k--) if (L[k].section) { sec = L[k].section; break; }
+  const now = i >= 0 ? L[i].text : '';
+  const next = nextI >= 0 ? L[nextI].text : '';
+  $('lyric').innerHTML = (sec ? `<div class="sec">${esc(sec)}</div>` : '') + (now ? `<div class="now">${esc(now)}</div>` : '')
+    + (next ? `<div class="next">${esc(next)}</div>` : '');
+}
+
 // ---------- controls ----------
 function applyControls() {
   if (!engine) return;
@@ -142,6 +229,7 @@ $('loop').onclick = () => {
 };
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
+  if (e.target.tagName === 'TEXTAREA' || $('chordDlg').open) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.code === 'ArrowLeft') engine.seek(engine.time - 5);
   else if (e.code === 'ArrowRight') engine.seek(engine.time + 5);
@@ -218,6 +306,7 @@ function frame(now) {
     $('loop').classList.toggle('on', !!engine.loop || engine._a != null);
     $('loop').textContent = engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop';
     $('waitNote').hidden = !(engine.waiting && engine.playing);
+    showLyrics(engine.score, engine.time);
   }
   requestAnimationFrame(frame);
 }
@@ -226,4 +315,6 @@ const fmt = (t) => { t = Math.max(0, t); return Math.floor(t / 60) + ':' + Strin
 applyControls();
 loadFromQuery();
 requestAnimationFrame(frame);
-window.__player = { get engine() { return engine; }, openFile, show };
+// openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
+// you are viewing; the dialog opens with it so you can pick a style before making the part.
+window.__player = { get engine() { return engine; }, openFile, show, openChords: (text) => openChordDialog(text) };

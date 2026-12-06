@@ -56,3 +56,41 @@ e4.metronome = true; e4.seek(0); clicks.length = 0;
 e4.playing = true; for (let i = 0; i < 25; i++) e4.tick(0.05);
 assert.deepEqual(clicks, [true, false, false]);
 console.log('engine/score tests passed');
+
+// chord sheets -> two-hand piano part
+const { parseChord, parseSheet, arrange, voiceRight, isChordLine } = await import('../docs/player/import-chords.js');
+assert.deepEqual(parseChord('Am7').tones, [0, 3, 7, 10]);
+assert.deepEqual([parseChord('D/F#').root, parseChord('D/F#').bass], [2, 6]);
+assert.deepEqual(parseChord('F#m7b5').tones, [0, 3, 6, 10]);
+assert.deepEqual(parseChord('Dsus4').tones, [0, 5, 7]);
+assert.deepEqual(parseChord('Cadd9').tones, [0, 4, 7, 14]);
+assert.equal(parseChord('Hello'), null);
+assert.equal(isChordLine('G   D/F#   Em  C'), true);
+assert.equal(isChordLine('A man walks in'), false);
+assert.equal(isChordLine('| G  D | Em C | x2'), true);
+const sheet = parseSheet(`Test Song - Nobody
+Capo 2
+[Verse]
+G          D
+First line here
+[Chorus]
+| C  G | Am D | x2
+{tempo: 100}`);
+assert.equal(sheet.title, 'Test Song'); assert.equal(sheet.capo, 2); assert.equal(sheet.tempo, 100);
+assert.deepEqual(sheet.lines.map((l) => l.bars), [[['G'], ['D']], [['C', 'G'], ['Am', 'D']], [['C', 'G'], ['Am', 'D']]]);
+assert.equal(sheet.lines[0].lyric, 'First line here');
+const pro = parseSheet('{title: P}\n[C]One [Am]two\n[F]three [G7]four');
+assert.deepEqual(pro.lines.map((l) => l.lyric), ['One two', 'three four']);
+// 2 single-chord bars + 4 barred bars x 4 beats = 24 beats at 100 bpm; capo 2 raises G to A
+const arr = arrange(sheet, { style: 'block' });
+assert.ok(Math.abs(arr.duration - 24 * 0.6) < 1e-9, 'duration ' + arr.duration);
+assert.equal(arr.chords[0].name, 'A');
+assert.equal(arr.tracks[1].notes[0].p % 12, 9);
+// voice leading: C -> F keeps the common tone C and moves little
+const v1 = voiceRight(parseChord('C')), v2 = voiceRight(parseChord('F'), v1);
+assert.ok(v2.some((p) => v1.includes(p)), `${v1} -> ${v2}`);
+for (const style of ['block', 'pulse', 'pop', 'arpeggio', 'ballad']) {
+  const a = arrange(sheet, { style });
+  for (const t of a.tracks) for (const n of t.notes) assert.ok(n.d > 0 && n.t + n.d <= a.duration + 1e-6 && n.p >= 28 && n.p <= 88, style);
+}
+console.log('chord sheet tests passed');
