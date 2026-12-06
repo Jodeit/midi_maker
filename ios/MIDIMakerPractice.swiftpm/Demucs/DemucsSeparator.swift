@@ -50,6 +50,15 @@ public final class DemucsSeparator {
     /// Returns stems[source][channel][sample] for the sources in `keep` (indices into `sources`).
     public func separate(left: [Float], right: [Float], keep: [Int],
                          progress: (Double) -> Void = { _ in }) throws -> (stems: [[[Float]]], timing: Timing) {
+        try separate(left: left, right: right, groups: keep.map { [$0] }, progress: progress)
+    }
+
+    /// Like `separate(keep:)`, but each output is the sum of a group of sources (indices into `sources`),
+    /// so a mix such as "everything but the piano" costs one buffer instead of five.
+    public func separate(left: [Float], right: [Float], groups: [[Int]],
+                         progress: (Double) -> Void = { _ in }) throws -> (stems: [[[Float]]], timing: Timing) {
+        let keep = Array(Set(groups.flatMap { $0 })).sorted()
+        let slot = Dictionary(uniqueKeysWithValues: keep.enumerated().map { ($1, $0) })
         let length = left.count
         precondition(right.count == length)
         var timing = Timing()
@@ -72,7 +81,7 @@ public final class DemucsSeparator {
         let weight: [Float] = (0..<seg).map { i in
             Float(i < half ? i + 1 : seg - i) / Float(half)
         }
-        var out = keep.map { _ in [[Float]](repeating: [Float](repeating: 0, count: length), count: 2) }
+        var out = groups.map { _ in [[Float]](repeating: [Float](repeating: 0, count: length), count: 2) }
         var sumWeight = [Float](repeating: 0, count: length)
 
         let offsets = Array(Swift.stride(from: 0, to: length, by: stride))
@@ -93,11 +102,13 @@ public final class DemucsSeparator {
             let res = try runChunk(chunk, keep: keep, timing: &timing)
             // center_trim back to chunkLen, then weighted overlap-add.
             let trim = delta / 2
-            for (k, _) in keep.enumerated() {
-                for c in 0..<2 {
-                    res[k][c].withUnsafeBufferPointer { r in
-                        out[k][c].withUnsafeMutableBufferPointer { o in
-                            for i in 0..<chunkLen { o[offset + i] += weight[i] * r[trim + i] }
+            for (g, group) in groups.enumerated() {
+                for s in group {
+                    for c in 0..<2 {
+                        res[slot[s]!][c].withUnsafeBufferPointer { r in
+                            out[g][c].withUnsafeMutableBufferPointer { o in
+                                for i in 0..<chunkLen { o[offset + i] += weight[i] * r[trim + i] }
+                            }
                         }
                     }
                 }

@@ -5,8 +5,8 @@ import WebKit
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
-    /// A MIDI file made on the device, to open in the player. Changing the UUID opens it.
-    var song: (id: UUID, name: String, data: Data)? = nil
+    /// A song made on the device, to open in the player with its backing tracks. Changing the UUID opens it.
+    var song: (id: UUID, song: Song)? = nil
     var onBluetoothRequest: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest) }
@@ -33,7 +33,7 @@ struct PlayerWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         if let song, context.coordinator.songID != song.id {
             context.coordinator.songID = song.id
-            context.coordinator.open(song.name, song.data)
+            context.coordinator.open(song.song)
         }
         guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
         context.coordinator.loaded = (url, reloadToken)
@@ -61,13 +61,19 @@ struct PlayerWebView: UIViewRepresentable {
             }
         }
 
-        /// Hands MIDI bytes to the page's own file loader (window.__player in docs/player/app.js).
-        func open(_ name: String, _ data: Data) {
+        /// Hands the MIDI bytes to the page's own file loader (window.__player in docs/player/app.js),
+        /// then the backing tracks (vocals, band, song) as base64 m4a. Pages from before backing
+        /// tracks existed have no setBacking and just get the MIDI.
+        func open(_ song: Song) {
+            guard let midi = try? Data(contentsOf: song.midiURL) else { return }
+            var tracks: [String: String] = [:]
+            for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
             let js = """
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes));
+            if (window.__player.setBacking) await window.__player.setBacking(tracks);
             """
-            webView?.callAsyncJavaScript(js, arguments: ["b64": data.base64EncodedString(), "name": name],
+            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }

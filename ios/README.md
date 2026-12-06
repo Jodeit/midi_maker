@@ -38,3 +38,12 @@ Sound plays even with the silent switch on.
 
 The page needs no app-specific code apart from a few lines in `docs/player/app.js` that connect
 automatically and turn the keyboard button into Bluetooth pairing when `window.__nativeMIDI` exists.
+
+## Singing along (backing tracks)
+
+*Make MIDI* keeps three audio tracks next to each MIDI it makes (in the app's Documents folder):
+the vocals alone, the band without the piano, and the whole song. In the player, **Backing** picks
+one of them (or Off) and a volume. It plays in time with the falling notes: it follows the Speed
+slider without changing pitch, jumps with seeks and loops, and pauses while *Wait for me* waits.
+*Make MIDI → Your songs* reopens earlier songs with their tracks. Link mode fetches the same tracks
+from your Mac's server (`/api/jobs/<id>/audio/vocals|band|song`).
