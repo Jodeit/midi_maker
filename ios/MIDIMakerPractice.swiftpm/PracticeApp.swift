@@ -37,7 +37,7 @@ struct ContentView: View {
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottomLeading) {
                 Button { showMake = true } label: {
-                    Label("Make MIDI", systemImage: "waveform.badge.plus")
+                    Label("Songs", systemImage: "music.note.list")
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
                 }
