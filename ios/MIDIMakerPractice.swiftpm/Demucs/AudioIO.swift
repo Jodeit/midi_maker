@@ -47,14 +47,27 @@ enum AudioIO {
 
     /// Writes 16-bit stereo WAV.
     static func writeWAV(_ url: URL, left: [Float], right: [Float]) throws {
-        let settings: [String: Any] = [
+        try write(url, left: left, right: right, settings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
             AVSampleRateKey: DemucsSeparator.sampleRate,
             AVNumberOfChannelsKey: 2,
             AVLinearPCMBitDepthKey: 16,
             AVLinearPCMIsFloatKey: false,
             AVLinearPCMIsBigEndianKey: false,
-        ]
+        ])
+    }
+
+    /// Writes stereo AAC in an .m4a (about 1 MB a minute), small enough to hand to the web player.
+    static func writeM4A(_ url: URL, left: [Float], right: [Float]) throws {
+        try write(url, left: left, right: right, settings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: DemucsSeparator.sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVEncoderBitRateKey: 128_000,
+        ])
+    }
+
+    private static func write(_ url: URL, left: [Float], right: [Float], settings: [String: Any]) throws {
         try? FileManager.default.removeItem(at: url)
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let fmt = file.processingFormat

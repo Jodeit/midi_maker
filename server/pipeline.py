@@ -10,6 +10,8 @@ import models
 from hands import split_hands
 
 KEEP_STEMS = ["piano", "other", "guitar", "bass"]  # everything but vocals/drums
+# Backing tracks the practice player can play along with the notes (see docs/player/backing.js)
+BACKING = {"vocals": ["vocals"], "band": ["drums", "bass", "other", "vocals", "guitar"]}
 
 
 def run(cmd, log):
@@ -45,6 +47,10 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
         mix = x if mix is None else mix + x
     novocals = workdir / "novocals.wav"
     sf.write(novocals, mix, sr)
+    try:
+        save_backing(stems, wav, workdir, log)
+    except Exception as e:  # nice to have: the MIDI doesn't depend on it
+        log(f"backing tracks skipped: {e}")
     shutil.rmtree(workdir / "stems", ignore_errors=True)
 
     progress("Transcribing piano")
@@ -66,6 +72,23 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     result = workdir / "output.mid"
     out.write(str(result))
     return result
+
+
+def save_backing(stems: Path, original: Path, workdir: Path, log=print):
+    """vocals.m4a, band.m4a (no piano) and song.m4a next to the MIDI, AAC 128k."""
+    def aac(src, name):
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:a", "aac", "-b:a", "128k",
+             str(workdir / f"{name}.m4a")], log)
+    for name, parts in BACKING.items():
+        mix, sr = None, None
+        for p in parts:
+            x, sr = sf.read(stems / f"{p}.wav")
+            mix = x if mix is None else mix + x
+        tmp = workdir / f"{name}.wav"
+        sf.write(tmp, np.clip(mix, -1, 1), sr)
+        aac(tmp, name)
+        tmp.unlink(missing_ok=True)
+    aac(original, "song")
 
 
 def device() -> str:
