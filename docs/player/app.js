@@ -6,6 +6,7 @@ import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
+import { simplify } from './simplify.js';
 import { Backing, TRACKS } from './backing.js';
 
 const $ = (id) => document.getElementById(id);
@@ -31,7 +32,11 @@ export async function openFile(name, bytes) {
   throw new Error('Unknown file type. Open a MIDI, MusicXML (.musicxml, .xml, .mxl) or ABC file.');
 }
 
+let original = null; // the score as loaded, before Simplify
 function show(score) {
+  original = score;
+  score = simplify(score, +$('simplify').value);
+  simpLabel(score);
   piano.stopAll();
   backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
   if (!engine) engine = new Engine(score, { play: (p, d, v) => piano.play(p, d, v), click: (down) => piano.click(down) });
@@ -105,6 +110,23 @@ addEventListener('drop', async (e) => {
 });
 
 // ---------- controls ----------
+function simpLabel(score) {
+  const v = +$('simplify').value;
+  $('simpOut').textContent = v ? `${score.notes.length} of ${original.notes.length}` : 'Off';
+}
+$('simplify').oninput = () => {
+  localStorage['player.simplify'] = $('simplify').value;
+  if (!engine || !original) return simpLabel({ notes: [] });
+  const t = engine.time, playing = engine.playing, loop = engine.loop;
+  const score = simplify(original, +$('simplify').value);
+  piano.stopAll();
+  engine.load(score);
+  engine.loop = loop;
+  engine.seek(t);
+  engine.playing = playing;
+  simpLabel(score);
+};
+if (localStorage['player.simplify']) $('simplify').value = localStorage['player.simplify'];
 function applyControls() {
   if (!engine) return;
   engine.hands.R = $('rh').value;
