@@ -44,14 +44,17 @@ const q=new URLSearchParams(location.search);
 const SAME=!location.hostname.endsWith('github.io');
 if(SAME)localStorage.backend=location.origin;
 if(q.get('backend')){localStorage.backend=q.get('backend')}
-if(q.get('key')){localStorage.key=q.get('key')}
+if(q.get('key')){localStorage.accessKey=q.get('key')}
 if(q.get('mode')){localStorage.mode=q.get('mode')}
 if(q.get('backend')||q.get('key')||q.get('mode'))history.replaceState(null,'',location.pathname)
-$('backend').value=localStorage.backend||'';$('key').value=localStorage.key||'';$('mode').value=localStorage.mode||'jobs';
+$('backend').value=localStorage.backend||'';$('key').value=localStorage.accessKey||'';$('mode').value=localStorage.mode||'jobs';
 if(!localStorage.backend)$('settings').open=true;
-$('save').onclick=()=>{localStorage.backend=$('backend').value.trim().replace(/\/$/,'');localStorage.key=$('key').value.trim();localStorage.mode=$('mode').value;say('Saved.')};
+$('save').onclick=()=>{let b=$('backend').value.trim();
+  // a whole setup link pasted into the address box: take its backend and key
+  try{const u=new URL(b),sb=u.searchParams.get('backend');if(sb){b=sb;const sk=u.searchParams.get('key');if(sk)$('key').value=sk}}catch{}
+  $('backend').value=b.replace(/\/$/,'');localStorage.backend=$('backend').value;localStorage.accessKey=$('key').value.trim();localStorage.mode=$('mode').value;say('Saved.')};
 const say=(t,err)=>{$('status').textContent=t;$('status').className=err?'err':''};
-const api=(p,o={})=>fetch(localStorage.backend.replace(/\/$/,'')+p+(p.includes('?')?'&':'?')+'key='+encodeURIComponent(localStorage.key||''),o);
+const api=(p,o={})=>fetch(localStorage.backend.replace(/\/$/,'')+p+(p.includes('?')?'&':'?')+'key='+encodeURIComponent(localStorage.accessKey||''),o);
 
 $('go').onclick=async()=>{
   if(!localStorage.backend){$('settings').open=true;return say('Set the backend address first.',1)}
@@ -61,7 +64,7 @@ $('go').onclick=async()=>{
     let blob;
     if((localStorage.mode||'jobs')==='stream'){
       const r=await fetch(localStorage.backend.replace(/\/$/,'')+'/api/convert',{method:'POST',
-        headers:{'Content-Type':'application/json','X-Key':localStorage.key||''},body:JSON.stringify({url:$('url').value})});
+        headers:{'Content-Type':'application/json','X-Key':localStorage.accessKey||''},body:JSON.stringify({url:$('url').value})});
       if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));
       const rd=r.body.getReader(),dec=new TextDecoder();let buf='',midi=null;
       for(;;){
