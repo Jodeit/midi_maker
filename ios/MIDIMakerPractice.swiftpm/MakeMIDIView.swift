@@ -11,6 +11,7 @@ struct MakeMIDIView: View {
     @AppStorage("backend") private var backend = ""
     @AppStorage("backendKey") private var backendKey = ""
     @State private var link = ""
+    @State private var recent: [URL] = []
     @State private var song: URL?
     @State private var showImporter = false
     @State private var running = false
@@ -71,6 +72,23 @@ struct MakeMIDIView: View {
                         ShareLink(item: result.url) { Label("Save or share the MIDI file", systemImage: "square.and.arrow.up") }
                     }
                 }
+                if !recent.isEmpty {
+                    Section("Recent songs") {
+                        ForEach(recent, id: \.self) { url in
+                            HStack {
+                                Button(url.deletingPathExtension().lastPathComponent) {
+                                    if let data = try? Data(contentsOf: url) { onOpen(url.lastPathComponent, data); dismiss() }
+                                }
+                                Spacer()
+                                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                            }
+                        }
+                        .onDelete { idx in
+                            for i in idx { try? FileManager.default.removeItem(at: recent[i]) }
+                            loadRecent()
+                        }
+                    }
+                }
                 if !report.isEmpty {
                     Section("Details") {
                         Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
@@ -91,6 +109,16 @@ struct MakeMIDIView: View {
             }
         }
         .interactiveDismissDisabled(running)
+        .onAppear(perform: loadRecent)
+        .onChange(of: result?.url) { loadRecent() }
+    }
+
+    /// MIDI files this screen has made, newest first (they live in the app's Documents folder).
+    private func loadRecent() {
+        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+        recent = files.filter { $0.pathExtension.lowercased() == "mid" }.sorted { date($0) > date($1) }
     }
 
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
