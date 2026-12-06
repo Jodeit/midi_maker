@@ -45,5 +45,5 @@ automatically and turn the keyboard button into Bluetooth pairing when `window._
 the vocals alone, the band without the piano, and the whole song. In the player, **Backing** picks
 one of them (or Off) and a volume. It plays in time with the falling notes: it follows the Speed
 slider without changing pitch, jumps with seeks and loops, and pauses while *Wait for me* waits.
-*Make MIDI → Your songs* reopens earlier songs with their tracks. Link mode fetches the same tracks
+*Make MIDI → Recent songs* reopens earlier songs with their tracks. Link mode fetches the same tracks
 from your Mac's server (`/api/jobs/<id>/audio/vocals|band|song`).
