@@ -33,7 +33,8 @@ struct ContentView: View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
                       reloadToken: reloadToken,
                       song: song,
-                      onBluetoothRequest: { showBluetooth = true })
+                      onBluetoothRequest: { showBluetooth = true },
+                      onMakeMIDI: { showMake = true })
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottomLeading) {
                 Button { showMake = true } label: {

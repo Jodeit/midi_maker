@@ -8,8 +8,10 @@ struct PlayerWebView: UIViewRepresentable {
     /// A song made on the device, to open in the player with its backing tracks. Changing the UUID opens it.
     var song: (id: UUID, song: Song)? = nil
     var onBluetoothRequest: () -> Void
+    /// The page's own "Make MIDI" link opens the app's Make MIDI sheet instead of the web form.
+    var onMakeMIDI: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest) }
+    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -24,6 +26,7 @@ struct PlayerWebView: UIViewRepresentable {
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.allowsBackForwardNavigationGestures = true
+        webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         context.coordinator.loaded = (url, reloadToken)
         webView.load(URLRequest(url: url))
@@ -40,15 +43,17 @@ struct PlayerWebView: UIViewRepresentable {
         webView.load(URLRequest(url: url))
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
         weak var webView: WKWebView?
         var loaded: (URL, UUID)?
         var songID: UUID?
         let bridge = MIDIBridge()
         let onBluetoothRequest: () -> Void
+        let onMakeMIDI: () -> Void
 
-        init(onBluetoothRequest: @escaping () -> Void) {
+        init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void) {
             self.onBluetoothRequest = onBluetoothRequest
+            self.onMakeMIDI = onMakeMIDI
             super.init()
             bridge.onSources = { [weak self] sources in
                 guard let data = try? JSONSerialization.data(withJSONObject: sources),
@@ -77,6 +82,19 @@ struct PlayerWebView: UIViewRepresentable {
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }
+        }
+
+        /// Keeps the web view on the player: a tap on a link to the site's web Make MIDI page
+        /// (…/midi_maker/ or index.html, same host as the player) opens the native sheet instead.
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard action.navigationType == .linkActivated, action.targetFrame?.isMainFrame ?? true,
+                  let url = action.request.url, url.host == webView.url?.host,
+                  url.path.hasSuffix("/") || url.path.hasSuffix("/index.html") else {
+                return decisionHandler(.allow)
+            }
+            decisionHandler(.cancel)
+            onMakeMIDI()
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
