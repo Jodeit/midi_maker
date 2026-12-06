@@ -55,6 +55,9 @@
   <div class="grp">
     <label title="Stop at each of your notes until you play it"><input id="wait" type="checkbox" checked> Wait for me</label>
     <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
+    <label id="backingGrp" title="Play the song's vocals (or the band, or the whole recording) along with the notes" hidden>Backing
+      <select id="backing"><option value="off">Off</option></select>
+      <input id="backVol" type="range" min="0" max="100" value="80" style="width:70px" title="Backing volume"></label>
     <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
     <label>Speed <input id="speed" type="range" min="25" max="150" step="5" value="100"><span id="speedOut">100%</span></label>
   </div>
