@@ -114,7 +114,8 @@ enum Pipeline {
             // 2. Transkun
             update("Writing down the notes", 0)
             t = CFAbsoluteTimeGetCurrent()
-            let tkModel = try await ModelStore.load(fast ? "Transkun_fp16" : "Transkun_fp32", units: fast ? .all : .cpuAndGPU)
+            // fp32 Transkun on the GPU trips an MPSGraph compiler assertion (macOS 27.2), so it runs on the CPU
+            let tkModel = try await ModelStore.load(fast ? "Transkun_fp16" : "Transkun_fp32", units: fast ? .all : .cpuOnly)
             guard let aux = Bundle.main.url(forResource: "Transkun_aux", withExtension: "f32", subdirectory: "Models") else {
                 throw NSError(domain: "Pipeline", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 isn't in this build."])
             }
@@ -134,7 +135,7 @@ enum Pipeline {
             let total = CFAbsoluteTimeGetCurrent() - t0
             let f = { (x: Double) in String(format: "%.1f", x) }
             let report = """
-            \(fast ? "Neural Engine fp16" : "GPU fp32") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
+            \(fast ? "Neural Engine fp16" : "fp32 (Demucs GPU, Transkun CPU)") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
             Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes
             Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)
             Demucs \(f(demucsSec)) s (network \(f(demucsTiming.modelSeconds)), STFT \(f(demucsTiming.dspSeconds)))
