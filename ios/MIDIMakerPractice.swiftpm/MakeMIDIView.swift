@@ -7,6 +7,10 @@ struct MakeMIDIView: View {
     var onOpen: (String, Data) -> Void
     @Environment(\.dismiss) private var dismiss
     @AppStorage("fastModels") private var fastModels = false
+    @AppStorage("source") private var source = "file"
+    @AppStorage("backend") private var backend = ""
+    @AppStorage("backendKey") private var backendKey = ""
+    @State private var link = ""
     @State private var song: URL?
     @State private var showImporter = false
     @State private var running = false
@@ -20,13 +24,39 @@ struct MakeMIDIView: View {
         NavigationStack {
             Form {
                 Section {
-                    Button(song == nil ? "Pick a song from Files" : song!.lastPathComponent) { showImporter = true }
-                        .disabled(running)
-                    Toggle("Faster, rougher models (Neural Engine, fp16)", isOn: $fastModels).disabled(running)
-                    Button(running ? "Working..." : "Make MIDI") { start() }
-                        .disabled(song == nil || running)
-                } footer: {
-                    Text("Everything runs on this iPad. A 4 minute song takes a few minutes; keep the app open.")
+                    Picker("From", selection: $source) {
+                        Text("Song file").tag("file")
+                        Text("Link (via your Mac)").tag("link")
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(running)
+                }
+                if source == "file" {
+                    Section {
+                        Button(song == nil ? "Pick a song from Files" : song!.lastPathComponent) { showImporter = true }
+                            .disabled(running)
+                        Toggle("Faster, rougher models (Neural Engine, fp16)", isOn: $fastModels).disabled(running)
+                        Button(running ? "Working..." : "Make MIDI") { start() }
+                            .disabled(song == nil || running)
+                    } footer: {
+                        Text("Everything runs on this iPad. A 4 minute song takes a few minutes; keep the app open.")
+                    }
+                } else {
+                    Section {
+                        TextField("Paste a song link", text: $link)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button(running ? "Working..." : "Make MIDI") { startLink() }
+                            .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || backend.isEmpty || running)
+                    } footer: {
+                        Text("Your Mac does the work: run ./run.sh there and keep it running.")
+                    }
+                    Section("Your Mac") {
+                        Button("Paste setup link from run.sh") { pasteSetupLink() }
+                        TextField("Backend address", text: $backend)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("Access key", text: $backendKey)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    }
                 }
                 if running || !stage.isEmpty {
                     Section("Progress") {
@@ -61,6 +91,36 @@ struct MakeMIDIView: View {
             }
         }
         .interactiveDismissDisabled(running)
+    }
+
+    /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
+    private func pasteSetupLink() {
+        guard let text = UIPasteboard.general.string, let comps = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            error = "Copy the setup link run.sh printed first."; return
+        }
+        let items = comps.queryItems ?? []
+        if let b = items.first(where: { $0.name == "backend" })?.value { backend = b }
+        if let k = items.first(where: { $0.name == "key" })?.value { backendKey = k }
+        if items.contains(where: { $0.name == "backend" }) { error = nil } else { error = "That isn't the setup link from run.sh." }
+    }
+
+    private func startLink() {
+        running = true; result = nil; error = nil; report = ""; progress = 0; stage = "Sending the link to your Mac"
+        let url = link.trimmingCharacters(in: .whitespaces), base = backend, key = backendKey
+        Task.detached(priority: .userInitiated) {
+            let r = await MacBackend.convert(link: url, backend: base, key: key) { s in Task { @MainActor in stage = s } }
+            await MainActor.run {
+                running = false
+                switch r {
+                case .success(let data):
+                    let name = MacBackend.fileName(for: url)
+                    let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
+                    try? data.write(to: file)
+                    result = (name, file, data); stage = "Done."
+                case .failure(let e): error = e.localizedDescription; stage = ""
+                }
+            }
+        }
     }
 
     private func start() {
@@ -170,5 +230,57 @@ enum ModelStore {
         let config = MLModelConfiguration()
         config.computeUnits = units
         return try MLModel(contentsOf: compiled, configuration: config)
+    }
+}
+
+/// Client for the Mac server's job API (server/app.py): POST /api/jobs, poll, then fetch the MIDI.
+enum MacBackend {
+    struct Failure: LocalizedError { var errorDescription: String? }
+
+    static func fileName(for link: String) -> String {
+        let comps = URLComponents(string: link)
+        let id = comps?.queryItems?.first(where: { $0.name == "v" })?.value
+            ?? comps?.path.split(separator: "/").last.map(String.init) ?? "two_hands"
+        return id + ".mid"
+    }
+
+    static func convert(link: String, backend: String, key: String, update: @escaping (String) -> Void) async -> Result<Data, Error> {
+        let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        func request(_ path: String, body: [String: String]? = nil) throws -> URLRequest {
+            guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
+            comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "key", value: key)]
+            var r = URLRequest(url: comps.url!)
+            r.setValue(key, forHTTPHeaderField: "X-Key")
+            if let body {
+                r.httpMethod = "POST"
+                r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                r.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            return r
+        }
+        func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+        do {
+            let (d, resp) = try await URLSession.shared.data(for: request("/api/jobs", body: ["url": link]))
+            let j = json(d)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200, let id = j["id"] as? String else {
+                throw Failure(errorDescription: (j["error"] as? String) ?? "Your Mac didn't accept the job. Is run.sh running, and is the setup link current?")
+            }
+            while true {
+                try await Task.sleep(nanoseconds: 2_500_000_000)
+                let (sd, _) = try await URLSession.shared.data(for: request("/api/jobs/\(id)"))
+                let st = json(sd)
+                if st["status"] as? String == "error" { throw Failure(errorDescription: (st["error"] as? String) ?? "The conversion failed.") }
+                if st["status"] as? String == "done" { break }
+                update(((st["step"] as? String) ?? "Working") + " on your Mac (a few minutes)")
+            }
+            let (midi, mresp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)/midi"))
+            guard (mresp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "Couldn't fetch the MIDI from your Mac.") }
+            return .success(midi)
+        } catch {
+            if (error as? URLError) != nil {
+                return .failure(Failure(errorDescription: "Can't reach your Mac. Make sure run.sh is running and paste its newest setup link."))
+            }
+            return .failure(error)
+        }
     }
 }
