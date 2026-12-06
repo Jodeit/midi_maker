@@ -47,6 +47,16 @@ It prints a link. Open it on your iPad (or anywhere); it fills in the backend ad
 
 Keep the Mac awake and `run.sh` running while you use it. The tunnel address changes each run, so use the fresh link each time.
 
+### Always on, with Tailscale (for the iPad app)
+
+Install [Tailscale](https://tailscale.com/download) on the Mac and the iPad and sign in to the same account. Then, once:
+
+```bash
+./mac-service.sh install
+```
+
+The server now starts at every login and restarts if it crashes, with a key that never changes. If HTTPS certificates are on for your tailnet, it's served at `https://<your-mac>.<tailnet>.ts.net` (reachable only from your own devices); otherwise at the Mac's Tailscale IP. Copy the link it prints, and in the app tap **Songs > Link (via your Mac) > Paste setup link**. `./mac-service.sh link` prints it again; `status` and `uninstall` do what they say.
+
 ## Same-Wi-Fi mode (no tunnel)
 
 If a tunnel can't connect (e.g. a corporate security client blocks it), serve everything from the Mac and open it from an iPad on the same Wi-Fi:
