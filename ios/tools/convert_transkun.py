@@ -124,24 +124,31 @@ def export_aux(m, path):
     print('aux floats', blob.size)
 
 
-class _ConvTransposeThenBias(torch.nn.Module):
+class _StrideEqualsKernelConvT(torch.nn.Module):
+    """ConvTranspose1d with kernel == stride (no overlap) written as a matmul + reshape.
+    Apple's GPU compiler (MPSGraph, macOS 27.2) asserts on the backbone's upConv1dSkip conv_transpose."""
     def __init__(self, conv):
         super().__init__()
-        self.bias = torch.nn.Parameter(conv.bias.detach().clone())
-        conv.bias = None
-        self.conv = conv
+        cin, cout, k = conv.weight.shape
+        self.cout, self.k = cout, k
+        self.weight = torch.nn.Parameter(conv.weight.detach().reshape(cin, cout * k).clone())
+        self.bias = torch.nn.Parameter(conv.bias.detach().clone() if conv.bias is not None else torch.zeros(cout))
 
-    def forward(self, x):
-        return self.conv(x) + self.bias[:, None]
+    def forward(self, x):                      # x [N, Cin, L]
+        n, _, L = x.shape
+        y = torch.matmul(x.transpose(1, 2), self.weight)          # [N, L, Cout*K]
+        y = y.reshape(n, L, self.cout, self.k).permute(0, 2, 1, 3).reshape(n, self.cout, L * self.k)
+        return y + self.bias[:, None]
 
 
-def split_conv_transpose_bias(module):
-    """Replace every biased ConvTranspose1d with conv (no bias) + add."""
+def replace_conv_transpose(module):
+    """Swap every non-overlapping ConvTranspose1d for the matmul form."""
     for name, child in list(module.named_children()):
-        if isinstance(child, torch.nn.ConvTranspose1d) and child.bias is not None:
-            setattr(module, name, _ConvTransposeThenBias(child))
+        if (isinstance(child, torch.nn.ConvTranspose1d) and child.kernel_size == child.stride
+                and child.padding == (0,) and child.output_padding == (0,) and child.groups == 1 and child.dilation == (1,)):
+            setattr(module, name, _StrideEqualsKernelConvT(child))
         else:
-            split_conv_transpose_bias(child)
+            replace_conv_transpose(child)
 
 
 def main():
@@ -152,20 +159,15 @@ def main():
     import coremltools as ct
     m = load_transkun(args.weight, args.conf)
     m.backbone.useGradientCheckpoint = False
-    split_conv_transpose_bias(m)
+    replace_conv_transpose(m)
     w = TKCore(m).eval()
     feats = torch.rand(1, 691, 229, 6)          # one 16 s segment
     traced = torch.jit.trace(w, (feats,), strict=False, check_trace=False)
     args.out.mkdir(parents=True, exist_ok=True)
     for name, prec in [("fp32", ct.precision.FLOAT32), ("fp16", ct.precision.FLOAT16)]:
-        # keep the conv_transpose bias as a separate add: Apple's GPU compiler (MPSGraph, macOS 27.2)
-        # asserts on the fused conv_transpose+bias in the backbone's upConv1dSkip
-        pipeline = ct.PassPipeline.DEFAULT
-        pipeline.remove_passes({"common::fuse_conv_bias"})
         ml = ct.convert(traced, inputs=[ct.TensorType(name="features", shape=feats.shape)],
                         outputs=[ct.TensorType(name=n) for n in ["ctx", "q", "k", "diag"]],
-                        minimum_deployment_target=ct.target.iOS17, convert_to="mlprogram", compute_precision=prec,
-                        pass_pipeline=pipeline)
+                        minimum_deployment_target=ct.target.iOS17, convert_to="mlprogram", compute_precision=prec)
         ml.author = "Yujia Yan (Transkun), MIT"
         ml.save(str(args.out / f"Transkun_{name}.mlpackage")); print("saved", name)
     export_aux(m, args.out / "Transkun_aux.f32")
