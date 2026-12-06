@@ -14,6 +14,9 @@ LABEL="io.github.jodeit.midimaker.server"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 CONF="$HOME/.config/midi_maker"
 PORT="${PORT:-8000}"
+# localhost only: `tailscale serve` is the way in. HOST=0.0.0.0 also opens it to your Wi-Fi (needed for
+# the plain-http Tailscale fallback below).
+HOST="${HOST:-127.0.0.1}"
 PY="${PYTHON:-$DIR/.venv/bin/python}"
 LOGS="$HOME/Library/Logs/midi_maker"
 
@@ -59,11 +62,12 @@ install() {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>$PY</string><string>$DIR/server/app.py</string></array>
+  <!-- caffeinate -s: no system sleep while on power, so the iPad can reach it; on battery the Mac sleeps as usual -->
+  <key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string><string>-s</string><string>$PY</string><string>$DIR/server/app.py</string></array>
   <key>WorkingDirectory</key><string>$DIR</string>
   <key>EnvironmentVariables</key><dict>
     <key>MIDI_MAKER_KEY</key><string>$k</string>
-    <key>HOST</key><string>0.0.0.0</string>
+    <key>HOST</key><string>$HOST</string>
     <key>PORT</key><string>$PORT</string>
     <key>PATH</key><string>$DIR/.venv/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
