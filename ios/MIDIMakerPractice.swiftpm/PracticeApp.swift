@@ -33,11 +33,12 @@ struct ContentView: View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
                       reloadToken: reloadToken,
                       song: song,
-                      onBluetoothRequest: { showBluetooth = true })
+                      onBluetoothRequest: { showBluetooth = true },
+                      onMakeMIDI: { showMake = true })
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .bottomLeading) {
                 Button { showMake = true } label: {
-                    Label("Make MIDI", systemImage: "waveform.badge.plus")
+                    Label("Songs", systemImage: "music.note.list")
                         .padding(.horizontal, 12).padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
                 }

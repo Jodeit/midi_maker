@@ -12,7 +12,6 @@ struct MakeMIDIView: View {
     @AppStorage("backend") private var backend = ""
     @AppStorage("backendKey") private var backendKey = ""
     @State private var link = ""
-    @State private var recent: [URL] = []
     @State private var song: URL?
     @State private var showImporter = false
     @State private var running = false
@@ -26,7 +25,29 @@ struct MakeMIDIView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section {
+                if !library.isEmpty {
+                    // each song opens with its backing tracks (vocals, band, song) when it has them
+                    Section("Your songs") {
+                        ForEach(library) { song in
+                            HStack {
+                                Button { onOpen(song); dismiss() } label: {
+                                    HStack {
+                                        Text(song.title)
+                                        if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
+                                    }
+                                }
+                                .disabled(running)
+                                Spacer()
+                                ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
+                            }
+                        }
+                        .onDelete { idx in
+                            for i in idx { SongLibrary.delete(library[i]) }
+                            library = SongLibrary.all()
+                        }
+                    }
+                }
+                Section("Make a new one") {
                     Picker("From", selection: $source) {
                         Text("Song file").tag("file")
                         Text("Link (via your Mac)").tag("link")
@@ -76,55 +97,20 @@ struct MakeMIDIView: View {
                         if !result.backing.isEmpty { Text("Pick Vocals, Band or Song next to Backing in the player to hear it along with the notes.") }
                     }
                 }
-                if !recent.isEmpty {
-                    Section("Recent songs") {
-                        ForEach(recent, id: \.self) { url in
-                            HStack {
-                                Button(url.deletingPathExtension().lastPathComponent) {
-                                    if let data = try? Data(contentsOf: url) { onOpen(url.lastPathComponent, data); dismiss() }
-                                }
-                                Spacer()
-                                ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
-                            }
-                        }
-                        .onDelete { idx in
-                            for i in idx { try? FileManager.default.removeItem(at: recent[i]) }
-                            loadRecent()
-                        }
-                    }
-                }
                 if !report.isEmpty {
                     Section("Details") {
                         Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                         Button("Copy details") { UIPasteboard.general.string = report }
                     }
                 }
-                if !library.isEmpty {
-                    // each song opens with its backing tracks (vocals, band, song) when it has them
-                    Section("Recent songs") {
-                        ForEach(library) { song in
-                            HStack {
-                                Button { onOpen(song); dismiss() } label: {
-                                    HStack {
-                                        Text(song.title)
-                                        if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
-                                    }
-                                }
-                                .disabled(running)
-                                Spacer()
-                                ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
-                            }
-                        }
-                        .onDelete { idx in
-                            for i in idx { SongLibrary.delete(library[i]) }
-                            library = SongLibrary.all()
-                        }
-                    }
-                }
             }
             .onAppear { library = SongLibrary.all() }
-            .navigationTitle("Make MIDI from a song")
-            .toolbar { Button("Close") { dismiss() }.disabled(running) }
+            .navigationTitle("Songs")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon).disabled(running)
+                }
+            }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { r in
                 guard case .success(let url) = r else { return }
                 let ok = url.startAccessingSecurityScopedResource()
@@ -136,16 +122,6 @@ struct MakeMIDIView: View {
             }
         }
         .interactiveDismissDisabled(running)
-        .onAppear(perform: loadRecent)
-        .onChange(of: result?.url) { loadRecent() }
-    }
-
-    /// MIDI files this screen has made, newest first (they live in the app's Documents folder).
-    private func loadRecent() {
-        let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        func date(_ u: URL) -> Date { (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
-        recent = files.filter { $0.pathExtension.lowercased() == "mid" }.sorted { date($0) > date($1) }
     }
 
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
