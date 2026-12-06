@@ -1,0 +1,342 @@
+import Accelerate
+import CoreML
+import Foundation
+
+/// A transcribed note (or pedal, when pitch is -64 sustain / -67 soft), in seconds.
+public struct TranscribedNote {
+    public var start: Double
+    public var end: Double
+    public var pitch: Int
+    public var velocity: Int
+    var hasOnset = true
+    var hasOffset = true
+}
+
+/// On-device Transkun V2 piano transcription. The Core ML model holds the transformer backbone and
+/// the scorer's projection; this file does the rest of transkun.ModelTransformer.transcribe:
+/// 16 s segments every 8 s, framing + gain normalisation + 6-window spectra + mel (the front end),
+/// the fp32 interval scores, the semi-CRF Viterbi decode (viterbiBackward), the velocity / onset-offset
+/// heads, and stitching segments together.
+public final class Transkun {
+    static let fs = 44_100.0
+    static let hop = 1024
+    static let win = 4096
+    static let nBins = 2049
+    static let nMels = 229
+    static let nWins = 6
+    static let dim = 256
+    static let pitches: [Int] = [-64, -67] + Array(21...108)
+    static let segSeconds = 16.0, stepSeconds = 8.0
+
+    public struct Timing {
+        public var segments = 0
+        public var frontEnd = 0.0, model = 0.0, decode = 0.0
+    }
+
+    private let model: MLModel
+    // aux weights
+    private let windows: [Float]      // [6, 4096]
+    private let mel: [Float]          // [2049, 229]
+    private let velW1: [Float], velB1: [Float], velW2: [Float], velB2: [Float]
+    private let ofW1: [Float], ofB1: [Float], ofW2: [Float], ofB2: [Float]
+    private let dft: vDSP.DiscreteFourierTransform<Float>
+
+    public init(model: MLModel, auxURL: URL) throws {
+        self.model = model
+        let data = try Data(contentsOf: auxURL)
+        let all = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        var o = 0
+        func take(_ n: Int) -> [Float] { defer { o += n }; return Array(all[o..<o + n]) }
+        windows = take(6 * 4096); mel = take(2049 * 229)
+        velW1 = take(512 * 768); velB1 = take(512); velW2 = take(128 * 512); velB2 = take(128)
+        ofW1 = take(512 * 768); ofB1 = take(512); ofW2 = take(4 * 512); ofB2 = take(4)
+        guard o == all.count else {
+            throw NSError(domain: "Transkun", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 has the wrong size"])
+        }
+        dft = try vDSP.DiscreteFourierTransform(count: Self.win, direction: .forward, transformType: .complexComplex, ofType: Float.self)
+    }
+
+    // MARK: - Whole song
+
+    public func transcribe(left: [Float], right: [Float], progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
+        var timing = Timing()
+        let padBegin = Self.segSeconds - Self.stepSeconds
+        let padN = Int((padBegin * Self.fs).rounded(.up))
+        let n = left.count
+        let nSample = n + 2 * padN
+        let stepSize = Int((Self.stepSeconds * Self.fs / Double(Self.hop)).rounded(.up)) * Self.hop
+        let segmentSize = Int((Self.segSeconds * Self.fs).rounded(.up))
+        let lastFrameIdx = Int((Double(segmentSize) / Double(Self.hop)).rounded())
+        var startPos = [Int](repeating: Int((padBegin * Self.fs / Double(Self.hop)).rounded(.down)), count: Self.pitches.count)
+
+        var byPitch: [Int: [TranscribedNote]] = [:]
+        var pitchOrder: [Int] = []
+        let starts = Array(stride(from: 0, to: nSample, by: stepSize))
+        for (si, i) in starts.enumerated() {
+            // slice [i, i+segmentSize) of the zero-padded signal
+            var seg = [[Float]](repeating: [Float](repeating: 0, count: segmentSize), count: 2)
+            let lo = max(i, padN), hi = min(i + segmentSize, padN + n)
+            if hi > lo {
+                for (c, src) in [left, right].enumerated() {
+                    seg[c].withUnsafeMutableBufferPointer { d in
+                        src.withUnsafeBufferPointer { s in
+                            (d.baseAddress! + (lo - i)).update(from: s.baseAddress! + (lo - padN), count: hi - lo)
+                        }
+                    }
+                }
+            }
+            let beginTime = Double(i) / Self.fs - padBegin
+            let (events, lastP) = try transcribeSegment(seg, forcedStart: startPos, lastFrameIdx: lastFrameIdx, timing: &timing)
+            startPos = lastP.map { max($0 - stepSize / Self.hop, 0) }
+
+            for var e in events {
+                e.start += beginTime; e.end += beginTime
+                e.start = max(e.start, 0); e.end = max(e.end, e.start)
+                if var list = byPitch[e.pitch], let last = list.last {
+                    if e.start < last.end {
+                        if e.hasOnset {
+                            list[list.count - 1] = e
+                        } else {
+                            list[list.count - 1].hasOffset = e.hasOffset
+                            list[list.count - 1].end = max(e.end, last.end)
+                        }
+                        byPitch[e.pitch] = list
+                        continue
+                    }
+                }
+                if e.hasOnset {
+                    if byPitch[e.pitch] == nil { byPitch[e.pitch] = []; pitchOrder.append(e.pitch) }
+                    byPitch[e.pitch]!.append(e)
+                }
+            }
+            timing.segments += 1
+            progress(Double(si + 1) / Double(starts.count))
+        }
+        for p in pitchOrder where !(byPitch[p]?.isEmpty ?? true) {
+            byPitch[p]![byPitch[p]!.count - 1].hasOffset = true
+        }
+        let all = pitchOrder.flatMap { byPitch[$0] ?? [] }.filter { $0.hasOffset }
+        return (Self.resolveOverlapping(all), timing)
+    }
+
+    static func sortKey(_ a: TranscribedNote, _ b: TranscribedNote) -> Bool {
+        (a.start, a.end, a.pitch) < (b.start, b.end, b.pitch)
+    }
+
+    static func resolveOverlapping(_ input: [TranscribedNote]) -> [TranscribedNote] {
+        var notes = input.sorted(by: sortKey)
+        var lastIdx: [Int: Int] = [:]
+        for idx in notes.indices {
+            let p = notes[idx].pitch
+            if let j = lastIdx[p], notes[j].end > notes[idx].start { notes[j].end = notes[idx].start }
+            lastIdx[p] = idx
+        }
+        return notes.sorted(by: sortKey).filter { $0.start < $0.end }
+    }
+
+    // MARK: - One 16 s segment
+
+    private func transcribeSegment(_ seg: [[Float]], forcedStart: [Int], lastFrameIdx: Int,
+                                   timing: inout Timing) throws -> ([TranscribedNote], [Int]) {
+        var t0 = CFAbsoluteTimeGetCurrent()
+        let (features, T) = frontEnd(seg)
+        timing.frontEnd += CFAbsoluteTimeGetCurrent() - t0
+
+        t0 = CFAbsoluteTimeGetCurrent()
+        let input = try MLDictionaryFeatureProvider(dictionary: ["features": MLFeatureValue(multiArray: features)])
+        let out = try model.prediction(from: input)
+        func arr(_ name: String) throws -> [Float] {
+            guard let a = out.featureValue(for: name)?.multiArrayValue else {
+                throw NSError(domain: "Transkun", code: 2, userInfo: [NSLocalizedDescriptionKey: "Model output \(name) missing"])
+            }
+            return DemucsSeparator.floats(a)
+        }
+        let ctx = try arr("ctx"), q = try arr("q"), k = try arr("k"), diag = try arr("diag")
+        timing.model += CFAbsoluteTimeGetCurrent() - t0
+
+        t0 = CFAbsoluteTimeGetCurrent()
+        let D = Self.dim, nSym = Self.pitches.count
+        var intervals: [[(Int, Int)]] = []
+        var S = [Float](repeating: 0, count: T * T)
+        for s in 0..<nSym {
+            // S[e][b] = (q_e . k_b) * |e - b| + diag_e on the diagonal, in fp32
+            q.withUnsafeBufferPointer { qp in
+                k.withUnsafeBufferPointer { kp in
+                    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(T), Int32(T), Int32(D), 1,
+                                qp.baseAddress! + s * T * D, Int32(D), kp.baseAddress! + s * T * D, Int32(D), 0, &S, Int32(T))
+                }
+            }
+            for e in 0..<T {
+                for b in 0..<T { S[e * T + b] *= Float(abs(e - b)) }
+                S[e * T + e] += diag[s * T + e]
+            }
+            intervals.append(Self.viterbiBackward(S, T: T, forcedStart: forcedStart[s]))
+        }
+
+        // attribute heads on every decoded interval
+        var attrs: [Float] = []
+        for (s, list) in intervals.enumerated() {
+            for (b, e) in list {
+                let a = Array(ctx[(s * T + b) * D ..< (s * T + b + 1) * D])
+                let c = Array(ctx[(s * T + e) * D ..< (s * T + e + 1) * D])
+                attrs += a; attrs += c; attrs += vDSP.multiply(a, c)
+            }
+        }
+        let nI = attrs.count / (3 * D)
+        var notes: [TranscribedNote] = []
+        var lastP = [Int](repeating: 0, count: nSym)
+        if nI > 0 {
+            let vel = Self.mlp(attrs, n: nI, w1: velW1, b1: velB1, w2: velW2, b2: velB2, out: 128)
+            let of = Self.mlp(attrs, n: nI, w1: ofW1, b1: ofB1, w2: ofW2, b2: ofB2, out: 4)
+            let frameDur = Double(Self.hop) / Self.fs
+            var count = 0
+            for (s, list) in intervals.enumerated() {
+                var lastEnd = 0.0
+                for (b, e) in list {
+                    let v = vel[count * 128 ..< (count + 1) * 128]
+                    let velocity = v.indices.max { v[$0] < v[$1] || (v[$0] == v[$1] && $0 > $1) }! - count * 128
+                    let o0 = Self.cbOffset(of[count * 4]), o1 = Self.cbOffset(of[count * 4 + 1])
+                    let p0 = of[count * 4 + 2] > 0, p1 = of[count * 4 + 3] > 0
+                    var start = (Double(b) + o0) * frameDur
+                    var end = (Double(e) + o1) * frameDur
+                    let hasOnset = b > 0 || p0
+                    let hasOffset = e < lastFrameIdx || p1
+                    start = max(start, lastEnd)
+                    end = max(end, start + 1e-8)
+                    lastEnd = end
+                    notes.append(TranscribedNote(start: start, end: end, pitch: Self.pitches[s], velocity: velocity,
+                                                 hasOnset: hasOnset, hasOffset: hasOffset))
+                    if hasOffset { lastP[s] = e }
+                    count += 1
+                }
+            }
+            notes.sort(by: Self.sortKey)
+        }
+        timing.decode += CFAbsoluteTimeGetCurrent() - t0
+        return (notes, lastP)
+    }
+
+    /// (ContinuousBernoulli(logits).mean - 0.5) / 0.99, clamped to +-0.5
+    static func cbOffset(_ logit: Float) -> Double {
+        let p = 1 / (1 + exp(-Double(logit)))
+        let mean: Double
+        if p <= 0.499 || p > 0.501 {
+            mean = p / (2 * p - 1) + 1 / (log1p(-p) - log(p))
+        } else {
+            let x = p - 0.5
+            mean = 0.5 + (1.0 / 3.0 + 16.0 / 45.0 * x * x) * x
+        }
+        return min(max((mean - 0.5) / 0.99, -0.5), 0.5)
+    }
+
+    /// Linear(768,512) -> GELU -> Linear(512,out), rows of x are [n, 768].
+    static func mlp(_ x: [Float], n: Int, w1: [Float], b1: [Float], w2: [Float], b2: [Float], out: Int) -> [Float] {
+        var h = [Float](repeating: 0, count: n * 512)
+        for r in 0..<n { for j in 0..<512 { h[r * 512 + j] = b1[j] } }
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(n), 512, 768, 1, x, 768, w1, 768, 1, &h, 512)
+        for i in h.indices { let v = h[i]; h[i] = 0.5 * v * (1 + erff(v / 2.0.squareRoot().float)) }
+        var y = [Float](repeating: 0, count: n * out)
+        for r in 0..<n { for j in 0..<out { y[r * out + j] = b2[j] } }
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(n), Int32(out), 512, 1, h, 512, w2, 512, 1, &y, Int32(out))
+        return y
+    }
+
+    /// transkun.CRF.viterbiBackward for one symbol. score is [end][begin], noise scores are zero.
+    static func viterbiBackward(_ score: [Float], T: Int, forcedStart: Int) -> [(Int, Int)] {
+        var q = [Float](repeating: 0, count: T)
+        var ptr = [Int](repeating: -1, count: T)   // ptr[j]: -1 skip, else end index
+        let dT = score[(T - 1) * T + (T - 1)]
+        q[T - 1] = dT > 0 ? dT : 0
+        for j in stride(from: T - 2, through: 0, by: -1) {
+            var best = q[j + 1]   // skip (noise score 0)
+            var sel = -1
+            for e in (j + 1)..<T {
+                let v = q[e] + score[e * T + j]
+                if v > best { best = v; sel = e }
+            }
+            ptr[j] = sel
+            let d = score[j * T + j]
+            q[j] = best + (d > 0 ? d : 0)
+        }
+        var result: [(Int, Int)] = []
+        var j = forcedStart
+        while j < T - 1 {
+            if score[j * T + j] > 0 { result.append((j, j)) }
+            let sel = ptr[j]
+            if sel < 0 {
+                j += 1
+            } else {
+                result.append((j, sel)); j = sel
+            }
+        }
+        if dT > 0 { result.append((T - 1, T - 1)) }
+        return result
+    }
+
+    // MARK: - Front end (makeFrame + gain normalisation + MelSpectrum)
+
+    private func frontEnd(_ seg: [[Float]]) -> (MLMultiArray, Int) {
+        let hop = Self.hop, n = Self.win, len = seg[0].count
+        let T = Int((Double(len) / Double(hop)).rounded(.up)) + 1
+        let padded = (T - 1) * hop + n
+        // zero-padded signals with n/2 on the left
+        let p = seg.map { ch -> [Float] in
+            var out = [Float](repeating: 0, count: padded)
+            out.withUnsafeMutableBufferPointer { d in ch.withUnsafeBufferPointer { (d.baseAddress! + n / 2).update(from: $0.baseAddress!, count: len) } }
+            return out
+        }
+        // mean / std over the frames tensor [2, T, n]: each sample counts once per frame it is in
+        var sum = 0.0, sumSq = 0.0
+        for m in 0..<padded {
+            let firstT = max(0, (m - n + hop) / hop), lastT = min(T - 1, m / hop)
+            let cnt = lastT >= firstT ? Double(lastT - firstT + 1) : 0
+            if cnt == 0 { continue }
+            for c in 0..<2 { let v = Double(p[c][m]); sum += cnt * v; sumSq += cnt * v * v }
+        }
+        let N = Double(2 * T * n)
+        let mean = sum / N
+        let std = ((sumSq - N * mean * mean) / (N - 1)).squareRoot()
+        let a = Float(1 / (std + 1e-8)), b = Float(-mean / (std + 1e-8))
+
+        // power spectra, averaged over the 2 channels: power[(t*6 + w) * 2049 + k]
+        var power = [Float](repeating: 0, count: T * Self.nWins * Self.nBins)
+        var frame = [Float](repeating: 0, count: n), inRe = frame, inIm = frame, outRe = frame, outIm = frame
+        let scale = 1 / Float(n)   // ortho norm squared, times 0.5 for the channel mean is applied below
+        for t in 0..<T {
+            for c in 0..<2 {
+                p[c].withUnsafeBufferPointer { src in
+                    var aa = a, bb = b
+                    vDSP_vsmsa(src.baseAddress! + t * hop, 1, &aa, &bb, &frame, 1, vDSP_Length(n))
+                }
+                for w in 0..<Self.nWins {
+                    windows.withUnsafeBufferPointer { wp in
+                        vDSP_vmul(frame, 1, wp.baseAddress! + w * n, 1, &inRe, 1, vDSP_Length(n))
+                    }
+                    dft.transform(inputReal: inRe, inputImaginary: inIm, outputReal: &outRe, outputImaginary: &outIm)
+                    let base = (t * Self.nWins + w) * Self.nBins
+                    for k in 0..<Self.nBins {
+                        power[base + k] += 0.5 * scale * (outRe[k] * outRe[k] + outIm[k] * outIm[k])
+                    }
+                }
+            }
+        }
+        // mel: [T*6, 2049] x [2049, 229]
+        var melOut = [Float](repeating: 0, count: T * Self.nWins * Self.nMels)
+        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(T * Self.nWins), Int32(Self.nMels), Int32(Self.nBins), 1,
+                    power, Int32(Self.nBins), mel, Int32(Self.nMels), 0, &melOut, Int32(Self.nMels))
+        let eps: Float = 1e-5, logEps = log(eps)
+        let features = try! MLMultiArray(shape: [1, NSNumber(value: T), NSNumber(value: Self.nMels), NSNumber(value: Self.nWins)], dataType: .float32)
+        let fp = features.dataPointer.bindMemory(to: Float.self, capacity: T * Self.nMels * Self.nWins)
+        for t in 0..<T {
+            for w in 0..<Self.nWins {
+                for m in 0..<Self.nMels {
+                    let v = melOut[(t * Self.nWins + w) * Self.nMels + m]
+                    fp[(t * Self.nMels + m) * Self.nWins + w] = (log(v + eps) - logEps) / -logEps
+                }
+            }
+        }
+        return (features, T)
+    }
+}
+
+private extension Double { var float: Float { Float(self) } }

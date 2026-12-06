@@ -167,24 +167,8 @@ struct DemucsSpikeView: View {
         }
     }
 
-    /// Compiles the bundled .mlpackage once and caches the compiled model in Application Support.
     private static func loadModel(_ engine: Engine) async throws -> MLModel {
-        let fm = FileManager.default
-        let cacheDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
-        let compiled = cacheDir.appendingPathComponent("\(engine.modelName).mlmodelc")
-        if !fm.fileExists(atPath: compiled.path) {
-            guard let pkg = Bundle.main.url(forResource: engine.modelName, withExtension: "mlpackage", subdirectory: "Models") else {
-                throw NSError(domain: "Demucs", code: 2, userInfo: [NSLocalizedDescriptionKey:
-                    "\(engine.modelName).mlpackage isn't in this build. Copy it into the app's Models folder and rebuild."])
-            }
-            let tmp = try await MLModel.compileModel(at: pkg)
-            try? fm.removeItem(at: compiled)
-            try fm.moveItem(at: tmp, to: compiled)
-        }
-        let config = MLModelConfiguration()
-        config.computeUnits = engine.units
-        return try MLModel(contentsOf: compiled, configuration: config)
+        try await ModelStore.load(engine.modelName, units: engine.units)
     }
 }
 

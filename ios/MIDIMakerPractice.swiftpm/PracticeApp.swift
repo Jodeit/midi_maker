@@ -25,13 +25,25 @@ struct ContentView: View {
     @State private var showSettings = false
     @State private var showBluetooth = false
     @State private var showSpike = false
+    @State private var showMake = false
+    @State private var song: (id: UUID, name: String, data: Data)?
     @State private var reloadToken = UUID()
 
     var body: some View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
                       reloadToken: reloadToken,
+                      song: song,
                       onBluetoothRequest: { showBluetooth = true })
             .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .bottomLeading) {
+                Button { showMake = true } label: {
+                    Label("Make MIDI", systemImage: "waveform.badge.plus")
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
+                .padding(10)
+                .opacity(0.8)
+            }
             .overlay(alignment: .bottomTrailing) {
                 Button { showSettings = true } label: {
                     Image(systemName: "gearshape.fill")
@@ -49,6 +61,9 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showBluetooth) {
                 BluetoothMIDIView()
+            }
+            .sheet(isPresented: $showMake) {
+                MakeMIDIView { name, data in song = (UUID(), name, data) }
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()

@@ -5,6 +5,8 @@ import WebKit
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
+    /// A MIDI file made on the device, to open in the player. Changing the UUID opens it.
+    var song: (id: UUID, name: String, data: Data)? = nil
     var onBluetoothRequest: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest) }
@@ -29,6 +31,10 @@ struct PlayerWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        if let song, context.coordinator.songID != song.id {
+            context.coordinator.songID = song.id
+            context.coordinator.open(song.name, song.data)
+        }
         guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
         context.coordinator.loaded = (url, reloadToken)
         webView.load(URLRequest(url: url))
@@ -37,6 +43,7 @@ struct PlayerWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler {
         weak var webView: WKWebView?
         var loaded: (URL, UUID)?
+        var songID: UUID?
         let bridge = MIDIBridge()
         let onBluetoothRequest: () -> Void
 
@@ -51,6 +58,18 @@ struct PlayerWebView: UIViewRepresentable {
             bridge.onMessage = { [weak self] source, bytes in
                 let list = bytes.map(String.init).joined(separator: ",")
                 self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.receive(\(source),[\(list)])")
+            }
+        }
+
+        /// Hands MIDI bytes to the page's own file loader (window.__player in docs/player/app.js).
+        func open(_ name: String, _ data: Data) {
+            let js = """
+            const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+            await window.__player.show(await window.__player.openFile(name, bytes));
+            """
+            webView?.callAsyncJavaScript(js, arguments: ["b64": data.base64EncodedString(), "name": name],
+                                         in: nil, in: .page) { result in
+                if case .failure(let e) = result { print("player open failed:", e) }
             }
         }
 
