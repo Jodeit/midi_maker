@@ -27,6 +27,7 @@ struct UseTabSheet: View {
     @AppStorage("backend") private var backend = ""
     @AppStorage("backendKey") private var backendKey = ""
     @State private var video = ""
+    @State private var pasted = ""
     @State private var running = false
     @State private var stage = ""
     @State private var error: String?
@@ -64,9 +65,17 @@ struct UseTabSheet: View {
                         Text("The videos Ultimate Guitar shows for this song. The first is usually the original recording.")
                     }
                 }
+                if picked.videos.isEmpty {
+                    Section {
+                        TextField("Paste a YouTube link for this song", text: $pasted)
+                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    } header: { Text("Recording") } footer: {
+                        Text("No videos came with this page. Scroll the tab page down to its video section first, or paste a link.")
+                    }
+                }
                 Section {
                     Button(running ? "Working…" : "Make the song from this video") { make() }
-                        .disabled(video.isEmpty || backend.isEmpty || running)
+                        .disabled((picked.videos.isEmpty ? !pasted.contains("http") : video.isEmpty) || backend.isEmpty || running)
                     if backend.isEmpty {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -112,7 +121,8 @@ struct UseTabSheet: View {
     private func make() {
         running = true; error = nil; stage = "Sending the video to your Mac"
         UIApplication.shared.isIdleTimerDisabled = true
-        let link = "https://www.youtube.com/watch?v=\(video)"
+        let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        let link = picked.videos.isEmpty ? p : "https://www.youtube.com/watch?v=\(video)"
         let song = Song(midiURL: SongLibrary.url(for: name + ".mid"))
         let (base, key, data) = (backend, backendKey, picked.data)
         Task {

@@ -14,6 +14,8 @@ window.__ugReader = (() => {
   };
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
+    // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
+    version: 2,
     /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
     tab() {
       if (window.__ugProMeta) return window.__ugProMeta;

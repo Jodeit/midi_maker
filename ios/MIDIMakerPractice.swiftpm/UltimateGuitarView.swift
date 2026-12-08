@@ -121,13 +121,20 @@ struct UltimateGuitarView: View {
     /// (so fixes don't need an app reinstall), else the copy built into the app.
     private func withReader(_ web: WKWebView, then: @escaping () -> Void) {
         let builtIn = { web.evaluateJavaScript(ugReaderJS + "\n;0") { _, _ in then() } }
+        // the site's copy wins only if it is at least as new as the one built into this app
+        let pickNewest = ugReaderJS + "\n;window.__ugBuiltIn = window.__ugReader;0"
+        let keepNewest = "if (!((window.__ugReader || {}).version >= (window.__ugBuiltIn || {}).version)) window.__ugReader = window.__ugBuiltIn;0"
         guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
         var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             DispatchQueue.main.async {
                 guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
                       js.contains("__ugReader") else { return builtIn() }
-                web.evaluateJavaScript(js + "\n;0") { _, err in if err != nil { builtIn() } else { then() } }
+                web.evaluateJavaScript(pickNewest) { _, _ in
+                    web.evaluateJavaScript(js + "\n;0") { _, err in
+                        if err != nil { builtIn() } else { web.evaluateJavaScript(keepNewest) { _, _ in then() } }
+                    }
+                }
             }
         }.resume()
     }
@@ -270,6 +277,8 @@ window.__ugReader = (() => {
   };
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
+    // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
+    version: 2,
     /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
     tab() {
       if (window.__ugProMeta) return window.__ugProMeta;
