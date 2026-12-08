@@ -6,10 +6,10 @@ export const HAND_COLOR = { R: '#4fc3f7', L: '#ffb74d' };
 export const THEMES = {
   dark: { bg: '#12141a', lane: '#161922', octave: '#252a36', bar: '#3a4152', beat: '#1c2029', num: '#6b7385',
     hitLine: '#3a4152', white: '#f4f1ea', black: '#1d1f24', label: '#0d1016', keyName: '#8a8f99',
-    hand: HAND_COLOR, dim: { R: '#2a6f8f', L: '#94683a' }, miss: '#5b3138' },
+    hand: HAND_COLOR, dim: { R: '#2a6f8f', L: '#94683a' }, miss: '#5b3138', chord: '#c7b8ff' },
   light: { bg: '#fbf8f1', lane: '#f4f0e6', octave: '#e6dfcf', bar: '#d6ccb6', beat: '#efe9dc', num: '#a39a86',
     hitLine: '#c9bfa8', white: '#fffdf8', black: '#26272b', label: '#ffffff', keyName: '#9a9384',
-    hand: { R: '#3f8fd2', L: '#e0843c' }, dim: { R: '#a9cbe8', L: '#efc39d' }, miss: '#e6b3b8' },
+    hand: { R: '#3f8fd2', L: '#e0843c' }, dim: { R: '#a9cbe8', L: '#efc39d' }, miss: '#e6b3b8', chord: '#6a55d8' },
 };
 
 /** Key layout for pitches lo..hi (widened to whole octaves, at least 3). */
@@ -93,7 +93,10 @@ export function draw(g, W, H, v) {
       const pad = k.black ? 1 : 2;
       g.fillStyle = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
       roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(6, k.w / 3));
-      g.fill();
+      if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
+        g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
+        g.strokeStyle = g.fillStyle; g.lineWidth = 1.5; g.stroke();
+      } else g.fill();
       if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
       if (v.labels && bot - top > 16 && k.w > 12) {
         g.fillStyle = T.label;
@@ -112,6 +115,24 @@ export function draw(g, W, H, v) {
     if (y < 16 || y > rollH - 4) continue;
     g.fillStyle = T.bg; g.globalAlpha = 0.85; g.fillRect(2, y - 16, w, 15); g.globalAlpha = 1;
     g.fillStyle = T.num; g.fillText(label, 6, y - 4);
+  }
+
+  // chord names (chord-sheet songs): a tag on the right edge where each chord starts
+  if (v.score.chords) {
+    g.textAlign = 'right';
+    g.font = '700 15px system-ui, sans-serif';
+    let prevY = 1e9;
+    for (const c of v.score.chords) {
+      if (c.t + c.d < v.time - 0.05) continue;
+      if (c.t > v.time + v.lookahead) break;
+      const y = Math.min(rollH - 4, yOf(c.t));
+      if (y < 18 || prevY - y < 18) continue;
+      prevY = y;
+      const w = g.measureText(c.name).width + 12;
+      g.fillStyle = T.bg; g.globalAlpha = 0.85; g.fillRect(W - w - 4, y - 18, w, 17); g.globalAlpha = 1;
+      g.fillStyle = T.chord || T.num; g.fillText(c.name, W - 10, y - 5);
+    }
+    g.textAlign = 'left';
   }
 
   // hit line

@@ -47,3 +47,19 @@ one of them (or Off) and a volume. It plays in time with the falling notes: it f
 slider without changing pitch, jumps with seeks and loops, and pauses while *Wait for me* waits.
 *Make MIDI → Recent songs* reopens earlier songs with their tracks. Link mode fetches the same tracks
 from your Mac's server (`/api/jobs/<id>/audio/vocals|band|song`).
+
+## Ultimate Guitar
+
+*Songs → Ultimate Guitar → Browse Ultimate Guitar* opens UG in a browser inside the app. Sign in there
+once; the sign-in stays in the app's web storage on the iPad and is never sent anywhere else.
+
+- **Use this tab** (on a tab page) hands the page's own chord data to the player's Chords dialog. On an
+  Official tab, the app keeps a copy of the timed chords/lyrics the page itself loads
+  (`api-web.ultimate-guitar.com/v1/tab/pro/meta`), so the chords line up bar by bar with the recording.
+  With a song open, *Line up with the song that's open* makes the chord part play along with it, and
+  **Part** switches between Chords, Chords + fills and Full song.
+- **Import My Tabs** opens your My Tabs page and saves its list (names and links only) to
+  `ug-library.json` in the app's Documents. It shows up as *My Tabs* under Ultimate Guitar in Songs,
+  searchable; tapping one opens that tab in the browser.
+
+Nothing is fetched from UG by the app or any server: it only reads pages you open yourself.

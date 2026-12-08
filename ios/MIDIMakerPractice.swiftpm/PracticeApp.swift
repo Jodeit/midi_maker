@@ -27,12 +27,14 @@ struct ContentView: View {
     @State private var showSpike = false
     @State private var showMake = false
     @State private var song: (id: UUID, song: Song)?
+    @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
 
     var body: some View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
                       reloadToken: reloadToken,
                       song: song,
+                      ugTab: ugTab,
                       onBluetoothRequest: { showBluetooth = true },
                       onMakeMIDI: { showMake = true })
             .ignoresSafeArea(edges: .bottom)
@@ -64,7 +66,8 @@ struct ContentView: View {
                 BluetoothMIDIView()
             }
             .sheet(isPresented: $showMake) {
-                MakeMIDIView { picked in song = (UUID(), picked) }
+                MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
+                             onUseTab: { data in ugTab = (UUID(), data); showMake = false })
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()

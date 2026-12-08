@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 /// The vocals and band stems are kept too, so the player can play them along with the falling notes.
 struct MakeMIDIView: View {
     var onOpen: (Song) -> Void
+    /// A tab picked in the Ultimate Guitar browser: its page data, for the player's Chords dialog.
+    var onUseTab: (String) -> Void = { _ in }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("fastModels") private var fastModels = false
     @AppStorage("source") private var source = "file"
@@ -21,6 +23,7 @@ struct MakeMIDIView: View {
     @State private var result: Song?
     @State private var error: String?
     @State private var library: [Song] = []
+    @State private var ugLibrary: [UGTab] = []
 
     var body: some View {
         NavigationStack {
@@ -46,6 +49,14 @@ struct MakeMIDIView: View {
                             library = SongLibrary.all()
                         }
                     }
+                }
+                Section {
+                    NavigationLink("Browse Ultimate Guitar") { UltimateGuitarView(onUseTab: onUseTab) }
+                    if !ugLibrary.isEmpty {
+                        NavigationLink("My Tabs (\(ugLibrary.count))") { UGLibraryView(onUseTab: onUseTab) }
+                    }
+                } header: { Text("Ultimate Guitar") } footer: {
+                    Text("Open a song first, then find its tab and tap Use this tab. The chords line up with the recording, and Part in the player switches between Chords, Chords + fills and Full song.")
                 }
                 Section("Make a new one") {
                     Picker("From", selection: $source) {
@@ -104,7 +115,7 @@ struct MakeMIDIView: View {
                     }
                 }
             }
-            .onAppear { library = SongLibrary.all() }
+            .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load() }
             .navigationTitle("Songs")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

@@ -7,6 +7,8 @@ struct PlayerWebView: UIViewRepresentable {
     let reloadToken: UUID
     /// A song made on the device, to open in the player with its backing tracks. Changing the UUID opens it.
     var song: (id: UUID, song: Song)? = nil
+    /// A tab from the Ultimate Guitar browser (its page data). Changing the UUID opens the player's Chords dialog with it.
+    var ugTab: (id: UUID, data: String)? = nil
     var onBluetoothRequest: () -> Void
     /// The page's own "Make MIDI" link opens the app's Make MIDI sheet instead of the web form.
     var onMakeMIDI: () -> Void = {}
@@ -38,6 +40,10 @@ struct PlayerWebView: UIViewRepresentable {
             context.coordinator.songID = song.id
             context.coordinator.open(song.song)
         }
+        if let ugTab, context.coordinator.ugID != ugTab.id {
+            context.coordinator.ugID = ugTab.id
+            context.coordinator.openUG(ugTab.data)
+        }
         guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
         context.coordinator.loaded = (url, reloadToken)
         webView.load(URLRequest(url: url))
@@ -47,6 +53,7 @@ struct PlayerWebView: UIViewRepresentable {
         weak var webView: WKWebView?
         var loaded: (URL, UUID)?
         var songID: UUID?
+        var ugID: UUID?
         let bridge = MIDIBridge()
         let onBluetoothRequest: () -> Void
         let onMakeMIDI: () -> Void
@@ -81,6 +88,17 @@ struct PlayerWebView: UIViewRepresentable {
             webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
+            }
+        }
+
+        /// Hands an Ultimate Guitar tab to the player's Chords dialog (window.__player.openUG in docs/player/app.js).
+        func openUG(_ data: String) {
+            let js = """
+            if (!window.__player || !window.__player.openUG) throw new Error('Reload the player to get Ultimate Guitar support.');
+            return JSON.stringify(window.__player.openUG(data));
+            """
+            webView?.callAsyncJavaScript(js, arguments: ["data": data], in: nil, in: .page) { result in
+                if case .failure(let e) = result { print("player openUG failed:", e) }
             }
         }
 
