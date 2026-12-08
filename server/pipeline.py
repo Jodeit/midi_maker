@@ -117,7 +117,9 @@ def estimate_tempo(path: Path) -> float:
 
 
 def track_beats(path: Path, log=print):
-    """Beat times (s) of the recording, or None. librosa's beat tracker, tempo kept between 60 and 160 bpm."""
+    """Beat times (s) of the recording, or None. librosa's beat tracker at the song's own tempo (only an obviously
+    doubled or halved count is corrected). Only bar/beat lines, the metronome and the chord part's rhythm use it:
+    the notes keep their real times, so playback speed never changes."""
     try:
         import librosa
         y, sr = librosa.load(str(path), sr=22050)
@@ -126,9 +128,9 @@ def track_beats(path: Path, log=print):
         if len(beats) < 8:
             return None
         ibi = float(np.median(np.diff(beats)))
-        if ibi < 60 / 160:  # double time: keep every other beat
+        if ibi < 60 / 200:  # only a clearly doubled count (over 200 bpm): keep every other beat
             beats = beats[::2]
-        elif ibi > 1.0:     # half time: add the beats in between
+        elif ibi > 60 / 50:  # half time (under 50 bpm): add the beats in between
             mids = (beats[:-1] + beats[1:]) / 2
             beats = np.sort(np.concatenate([beats, mids]))
         log(f"beats: {len(beats)}, about {60 / float(np.median(np.diff(beats))):.0f} bpm")
