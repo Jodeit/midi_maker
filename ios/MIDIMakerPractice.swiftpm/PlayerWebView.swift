@@ -12,8 +12,10 @@ struct PlayerWebView: UIViewRepresentable {
     var onBluetoothRequest: () -> Void
     /// The page's own "Make MIDI" link opens the app's Make MIDI sheet instead of the web form.
     var onMakeMIDI: () -> Void = {}
+    /// The page's gear button (top right of the player) opens the app's settings.
+    var onSettings: () -> Void = {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI) }
+    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -57,10 +59,12 @@ struct PlayerWebView: UIViewRepresentable {
         let bridge = MIDIBridge()
         let onBluetoothRequest: () -> Void
         let onMakeMIDI: () -> Void
+        let onSettings: () -> Void
 
-        init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void) {
+        init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void) {
             self.onBluetoothRequest = onBluetoothRequest
             self.onMakeMIDI = onMakeMIDI
+            self.onSettings = onSettings
             super.init()
             bridge.onSources = { [weak self] sources in
                 guard let data = try? JSONSerialization.data(withJSONObject: sources),
@@ -119,6 +123,8 @@ struct PlayerWebView: UIViewRepresentable {
             switch message.body as? String {
             case "start": bridge.start()
             case "bluetooth": onBluetoothRequest()
+            case "songs": onMakeMIDI()      // tap on the song title
+            case "settings": onSettings()   // the gear, top right
             default: break
             }
         }

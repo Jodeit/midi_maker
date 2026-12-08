@@ -53,9 +53,16 @@
  .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
  #chordInfo{color:var(--dim);margin-right:auto;align-self:center}
  @media (max-width:700px){h1{max-width:100%;width:100%}}
+ /* in the iPad app: the title opens Songs, and a gear (top right) opens the app's settings, keeping the keyboard clear */
+ header{position:relative}
+ body.app header{padding-right:56px}
+ body.app h1{cursor:pointer}
+ body.app h1::after{content:" ▾";color:var(--dim)}
+ #appGear{position:absolute;top:8px;right:10px;padding:6px 10px;font-size:16px}
 </style></head><body>
 <header>
-  <h1 id="title">Practice</h1>
+  <h1 id="title" title="Songs">Practice</h1>
+  <button id="appGear" title="Settings" hidden>⚙︎</button>
   <div class="grp">
     <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
     <button id="chordsBtn" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Chords</button>
