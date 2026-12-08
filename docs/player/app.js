@@ -470,6 +470,7 @@ if (window.__nativeMIDI) {
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
   $('appGear').onclick = () => tell('settings');
+  tell('appUI'); // lets the app hide its own fallback buttons
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
   midi.onChange = (names) => {
     $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'Pair Bluetooth keyboard';
