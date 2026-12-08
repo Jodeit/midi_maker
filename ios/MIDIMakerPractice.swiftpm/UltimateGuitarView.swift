@@ -113,14 +113,14 @@ struct UltimateGuitarView: View {
     /// Puts window.__ugReader into the page: the newest copy from the player's site when it can be fetched
     /// (so fixes don't need an app reinstall), else the copy built into the app.
     private func withReader(_ web: WKWebView, then: @escaping () -> Void) {
-        let builtIn = { web.evaluateJavaScript(ugReaderJS) { _, _ in then() } }
+        let builtIn = { web.evaluateJavaScript(ugReaderJS + "\n;0") { _, _ in then() } }
         guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
         var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
         URLSession.shared.dataTask(with: req) { data, resp, _ in
             DispatchQueue.main.async {
                 guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
                       js.contains("__ugReader") else { return builtIn() }
-                web.evaluateJavaScript(js) { _, err in if err != nil { builtIn() } else { then() } }
+                web.evaluateJavaScript(js + "\n;0") { _, err in if err != nil { builtIn() } else { then() } }
             }
         }.resume()
     }
