@@ -14,8 +14,23 @@ struct PlayerWebView: UIViewRepresentable {
     var onMakeMIDI: () -> Void = {}
     /// The page's gear button (top right of the player) opens the app's settings.
     var onSettings: () -> Void = {}
+    /// Called with false when the page loaded is an older player without the title/gear buttons (so the app
+    /// shows its own), true once the page says it has them.
+    var onPageUI: (Bool) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI)
+    }
+
+    /// Always the current player: skip the cache for the page itself and clear cached scripts once per launch.
+    static var cacheCleared = false
+    static func load(_ webView: WKWebView, _ url: URL) {
+        let go: () -> Void = { _ = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
+        if cacheCleared { go(); return }
+        cacheCleared = true
+        WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
+                                                modifiedSince: .distantPast, completionHandler: go)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -29,11 +44,16 @@ struct PlayerWebView: UIViewRepresentable {
         webView.isInspectable = true // Safari > Develop on a Mac can debug the page
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // no pinch or double-tap zoom: taps on the keys must stay taps
+        webView.scrollView.minimumZoomScale = 1
+        webView.scrollView.maximumZoomScale = 1
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+        webView.scrollView.delegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
         context.coordinator.webView = webView
         context.coordinator.loaded = (url, reloadToken)
-        webView.load(URLRequest(url: url))
+        Self.load(webView, url)
         return webView
     }
 
@@ -48,10 +68,10 @@ struct PlayerWebView: UIViewRepresentable {
         }
         guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
         context.coordinator.loaded = (url, reloadToken)
-        webView.load(URLRequest(url: url))
+        Self.load(webView, url)
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, UIScrollViewDelegate {
         weak var webView: WKWebView?
         var loaded: (URL, UUID)?
         var songID: UUID?
@@ -60,8 +80,12 @@ struct PlayerWebView: UIViewRepresentable {
         let onBluetoothRequest: () -> Void
         let onMakeMIDI: () -> Void
         let onSettings: () -> Void
+        let onPageUI: (Bool) -> Void
+        var pageHasUI = false
 
-        init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void) {
+        init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
+             onPageUI: @escaping (Bool) -> Void) {
+            self.onPageUI = onPageUI
             self.onBluetoothRequest = onBluetoothRequest
             self.onMakeMIDI = onMakeMIDI
             self.onSettings = onSettings
@@ -119,12 +143,25 @@ struct PlayerWebView: UIViewRepresentable {
             onMakeMIDI()
         }
 
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? { nil }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageHasUI = false }
+
+        /// An older player page never says "appUI": then the app shows its own Songs and settings buttons.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, !self.pageHasUI else { return }
+                self.onPageUI(false)
+            }
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             switch message.body as? String {
             case "start": bridge.start()
             case "bluetooth": onBluetoothRequest()
             case "songs": onMakeMIDI()      // tap on the song title
             case "settings": onSettings()   // the gear, top right
+            case "appUI": pageHasUI = true; onPageUI(true)
             default: break
             }
         }

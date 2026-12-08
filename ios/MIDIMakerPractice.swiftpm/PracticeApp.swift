@@ -29,6 +29,7 @@ struct ContentView: View {
     @State private var song: (id: UUID, song: Song)?
     @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
+    @State private var pageHasUI = true
 
     var body: some View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
@@ -37,9 +38,22 @@ struct ContentView: View {
                       ugTab: ugTab,
                       onBluetoothRequest: { showBluetooth = true },
                       onMakeMIDI: { showMake = true },
-                      onSettings: { showSettings = true })
+                      onSettings: { showSettings = true },
+                      onPageUI: { pageHasUI = $0 })
             // Songs: tap the song title (top left). Settings: the gear (top right). The keyboard stays clear.
             .ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .topTrailing) {
+                // only for an older player page without those buttons, so you can always get to Songs and Settings
+                if !pageHasUI {
+                    HStack {
+                        Button { showMake = true } label: { Label("Songs", systemImage: "music.note.list") }
+                        Button { showSettings = true } label: { Image(systemName: "gearshape.fill") }
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(8)
+                }
+            }
             .sheet(isPresented: $showSettings) {
                 SettingsView(playerURL: $playerURL,
                              onBluetooth: { showSettings = false; showBluetooth = true },
