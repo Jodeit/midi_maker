@@ -65,3 +65,20 @@ assert.equal(layerNotes('chords', chordNotes, song, lay.chords).length, chordNot
 assert.equal(layerNotes('full', chordNotes, song, lay.chords).length, song.length);
 assert.equal(isFill({ t: 5.2, d: 0.2, p: 61 }, [{ t: 5, d: 2, pcs: new Set([0, 4, 7]) }], []), true, 'non-chord tone');
 console.log('player-ug tests passed');
+
+// chords heard in a song (no sheet): a pop progression with a tune on top comes back chord for chord
+import { detectChords, rephase } from '../docs/player/detect.js';
+{
+  const seq = ['C', 'Am', 'F', 'G', 'C', 'Am', 'F', 'G', 'Dm', 'G', 'C'];
+  const timed = seq.map((name, i) => ({ name, t: 1 + i * 2, d: 2 }));
+  const notes = arrangeTimed(timed, { style: 'pop', beatLen: () => 0.5 }).tracks.flatMap((t) => t.notes);
+  for (let t = 1; t < 23; t += 0.5) notes.push({ t, d: 0.3, p: [76, 77, 79][(t * 4) % 3], v: 0.6 });
+  const beats = []; for (let t = 0; t < 24; t += 0.5) beats.push({ t });
+  const heard = detectChords(notes, beats);
+  assert.deepEqual(heard.map((c) => c.name), seq, 'heard: ' + heard.map((c) => c.name).join(' '));
+  assert.deepEqual(heard.map((c) => c.t), timed.map((c) => c.t));
+  // bars re-phased so bar lines fall where the chords change (every 4th beat from 1.0 s)
+  const g = rephase(beats, heard, 4);
+  assert.ok(g.bars.every((b) => Math.abs(((b.t - 1) / 2) - Math.round((b.t - 1) / 2)) < 1e-9), 'bars on chord changes');
+}
+console.log('detect tests passed');

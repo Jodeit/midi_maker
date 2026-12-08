@@ -5,6 +5,7 @@ import { importChords, looksLikeChords, parseSheet, arrange, arrangeTimed, STYLE
 import { ugSheet } from './import-ug.js';
 import { alignChords, bestOffset } from './align.js';
 import { layerNotes, MODES } from './layers.js';
+import { detectChords, rephase } from './detect.js';
 import { buildScore, barAt, gridFromTempo } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
@@ -52,6 +53,8 @@ function show(score) {
     song = score; layer = null;
     const saved = localStorage['player.sheetFor:' + score.title];
     if (saved) try { const o = JSON.parse(saved); layer = makeLayer(o.text, o.ug ? ugSheet(o.ug) : null, o.opts); } catch (e) { console.warn(e); }
+    // no chord sheet for this song: use the chords heard in the recording
+    if (!layer) try { layer = heardLayer(chordOpts()); } catch (e) { console.warn(e); }
   }
   partUI();
   return present(compose());
@@ -62,6 +65,9 @@ function compose() {
   if (!layer) return song;
   const notes = layerNotes(part, layer.notes, song.notes, layer.chords);
   const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics || song.lyrics };
+  // bar lines start where the chords change (the beat grid from the recording doesn't know where bar 1 is)
+  const g = rephase(song.beats, layer.chords, 4);
+  if (g) { sc.bars = g.bars; sc.beats = g.beats; }
   if (!notes.length) return song;
   sc.lo = Math.min(...notes.map((n) => n.p)); sc.hi = Math.max(...notes.map((n) => n.p));
   sc.duration = Math.max(song.duration, ...notes.map((n) => n.t + n.d));
@@ -69,6 +75,9 @@ function compose() {
 }
 function partUI() {
   $('partGrp').hidden = !(song && layer);
+  $('partGrp').title = layer?.heard
+    ? 'Chords heard in the recording (open Chords to use a chord sheet instead). Learn the chords first, then add the fills, then the full transcription'
+    : 'Chords from your chord sheet. Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription';
   $('part').value = part;
 }
 /** Swap the notes in place (part or Simplify changed): same song, same spot, backing keeps playing. */
@@ -198,6 +207,7 @@ function chordPreview() {
   }
   if (pendingUG && text !== pendingUG.text) pendingUG = null;
   $('chAlignRow').hidden = !song;
+  $('chHeard').hidden = !song;
   $('chAlignName').textContent = song ? song.title : '';
   if (!text.trim()) { $('chordInfo').textContent = ''; $('chCapoN').textContent = ''; return; }
   const sh = parseSheet(text);
@@ -256,6 +266,32 @@ function makeLayer(text, ug, opts) {
   for (const tr of arr.tracks) for (const n of tr.notes) out.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
   return { notes: out, chords: arr.chords, lyrics };
 }
+/** The chords heard in the song itself (detect.js), voiced in the chosen style. */
+function heardLayer(opts) {
+  const timed = detectChords(song.notes, song.beats);
+  if (timed.length < 2) return null;
+  const beats = song.beats || [];
+  const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
+  const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true });
+  const notes = [];
+  for (const tr of arr.tracks) for (const n of tr.notes) notes.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
+  return { notes, chords: arr.chords, lyrics: null, heard: true };
+}
+/** Apply a chord sheet (UG page data or text) to the open song without the dialog; it is remembered for the song. */
+function setSheet(data, { keep = false } = {}) {
+  if (!song) throw new Error('Open a song first.');
+  // keep: the app hands over the tab saved with the song each time it opens; a sheet already lined up here wins
+  if (keep && localStorage['player.sheetFor:' + song.title]) return { kept: true };
+  const ug = typeof data === 'string' && !/\[ch[\]\s]|\[syllable|js-store|"wiki_tab"|"lyrics"\s*:|^\s*\{/.test(data) ? null : ugSheet(data);
+  const text = ug ? ug.text : String(data);
+  const opts = chordOpts();
+  layer = makeLayer(text, ug, opts);
+  try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: ug?.meta || null, opts }); } catch {}
+  if (part === 'full') part = 'chords';
+  partUI();
+  refresh(compose());
+  return { chords: layer.chords.length, timed: !!ug?.timed };
+}
 const median = (a) => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] || 0.5; };
 /** Move lyric times along with the chords: piecewise-linear from the chords' old starts to their new ones. */
 function warp(lyrics, from, to) {
@@ -297,6 +333,13 @@ function makeFromChords() {
   return chordScore(text, pendingUG, opts);
 }
 $('chordsBtn').onclick = () => openChordDialog();
+$('chHeard').onclick = () => {
+  if (!song) return;
+  localStorage.removeItem('player.sheetFor:' + song.title);
+  layer = heardLayer(chordOpts());
+  partUI(); refresh(compose());
+  $('chordDlg').close();
+};
 $('chordText').oninput = chordPreview;
 $('chGo').onclick = () => {
   try {
@@ -532,4 +575,4 @@ requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
 window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show,
-  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG };
+  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet };

@@ -18,6 +18,10 @@ struct Song: Identifiable, Equatable {
     func backingURL(_ track: String) -> URL {
         midiURL.deletingPathExtension().appendingPathExtension(track).appendingPathExtension("m4a")
     }
+    /// The Ultimate Guitar tab saved with this song (the page's data), if any: the player lines its chords up.
+    var tabURL: URL { midiURL.deletingPathExtension().appendingPathExtension("ug").appendingPathExtension("json") }
+    var hasTab: Bool { FileManager.default.fileExists(atPath: tabURL.path) }
+
     var backing: [String: URL] {
         var out: [String: URL] = [:]
         for t in Self.tracks where FileManager.default.fileExists(atPath: backingURL(t).path) { out[t] = backingURL(t) }
@@ -44,5 +48,17 @@ enum SongLibrary {
         let fm = FileManager.default
         try? fm.removeItem(at: song.midiURL)
         for t in Song.tracks { try? fm.removeItem(at: song.backingURL(t)) }
+        try? fm.removeItem(at: song.tabURL)
+    }
+
+    static func saveTab(_ data: String, for song: Song) {
+        try? data.write(to: song.tabURL, atomically: true, encoding: .utf8)
+    }
+
+    /// "Song - Artist" as a file name.
+    static func safeName(_ s: String) -> String {
+        let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
+        let cleaned = s.components(separatedBy: bad).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        return cleaned.isEmpty ? "song" : String(cleaned.prefix(80))
     }
 }

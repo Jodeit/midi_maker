@@ -4,7 +4,7 @@
 // Viterbi pass: every chord lasts at least a moment, none is skipped, and nothing may go backwards.
 import { parseChord } from './import-chords.js';
 
-const HOP = 0.1;
+export const HOP = 0.1;
 
 /** notes -> { n (frames), C: Float32Array(n*12) all notes, B: Float32Array(n*12) bass, E: energy per frame } */
 export function chroma(notes, duration) {
@@ -34,7 +34,7 @@ export function template(sym, shift = 0) {
 }
 
 /** How well frame f fits a chord template, 0..1 (silence: a neutral 0.3). */
-function fit(ch, f, tp) {
+export function fit(ch, f, tp) {
   let c = 0, nc = 0, b = 0, nb = 0;
   for (let i = 0; i < 12; i++) {
     const x = ch.C[f * 12 + i]; c += x * tp.T[i]; nc += x * x;
