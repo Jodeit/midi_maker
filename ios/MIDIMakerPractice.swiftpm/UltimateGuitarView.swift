@@ -37,6 +37,7 @@ struct UltimateGuitarView: View {
     var onUseTab: (String) -> Void
     @State private var model = UGBrowserModel()
     @State private var note: String?
+    @AppStorage("playerURL") private var playerURL = defaultPlayerURL
 
     var body: some View {
         UGWebView(model: model, start: start)
@@ -66,11 +67,14 @@ struct UltimateGuitarView: View {
     }
 
     private func useTab() {
-        model.web?.evaluateJavaScript(ugReadTabJS) { result, _ in
-            guard let text = result as? String, !text.isEmpty else {
-                note = "This page has no chords to use. Open a Chords or Official tab."; return
+        guard let web = model.web else { return }
+        withReader(web) {
+            web.evaluateJavaScript("window.__ugReader.tab()") { result, _ in
+                guard let text = result as? String, !text.isEmpty else {
+                    note = "This page has no chords to use. Open a Chords or Official tab."; return
+                }
+                onUseTab(text)
             }
-            onUseTab(text)
         }
     }
 
@@ -78,22 +82,55 @@ struct UltimateGuitarView: View {
     private func importLibrary() {
         guard let web = model.web else { return }
         note = "Reading My Tabs…"
-        let read = {
-            web.evaluateJavaScript(ugReadLibraryJS) { result, _ in
-                guard let json = result as? String, let data = json.data(using: .utf8),
-                      let tabs = try? JSONDecoder().decode([UGTab].self, from: data) else {
-                    note = "Couldn't read My Tabs. Sign in to Ultimate Guitar here first, then try again."; return
+        if web.url?.path.hasPrefix("/user/mytabs") == true { readLibrary(web, tries: 3) }
+        else { model.afterLoad = { readLibrary(web, tries: 4) }; web.load(URLRequest(url: ugMyTabs)) }
+    }
+
+    private func readLibrary(_ web: WKWebView, tries: Int) {
+        withReader(web) {
+            web.evaluateJavaScript("window.__ugReader.library()") { result, error in
+                let r = (result as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(UGLibraryRead.self, from: $0) }
+                guard let r, !r.tabs.isEmpty else {
+                    // the list can arrive a moment after the page: try again before giving up
+                    if tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readLibrary(web, tries: tries - 1) }; return }
+                    if let r, !r.signedIn || r.reason == "signed-out" {
+                        note = "Sign in to Ultimate Guitar on this page first (top right), then tap Import My Tabs again."
+                    } else if let r {
+                        note = "Couldn't find your tabs on this page (\(r.reason), \(URL(string: r.url)?.path ?? r.url)). Tell Claude what the page shows."
+                    } else {
+                        note = "Couldn't read My Tabs (\(error?.localizedDescription ?? "no answer from the page")). Tell Claude this message."
+                    }
+                    return
                 }
-                if tabs.isEmpty { note = "My Tabs looks empty. Are you signed in?"; return }
                 var seen = Set<String>()
-                let unique = tabs.filter { seen.insert($0.url).inserted } // a tab can be both a favorite and your own
+                let unique = r.tabs.filter { seen.insert($0.url).inserted } // a tab can be both a favorite and your own
                 UGLibrary.save(unique)
                 note = "Imported \(unique.count) tabs. They're under Ultimate Guitar in Songs."
             }
         }
-        if web.url?.path.hasPrefix("/user/mytabs") == true { read() }
-        else { model.afterLoad = read; web.load(URLRequest(url: ugMyTabs)) }
     }
+
+    /// Puts window.__ugReader into the page: the newest copy from the player's site when it can be fetched
+    /// (so fixes don't need an app reinstall), else the copy built into the app.
+    private func withReader(_ web: WKWebView, then: @escaping () -> Void) {
+        let builtIn = { web.evaluateJavaScript(ugReaderJS) { _, _ in then() } }
+        guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
+        var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            DispatchQueue.main.async {
+                guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
+                      js.contains("__ugReader") else { return builtIn() }
+                web.evaluateJavaScript(js) { _, err in if err != nil { builtIn() } else { then() } }
+            }
+        }.resume()
+    }
+}
+
+struct UGLibraryRead: Decodable {
+    var tabs: [UGTab]
+    var reason: String
+    var url: String
+    var signedIn: Bool
 }
 
 /// Your imported tabs, searchable; a tap opens the tab in the Ultimate Guitar browser.
@@ -147,6 +184,7 @@ struct UGWebView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default() // keeps your UG sign-in between visits, on this iPad only
+        config.defaultWebpagePreferences.preferredContentMode = .desktop // the full site, whose pages carry the tab data
         config.userContentController.addUserScript(WKUserScript(source: ugCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: .zero, configuration: config)
         web.isInspectable = true
@@ -192,24 +230,53 @@ let ugCaptureJS = """
 })();
 """
 
-/// The tab's chord data: the Official tab's timed JSON when the page loaded one, else the page's js-store JSON.
-let ugReadTabJS = """
-(() => {
-  if (window.__ugProMeta) return window.__ugProMeta;
-  const el = document.querySelector('.js-store');
-  return el ? el.getAttribute('data-content') : '';
+/// Built-in copy of docs/player/ug-reader.js (used when the player site can't be reached). Keep the two the same.
+let ugReaderJS = #"""
+// Runs inside Ultimate Guitar pages in the iPad app's UG browser (UltimateGuitarView.swift fetches this file from
+// the player's site, so fixes reach the app without reinstalling it; the app keeps a built-in copy as a fallback).
+// Defines window.__ugReader = { tab(), library() }; each returns a JSON string.
+window.__ugReader = (() => {
+  const store = () => {
+    for (const el of document.querySelectorAll('.js-store, [data-content]')) {
+      const raw = el.getAttribute('data-content');
+      if (!raw || raw[0] !== '{') continue;
+      try { return JSON.parse(raw); } catch (e) {}
+    }
+    return null;
+  };
+  const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
+  return {
+    /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
+    tab() {
+      if (window.__ugProMeta) return window.__ugProMeta;
+      const d = store();
+      return d ? JSON.stringify(d) : '';
+    },
+    /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */
+    library() {
+      const d = store();
+      const signedIn = !!(dig(d, ['store', 'user', 'id']) || dig(d, ['config', 'user', 'id']));
+      let items = dig(d, ['store', 'page', 'data', 'list', 'list']);
+      if (!Array.isArray(items)) items = dig(d, ['store', 'page', 'data', 'list']);
+      let tabs = Array.isArray(items) ? items.filter((x) => x && x.song_url).map((x) => ({
+        title: String(x.song_name || ''), artist: String(x.band_name || ''), url: String(x.song_url),
+        type: String(x.type || ''), id: Number(x.tab_id) || 0 })) : [];
+      let reason = tabs.length ? 'ok' : !d ? 'no-store' : !signedIn ? 'signed-out' : 'no-list';
+      if (!tabs.length) { // another page layout: take the tab links on the page
+        const seen = new Set();
+        for (const a of document.querySelectorAll('a[href*="tabs.ultimate-guitar.com/tab/"]')) {
+          const url = a.href.split('?')[0];
+          if (seen.has(url) || !/\/tab\/[^/]+\/[^/]+-\d+$/.test(url)) continue;
+          seen.add(url);
+          const m = /\/tab\/([^/]+)\/(.+)-(chords|tabs|official|ukulele|bass|guitar-pro|power|video|pro|drums)?-?(\d+)$/.exec(url) || [];
+          const nice = (s) => (s || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          tabs.push({ title: (a.textContent || '').trim() || nice(m[2]), artist: nice(m[1]), url,
+            type: m[3] ? nice(m[3]) : '', id: Number(m[4]) || 0 });
+        }
+        if (tabs.length) reason = 'links';
+      }
+      return JSON.stringify({ tabs, reason, url: location.href, signedIn });
+    },
+  };
 })();
-"""
-
-/// My Tabs page -> JSON list of { title, artist, url, type, id }.
-let ugReadLibraryJS = """
-(() => {
-  const el = document.querySelector('.js-store');
-  if (!el) return '';
-  const d = JSON.parse(el.getAttribute('data-content'));
-  const list = (((d.store || {}).page || {}).data || {}).list;
-  const items = (list && list.list) || [];
-  return JSON.stringify(items.filter((x) => x && x.song_url).map((x) => ({
-    title: String(x.song_name || ''), artist: String(x.band_name || ''), url: String(x.song_url), type: String(x.type || ''), id: Number(x.tab_id) || 0 })));
-})();
-"""
+"""#
