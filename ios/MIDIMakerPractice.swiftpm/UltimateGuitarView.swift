@@ -105,7 +105,9 @@ struct UltimateGuitarView: View {
                 var seen = Set<String>()
                 let unique = r.tabs.filter { seen.insert($0.url).inserted } // a tab can be both a favorite and your own
                 UGLibrary.save(unique)
-                note = "Imported \(unique.count) tabs. They're under Ultimate Guitar in Songs."
+                note = r.reason == "links"
+                    ? "Imported only the \(unique.count) tabs shown on this page (the full list wasn't there). Tell Claude."
+                    : "Imported \(unique.count) tabs. They're under Ultimate Guitar in Songs."
             }
         }
     }
@@ -222,6 +224,16 @@ let ugCaptureJS = """
       return r;
     });
   };
+  // UG's own scripts read the page data from <div class="js-store" data-content="…"> and then remove it:
+  // keep a copy as soon as it appears (this is where the full My Tabs list and ordinary tabs' chords are).
+  const grab = () => {
+    const el = document.querySelector('.js-store');
+    const raw = el && el.getAttribute('data-content');
+    if (raw && raw[0] === '{') { window.__ugStore = raw; return true; }
+    return false;
+  };
+  const watch = new MutationObserver(() => { if (grab()) watch.disconnect(); });
+  if (!grab()) watch.observe(document, { childList: true, subtree: true });
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (m, u) {
     this.addEventListener('load', () => { try { keep(String(u), this.responseText); } catch (e) {} });
@@ -237,6 +249,8 @@ let ugReaderJS = #"""
 // Defines window.__ugReader = { tab(), library() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
+    // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
+    if (window.__ugStore) { try { return JSON.parse(window.__ugStore); } catch (e) {} }
     for (const el of document.querySelectorAll('.js-store, [data-content]')) {
       const raw = el.getAttribute('data-content');
       if (!raw || raw[0] !== '{') continue;

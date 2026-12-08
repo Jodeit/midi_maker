@@ -3,6 +3,8 @@
 // Defines window.__ugReader = { tab(), library() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
+    // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
+    if (window.__ugStore) { try { return JSON.parse(window.__ugStore); } catch (e) {} }
     for (const el of document.querySelectorAll('.js-store, [data-content]')) {
       const raw = el.getAttribute('data-content');
       if (!raw || raw[0] !== '{') continue;
