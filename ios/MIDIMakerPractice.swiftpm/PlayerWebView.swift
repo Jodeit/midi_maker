@@ -25,8 +25,8 @@ struct PlayerWebView: UIViewRepresentable {
     /// Always the current player: skip the cache for the page itself and clear cached scripts once per launch.
     static var cacheCleared = false
     static func load(_ webView: WKWebView, _ url: URL) {
-        let go = { webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
-        if cacheCleared { return go() }
+        let go: () -> Void = { _ = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
+        if cacheCleared { go(); return }
         cacheCleared = true
         WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
                                                 modifiedSince: .distantPast, completionHandler: go)
