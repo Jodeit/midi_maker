@@ -35,8 +35,10 @@ let ugMyTabs = URL(string: "https://www.ultimate-guitar.com/user/mytabs")!
 struct UltimateGuitarView: View {
     var start: URL = ugHome
     var onUseTab: (String) -> Void
+    var onOpenSong: (Song) -> Void = { _ in }
     @State private var model = UGBrowserModel()
     @State private var note: String?
+    @State private var picked: UGPicked?
     @AppStorage("playerURL") private var playerURL = defaultPlayerURL
 
     var body: some View {
@@ -57,6 +59,7 @@ struct UltimateGuitarView: View {
                         .disabled(!model.onTab)
                 }
             }
+            .sheet(item: $picked) { p in UseTabSheet(picked: p, onUseTab: onUseTab, onOpenSong: onOpenSong) }
             .overlay(alignment: .bottom) {
                 if let note {
                     Text(note).padding(.horizontal, 14).padding(.vertical, 9)
@@ -69,11 +72,13 @@ struct UltimateGuitarView: View {
     private func useTab() {
         guard let web = model.web else { return }
         withReader(web) {
-            web.evaluateJavaScript("window.__ugReader.tab()") { result, _ in
-                guard let text = result as? String, !text.isEmpty else {
+            let js = "JSON.stringify({ tab: window.__ugReader.tab(), meta: window.__ugReader.meta ? JSON.parse(window.__ugReader.meta()) : {}, videos: window.__ugReader.videos ? JSON.parse(window.__ugReader.videos()) : [] })"
+            web.evaluateJavaScript(js) { result, _ in
+                guard let text = result as? String, let data = text.data(using: .utf8),
+                      let r = try? JSONDecoder().decode(UGPicked.Read.self, from: data), !r.tab.isEmpty else {
                     note = "This page has no chords to use. Open a Chords or Official tab."; return
                 }
-                onUseTab(text)
+                picked = UGPicked(data: r.tab, title: r.meta.title ?? "", artist: r.meta.artist ?? "", videos: r.videos)
             }
         }
     }
@@ -138,6 +143,7 @@ struct UGLibraryRead: Decodable {
 /// Your imported tabs, searchable; a tap opens the tab in the Ultimate Guitar browser.
 struct UGLibraryView: View {
     var onUseTab: (String) -> Void
+    var onOpenSong: (Song) -> Void = { _ in }
     @State private var tabs = UGLibrary.load()
     @State private var query = ""
     @State private var kind = "All"
@@ -154,7 +160,7 @@ struct UGLibraryView: View {
             }
             ForEach(shown) { t in
                 NavigationLink {
-                    UltimateGuitarView(start: URL(string: t.url) ?? ugHome, onUseTab: onUseTab)
+                    UltimateGuitarView(start: URL(string: t.url) ?? ugHome, onUseTab: onUseTab, onOpenSong: onOpenSong)
                 } label: {
                     VStack(alignment: .leading) {
                         Text(t.title)
@@ -216,11 +222,15 @@ struct UGWebView: UIViewRepresentable {
 /// api-web…/v1/tab/pro/meta; this keeps a copy of that answer (the page's own request, nothing extra is fetched).
 let ugCaptureJS = """
 (() => {
-  const keep = (url, text) => { if (/\\/tab\\/pro\\/meta/.test(url) && text && text[0] === '{') window.__ugProMeta = text; };
+  const keep = (url, text) => {
+    if (/\\/tab\\/pro\\/meta/.test(url) && text && text[0] === '{') window.__ugProMeta = text;
+    // UG's video panel searches YouTube for this song: keep the answers (the first plain search is the recording)
+    if (/\\/tab\\/video\\/youtube/.test(url) && text && text[0] === '{') (window.__ugVideos = window.__ugVideos || []).push({ url, text });
+  };
   const f = window.fetch;
   if (f) window.fetch = function (input, init) {
     return f.apply(this, arguments).then((r) => {
-      try { const u = typeof input === 'string' ? input : input.url; if (/\\/tab\\/pro\\/meta/.test(u)) r.clone().text().then((t) => keep(u, t)); } catch (e) {}
+      try { const u = typeof input === 'string' ? input : input.url; if (/\\/tab\\/(pro\\/meta|video\\/youtube)/.test(u)) r.clone().text().then((t) => keep(u, t)); } catch (e) {}
       return r;
     });
   };
@@ -265,6 +275,40 @@ window.__ugReader = (() => {
       if (window.__ugProMeta) return window.__ugProMeta;
       const d = store();
       return d ? JSON.stringify(d) : '';
+    },
+    /** { title, artist } of the open tab. */
+    meta() {
+      let o = null;
+      try { o = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
+      if (o && o.name) return JSON.stringify({ title: String(o.name), artist: String(o.artist || '') });
+      const t = dig(store(), ['store', 'page', 'data', 'tab']) || {};
+      return JSON.stringify({ title: String(t.song_name || document.title || ''), artist: String(t.artist_name || '') });
+    },
+    /**
+     * YouTube videos UG found for this song (its video panel searches "<artist> <song>", "... live", "... cover",
+     * "... guitar lesson"; the app keeps those answers as the page loads them). The plain search comes first:
+     * its top hit is usually the original recording. -> [{ id, title, thumb, plain }]
+     */
+    videos() {
+      const out = [], seen = new Set();
+      const lists = (window.__ugVideos || []).map((v) => {
+        let q = ''; try { q = new URL(v.url, location.href).searchParams.get('q') || ''; } catch (e) {}
+        let items = []; try { items = JSON.parse(v.text).items || []; } catch (e) {}
+        return { plain: !/\b(live|cover|lesson|tutorial|acoustic|karaoke)\b/i.test(q), items };
+      }).sort((a, b) => b.plain - a.plain);
+      for (const l of lists) for (const it of l.items) {
+        const id = it && it.id && it.id.videoId;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const sn = it.snippet || {};
+        out.push({ id, title: String(sn.title || id), thumb: String(((sn.thumbnails || {}).medium || {}).url || ''), plain: l.plain });
+      }
+      // a video the page shows right now (an embed with its id in the address) goes first
+      for (const f of document.querySelectorAll('iframe[src*="youtube"]')) {
+        const m = /\/embed\/([\w-]{11})/.exec(f.src);
+        if (m && !seen.has(m[1])) out.unshift({ id: m[1], title: 'Video on this page', thumb: '', plain: true });
+      }
+      return JSON.stringify(out.slice(0, 12));
     },
     /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */
     library() {

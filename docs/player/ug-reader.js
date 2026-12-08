@@ -20,6 +20,40 @@ window.__ugReader = (() => {
       const d = store();
       return d ? JSON.stringify(d) : '';
     },
+    /** { title, artist } of the open tab. */
+    meta() {
+      let o = null;
+      try { o = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
+      if (o && o.name) return JSON.stringify({ title: String(o.name), artist: String(o.artist || '') });
+      const t = dig(store(), ['store', 'page', 'data', 'tab']) || {};
+      return JSON.stringify({ title: String(t.song_name || document.title || ''), artist: String(t.artist_name || '') });
+    },
+    /**
+     * YouTube videos UG found for this song (its video panel searches "<artist> <song>", "... live", "... cover",
+     * "... guitar lesson"; the app keeps those answers as the page loads them). The plain search comes first:
+     * its top hit is usually the original recording. -> [{ id, title, thumb, plain }]
+     */
+    videos() {
+      const out = [], seen = new Set();
+      const lists = (window.__ugVideos || []).map((v) => {
+        let q = ''; try { q = new URL(v.url, location.href).searchParams.get('q') || ''; } catch (e) {}
+        let items = []; try { items = JSON.parse(v.text).items || []; } catch (e) {}
+        return { plain: !/\b(live|cover|lesson|tutorial|acoustic|karaoke)\b/i.test(q), items };
+      }).sort((a, b) => b.plain - a.plain);
+      for (const l of lists) for (const it of l.items) {
+        const id = it && it.id && it.id.videoId;
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const sn = it.snippet || {};
+        out.push({ id, title: String(sn.title || id), thumb: String(((sn.thumbnails || {}).medium || {}).url || ''), plain: l.plain });
+      }
+      // a video the page shows right now (an embed with its id in the address) goes first
+      for (const f of document.querySelectorAll('iframe[src*="youtube"]')) {
+        const m = /\/embed\/([\w-]{11})/.exec(f.src);
+        if (m && !seen.has(m[1])) out.unshift({ id: m[1], title: 'Video on this page', thumb: '', plain: true });
+      }
+      return JSON.stringify(out.slice(0, 12));
+    },
     /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */
     library() {
       const d = store();

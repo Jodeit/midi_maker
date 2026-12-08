@@ -58,6 +58,11 @@ once; the sign-in stays in the app's web storage on the iPad and is never sent a
   (`api-web.ultimate-guitar.com/v1/tab/pro/meta`), so the chords line up bar by bar with the recording.
   With a song open, *Line up with the song that's open* makes the chord part play along with it, and
   **Part** switches between Chords, Chords + fills and Full song.
+- **Use this tab → Make the song from this video**: UG's video panel searches YouTube for the song; the app keeps
+  those results and offers them (the plain search's top hit, usually the original recording, first). Your Mac
+  (Link mode) makes the MIDI, backing tracks and beat grid from the video; the song is saved in Songs as
+  "Song - Artist" with the tab next to it (`<name>.ug.json`), and opens with the chords lined up.
+  *Attach to one of my songs* saves the tab with a song you already have.
 - **Import My Tabs** opens your My Tabs page and saves its list (names and links only) to
   `ug-library.json` in the app's Documents. It shows up as *My Tabs* under Ultimate Guitar in Songs,
   searchable; tapping one opens that tab in the browser.

@@ -37,6 +37,7 @@ struct MakeMIDIView: View {
                                     HStack {
                                         Text(song.title)
                                         if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
+                                        if song.hasTab { Image(systemName: "guitars").foregroundStyle(.secondary) }
                                     }
                                 }
                                 .disabled(running)
@@ -51,9 +52,9 @@ struct MakeMIDIView: View {
                     }
                 }
                 Section {
-                    NavigationLink("Browse Ultimate Guitar") { UltimateGuitarView(onUseTab: onUseTab) }
+                    NavigationLink("Browse Ultimate Guitar") { UltimateGuitarView(onUseTab: onUseTab, onOpenSong: openSong) }
                     if !ugLibrary.isEmpty {
-                        NavigationLink("My Tabs (\(ugLibrary.count))") { UGLibraryView(onUseTab: onUseTab) }
+                        NavigationLink("My Tabs (\(ugLibrary.count))") { UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong) }
                     }
                 } header: { Text("Ultimate Guitar") } footer: {
                     Text("Open a song first, then find its tab and tap Use this tab. The chords line up with the recording, and Part in the player switches between Chords, Chords + fills and Full song.")
@@ -134,6 +135,8 @@ struct MakeMIDIView: View {
         }
         .interactiveDismissDisabled(running)
     }
+
+    private func openSong(_ s: Song) { onOpen(s); dismiss() }
 
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
     private func pasteSetupLink() {

@@ -62,7 +62,10 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     progress("Splitting hands")
     src = pretty_midi.PrettyMIDI(str(raw))
     notes = sorted((n for i in src.instruments for n in i.notes), key=lambda n: n.start)
-    out = pretty_midi.PrettyMIDI(initial_tempo=estimate_tempo(novocals))
+    beats = track_beats(novocals, log)
+    out = pretty_midi.PrettyMIDI(initial_tempo=estimate_tempo(novocals) if beats is None else 120.0)
+    if beats is not None:
+        set_beat_grid(out, beats)  # bar and beat lines in the player follow the recording
     rh = pretty_midi.Instrument(0, name="Right Hand")
     lh = pretty_midi.Instrument(0, name="Left Hand")
     right, left = split_hands(notes)
@@ -111,3 +114,40 @@ def estimate_tempo(path: Path) -> float:
         return round(t, 1)
     except Exception:
         return 90.0
+
+
+def track_beats(path: Path, log=print):
+    """Beat times (s) of the recording, or None. librosa's beat tracker, tempo kept between 60 and 160 bpm."""
+    try:
+        import librosa
+        y, sr = librosa.load(str(path), sr=22050)
+        tempo, frames = librosa.beat.beat_track(y=y, sr=sr, units="frames")
+        beats = librosa.frames_to_time(frames, sr=sr)
+        if len(beats) < 8:
+            return None
+        ibi = float(np.median(np.diff(beats)))
+        if ibi < 60 / 160:  # double time: keep every other beat
+            beats = beats[::2]
+        elif ibi > 1.0:     # half time: add the beats in between
+            mids = (beats[:-1] + beats[1:]) / 2
+            beats = np.sort(np.concatenate([beats, mids]))
+        log(f"beats: {len(beats)}, about {60 / float(np.median(np.diff(beats))):.0f} bpm")
+        return [float(b) for b in beats]
+    except Exception as e:
+        log(f"beat tracking skipped: {e}")
+        return None
+
+
+def set_beat_grid(pm: "pretty_midi.PrettyMIDI", beats, resolution=None):
+    """A tempo map with one quarter note per detected beat, so MIDI beats and bars land on the recording's beats.
+    Before the first beat there is one stretched beat from 0 s. Uses pretty_midi's tick table (_tick_scales),
+    which write() turns into tempo events."""
+    res = resolution or pm.resolution
+    pts = [0.0] + [b for b in beats if b > 0.05]
+    scales = []
+    for i in range(len(pts) - 1):
+        scales.append((i * res, (pts[i + 1] - pts[i]) / res))
+    last = scales[-1][1] if scales else 0.5 / res
+    scales.append(((len(pts) - 1) * res, last))
+    pm._tick_scales = scales
+    pm._update_tick_to_time(len(pts) * res + 10 * res)

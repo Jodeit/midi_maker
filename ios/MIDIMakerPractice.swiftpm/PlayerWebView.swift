@@ -108,12 +108,14 @@ struct PlayerWebView: UIViewRepresentable {
             guard let midi = try? Data(contentsOf: song.midiURL) else { return }
             var tracks: [String: String] = [:]
             for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
+            let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
             let js = """
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes));
             if (window.__player.setBacking) await window.__player.setBacking(tracks);
+            if (tab && window.__player.setSheet) window.__player.setSheet(tab, { keep: true });
             """
-            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks],
+            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }
