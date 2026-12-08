@@ -1,0 +1,67 @@
+// Ultimate Guitar tabs, lining chords up with a song, and the Chords / + fills / Full layers.
+// The fixture below is made up in UG's format (no real song text).
+import assert from 'node:assert/strict';
+import { readUG, readUGLibrary, parseUG, ugSheet } from '../docs/player/import-ug.js';
+import { arrangeTimed } from '../docs/player/import-chords.js';
+import { alignChords, bestOffset } from '../docs/player/align.js';
+import { layerNotes, isFill } from '../docs/player/layers.js';
+
+// 4/4 at 120 bpm: bar m starts at 1 + 2m seconds. Syllables carry measure, event index and time (ms).
+const syl = (m, b, ms, w) => `[syllable data-measure-index="${m}" data-beat-index="${b}" data-time="${ms}"]${w}[/syllable]`;
+const ch = (c) => `[ch app="x"]${c}[/ch]`;
+const lyrics = [
+  '[Intro]', `${ch('C')} ${ch('G')}`, '', '[Verse 1]',
+  `[tab]${ch('Am')}           ${ch('F')}`,
+  `${syl(1, 0, 3000, 'Walking')} ${syl(1, 1, 3500, 'down')} ${syl(2, 0, 5000, 'the')} ${syl(2, 1, 5500, 'road')}[/tab]`,
+  `[tab]${ch('C')}            ${ch('G')}`,
+  `${syl(3, 0, 7000, 'Nothing')} ${syl(3, 2, 7900, 'here')} ${syl(4, 0, 9000, 'but')} ${syl(4, 1, 9500, 'me')}[/tab]`,
+  `[tab]${ch('Am')}       ${ch('F')}`,
+  `${syl(5, 0, 11000, 'Over')} ${syl(5, 1, 11500, 'the')} ${syl(6, 0, 13000, 'hill')} ${syl(6, 1, 13500, 'again')}[/tab]`,
+].join('\n');
+const meta = { name: 'Test Song', artist: 'Nobody', tempo: 120, meta: { capo: 2, duration: 16000 }, strummingPatterns: [{ bpm: 120 }], lyrics };
+
+const r = readUG(JSON.stringify(meta));
+assert.equal(r.title, 'Test Song'); assert.equal(r.capo, 2);
+const u = parseUG(r.content);
+assert.deepEqual(u.chords.map((c) => c.name), ['C', 'G', 'Am', 'F', 'C', 'G', 'Am', 'F']);
+assert.equal(u.chords[2].hint, 3000); // over "Walking"
+assert.equal(u.chords[3].hint, 5000); // over "the"
+assert.equal(u.lyrics[0].text, 'Walking down the road');
+
+const s = ugSheet(meta);
+assert.ok(s.grid && Math.abs(s.grid.bars[1] - 3) < 1e-6 && Math.abs(s.grid.bars[0] - 1) < 1e-6, 'bar 0 at 1 s, 2 s bars');
+assert.equal(s.grid.bpb, 4);
+const times = s.timed.map((c) => +c.t.toFixed(2));
+assert.deepEqual(times, [1, 2, 3, 5, 7, 9, 11, 13], 'intro chords on half bars, the rest on the sung downbeats');
+assert.match(s.text, /Walking down the road/);
+assert.match(s.text, /Capo: 2/);
+
+// page store (ordinary chords tab) and the My Tabs list
+const store = { store: { page: { data: { tab: { song_name: 'X', artist_name: 'Y' }, tab_view: { meta: { capo: 0 }, wiki_tab: { content: `[tab]${ch('G')}  ${ch('D')}\nla la[/tab]` } } } } } };
+const html = `<div class="js-store" data-content="${JSON.stringify(store).replace(/"/g, '&quot;')}"></div>`;
+assert.equal(readUG(html).title, 'X');
+assert.equal(ugSheet(html).timed, null, 'no syllables, no timing');
+const lib = readUGLibrary({ store: { page: { data: { list: { list: [{ song_name: 'A', band_name: 'B', song_url: 'https://tabs.ultimate-guitar.com/tab/b/a-chords-1', type: 'Chords', tab_id: 1 }] } } } } });
+assert.deepEqual(lib, [{ title: 'A', artist: 'B', url: 'https://tabs.ultimate-guitar.com/tab/b/a-chords-1', type: 'Chords', id: 1 }]);
+
+// a "recording": the same chords 1.5 s later and 4% slower, played by a different pattern, plus a tune on top
+const truth = s.timed.map((c) => ({ ...c, t: c.t * 1.04 + 1.5, d: c.d * 1.04 }));
+const song = arrangeTimed(truth, { style: 'arpeggio', capo: 2, beatLen: () => 0.52 }).tracks.flatMap((t) => t.notes);
+for (let t = 3; t < 15; t += 0.5) song.push({ t, d: 0.3, p: 80 + ((t * 2) % 5), v: 0.7 });
+const off = bestOffset(s.timed, song, 4, 2);
+assert.ok(off.score > off.base, 'shifting helps');
+const al = alignChords(s.timed.map((c) => c.name), song, { shift: 2, prior: s.timed.map((c) => c.t + off.offset) });
+al.forEach((a, i) => assert.ok(Math.abs(a.t - truth[i].t) < 0.35, `chord ${i} at ${a.t.toFixed(2)}, expected ${truth[i].t.toFixed(2)}`));
+// without any timing (ordinary chord sheet) too
+const al2 = alignChords(s.timed.map((c) => c.name), song, { shift: 2 });
+al2.slice(2).forEach((a, i) => assert.ok(Math.abs(a.t - truth[i + 2].t) < 0.35, `untimed chord ${i + 2}`));
+
+// layers: the high tune is a fill, the chord tones in the accompaniment are not
+const lay = arrangeTimed(al.map((a, i) => ({ ...a, name: s.timed[i].name })), { style: 'block', capo: 2, beatLen: () => 0.52 });
+const chordNotes = lay.tracks.flatMap((t, i) => t.notes.map((n) => ({ ...n, hand: i ? 'L' : 'R' }))).sort((a, b) => a.t - b.t);
+const fills = layerNotes('fills', chordNotes, song, lay.chords).filter((n) => n.fill);
+assert.ok(fills.length >= 20 && fills.every((n) => n.p >= 72), 'fills are the tune: ' + fills.length);
+assert.equal(layerNotes('chords', chordNotes, song, lay.chords).length, chordNotes.length);
+assert.equal(layerNotes('full', chordNotes, song, lay.chords).length, song.length);
+assert.equal(isFill({ t: 5.2, d: 0.2, p: 61 }, [{ t: 5, d: 2, pcs: new Set([0, 4, 7]) }], []), true, 'non-chord tone');
+console.log('player-ug tests passed');

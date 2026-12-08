@@ -6,6 +6,7 @@
 <style>
  :root{color-scheme:dark;--bg:#0d0f14;--panel:#171a22;--line:#2a2f3c;--text:#e6e8ee;--dim:#8a91a2;--accent:#4fc3f7}
  *{box-sizing:border-box}
+ [hidden]{display:none!important}
  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,sans-serif}
  body{display:flex;flex-direction:column;overscroll-behavior:none}
  header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -66,6 +67,7 @@
     <button id="loop" title="Press at the loop start, again at the end, again to clear (L)">Loop</button>
   </div>
   <div class="grp">
+    <label id="partGrp" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden>Part <select id="part"></select></label>
     <label><span class="rh">Right</span><select id="rh"><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select></label>
     <label><span class="lh">Left</span><select id="lh"><option value="you">I play</option><option value="auto" selected>Computer</option><option value="hide">Hide</option></select></label>
   </div>
@@ -96,8 +98,9 @@
 <dialog id="chordDlg">
   <form method="dialog">
     <h2>Piano part from chords</h2>
-    <p>Paste a chord sheet: chord names above the lyrics (as most song sites show them), or ChordPro like
-      <code>[G]Hello [D]world</code>. Each chord gets one bar unless you mark bars with <code>|</code>.</p>
+    <p>Paste a chord sheet: chord names above the lyrics (as most song sites show them), ChordPro like
+      <code>[G]Hello [D]world</code>, or an Ultimate Guitar page. Each chord gets one bar unless you mark bars with <code>|</code>
+      (or the tab is timed, or you line it up with the song that's open).</p>
     <textarea id="chordText" spellcheck="false" placeholder="[Verse]
 G              D
 Walking down the river road
@@ -114,6 +117,8 @@ Nothing here but me
       <label>Transpose <input id="chShift" type="number" min="-11" max="11" value="0"></label>
       <label title="Guitar sheets with a capo sound higher than written. Ticked, the piano plays at the real pitch."><input id="chCapo" type="checkbox" checked> Follow capo <span id="chCapoN"></span></label>
     </div>
+    <label id="chAlignRow" hidden style="margin:0 0 10px" title="Match the chords to the song you have open, so the chord part plays along with the recording. Then pick Chords, Chords + fills or Full song next to Part.">
+      <input id="chAlign" type="checkbox" checked> Line up with the song that's open: <b id="chAlignName"></b></label>
     <div class="acts">
       <span id="chordInfo"></span>
       <button value="cancel">Cancel</button>

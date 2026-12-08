@@ -93,7 +93,10 @@ export function draw(g, W, H, v) {
       const pad = k.black ? 1 : 2;
       g.fillStyle = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
       roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(6, k.w / 3));
-      g.fill();
+      if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
+        g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
+        g.strokeStyle = g.fillStyle; g.lineWidth = 1.5; g.stroke();
+      } else g.fill();
       if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
       if (v.labels && bot - top > 16 && k.w > 12) {
         g.fillStyle = T.label;

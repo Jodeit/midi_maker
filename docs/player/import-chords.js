@@ -283,6 +283,34 @@ export function arrange(sheet, opts = {}) {
   };
 }
 
+/**
+ * Chords already placed in time ([{ name, t, d, section }], seconds) -> two tracks, voiced the same way as arrange().
+ * opts: { style, transpose, useCapo, capo, beatLen(t) -> seconds per beat near t, beatsPerBar, fitBeats }
+ */
+export function arrangeTimed(timed, opts = {}) {
+  const style = STYLES[opts.style] ? opts.style : 'pop';
+  const shift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : opts.capo || 0);
+  const bpb = opts.beatsPerBar || 4;
+  const R = [], L = [], chords = [];
+  let prevR = null, prevB = 43, last = null;
+  for (const c of timed) {
+    const ch = c.name === '%' ? last : /^n\.?c/i.test(c.name) ? null : parseChord(c.name);
+    if (!ch || c.d <= 0.05) continue;
+    last = ch;
+    const x = { ...ch, root: (ch.root + shift + 120) % 12, bass: (ch.bass + shift + 120) % 12 };
+    const rv = voiceRight(x, prevR), b = bassNote(x, prevB);
+    prevR = rv; prevB = b;
+    const pcs = new Set(x.tones.map((t) => (x.root + t) % 12)).add(x.bass);
+    chords.push({ t: c.t, d: c.d, name: nameOf(x, ch.name, shift), pcs });
+    let beat = opts.beatLen ? opts.beatLen(c.t) : 0.5;
+    // fitBeats: stretch the beat a little so the pattern fills the chord exactly (chords timed off a recording)
+    if (opts.fitBeats) beat = c.d / Math.max(1, Math.round(c.d / beat));
+    const add = (arr, p, start, beats, v) => arr.push({ t: start, d: Math.max(0.08, beats * beat * 0.95), p, v });
+    pattern(style, { R, L, rv, b, c: x, start: c.t / beat, beats: Math.max(0.5, c.d / beat), bpb, beat, add });
+  }
+  return { tracks: [{ name: 'Right Hand', notes: R }, { name: 'Left Hand', notes: L }], chords };
+}
+
 function pattern(style, { R, L, rv, b, start, beats, bpb, beat, add: put }) {
   // never let a note ring into the next chord
   const add = (arr, p, t0, len, v) => put(arr, p, t0, Math.min(len, start + beats - t0 / beat), v);
