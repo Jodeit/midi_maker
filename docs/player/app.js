@@ -464,6 +464,12 @@ $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
 if (window.__nativeMIDI) {
+  // inside the iPad app: the song title opens the app's Songs list, the gear its settings
+  document.body.classList.add('app');
+  $('appGear').hidden = false;
+  const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
+  $('title').onclick = () => tell('songs');
+  $('appGear').onclick = () => tell('settings');
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
   midi.onChange = (names) => {
     $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'Pair Bluetooth keyboard';

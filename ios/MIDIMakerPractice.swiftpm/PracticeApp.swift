@@ -36,26 +36,10 @@ struct ContentView: View {
                       song: song,
                       ugTab: ugTab,
                       onBluetoothRequest: { showBluetooth = true },
-                      onMakeMIDI: { showMake = true })
+                      onMakeMIDI: { showMake = true },
+                      onSettings: { showSettings = true })
+            // Songs: tap the song title (top left). Settings: the gear (top right). The keyboard stays clear.
             .ignoresSafeArea(edges: .bottom)
-            .overlay(alignment: .bottomLeading) {
-                Button { showMake = true } label: {
-                    Label("Songs", systemImage: "music.note.list")
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-                .padding(10)
-                .opacity(0.8)
-            }
-            .overlay(alignment: .bottomTrailing) {
-                Button { showSettings = true } label: {
-                    Image(systemName: "gearshape.fill")
-                        .padding(10)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .padding(10)
-                .opacity(0.6)
-            }
             .sheet(isPresented: $showSettings) {
                 SettingsView(playerURL: $playerURL,
                              onBluetooth: { showSettings = false; showBluetooth = true },
