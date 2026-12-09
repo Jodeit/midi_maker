@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 
 root = Path(__file__).resolve().parent.parent
-sys.modules.setdefault("models", types.ModuleType("models"))
+sys.modules.setdefault("models", types.ModuleType("models")); sys.modules.setdefault("apc", types.ModuleType("apc"))
 h = types.ModuleType("hands"); h.split_hands = None; sys.modules.setdefault("hands", h)
 spec = importlib.util.spec_from_file_location("pipeline", root / "server" / "pipeline.py")
 pl = importlib.util.module_from_spec(spec); spec.loader.exec_module(pl)
