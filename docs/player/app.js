@@ -12,13 +12,12 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
-import { Backing, TRACKS, MIXES, PARTS, DEFAULT_MIX } from './backing.js';
+import { Backing, TRACKS, PARTS, DEFAULT_MIX } from './backing.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
-let backingChoice = 'mix'; // the backing the player last picked ('mix' = the mixer); used whenever a song has it
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
@@ -437,7 +436,7 @@ function applyControls() {
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
-    backing2: backingChoice, backVol: $('backVol').value,
+    backVol: $('backVol').value,
   });
   backing.volume = +$('backVol').value / 100;
 }
@@ -445,29 +444,17 @@ try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme']) if (s[k] != null) $(k).checked = s[k];
-  // backing2: picked since the mixer arrived (an older saved 'vocals' would hide the mixer, so it isn't carried over)
-  if (s.backing2) backingChoice = s.backing2;
   if (s.backVol != null) $('backVol').value = s.backVol;
 } catch {}
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
 
 // ---------- backing track (vocals etc., when the song came with them) ----------
+// The Mix button opens the mixer: each separated part (or, for older songs, the whole recording) with a level,
+// mute and solo. The older Backing menu (Vocals / Band / Whole song) is gone; muting everything is "off".
 backing.onchange = () => {
-  const have = backing.tracks;
-  const opts = [...(backing.canMix ? ['mix'] : []), ...Object.keys(MIXES).filter((t) => have.includes(t))];
-  $('backingGrp').hidden = !opts.length;
-  $('backing').replaceChildren(...['off', ...opts].map((t) => new Option(t === 'off' ? 'Off' : t === 'mix' ? 'Mixer' : TRACKS[t], t)));
-  const pick = opts.includes(backingChoice) ? backingChoice : backingChoice !== 'off' && opts.includes('vocals') ? 'vocals' : 'off';
-  $('backing').value = pick;
-  if (backing.choice !== pick) backing.select(pick);
+  $('backingGrp').hidden = !backing.rows.length;
+  if (backing.choice !== 'mix') backing.select('mix');
   mixerUI();
-};
-$('backing').onchange = () => {
-  backingChoice = $('backing').value;
-  backing.select(backingChoice);
-  backing.unlock();
-  applyControls();
-  if (backingChoice === 'mix') { $('mixer').hidden = false; mixerUI(); }
 };
 
 // the mixer: a level, mute and solo for each separated part
@@ -478,17 +465,14 @@ try {
 } catch {}
 const saveMix = () => { localStorage['player.mix'] = JSON.stringify({ levels: backing.levels, muted: backing.muted }); };
 function mixerUI() {
-  const on = backing.choice === 'mix';
-  $('mixBtn').hidden = !on;
-  if (!on) { $('mixer').hidden = true; return; }
-  const rows = Object.keys(PARTS).filter((p) => backing.urls[p]).map((p) => {
+  const rows = backing.rows.map((p) => {
     const row = document.createElement('div');
     row.className = 'mixrow' + (backing.muted[p] ? ' muted' : '');
-    const name = Object.assign(document.createElement('span'), { textContent: PARTS[p] });
-    const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + PARTS[p] });
+    const name = Object.assign(document.createElement('span'), { textContent: PARTS[p] || TRACKS[p] });
+    const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + (PARTS[p] || TRACKS[p]) });
     mute.className = 'mute' + (backing.muted[p] ? ' on' : '');
     mute.onclick = () => { backing.setMuted(p, !backing.muted[p]); backing.unlock(); saveMix(); mixerUI(); };
-    const solo = Object.assign(document.createElement('button'), { textContent: 'S', title: 'Only ' + PARTS[p] });
+    const solo = Object.assign(document.createElement('button'), { textContent: 'S', title: 'Only ' + (PARTS[p] || TRACKS[p]) });
     solo.onclick = () => { backing.solo(p); backing.unlock(); saveMix(); mixerUI(); };
     const lvl = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, value: Math.round((backing.levels[p] ?? 1) * 100) });
     lvl.oninput = () => {
@@ -501,7 +485,7 @@ function mixerUI() {
   });
   $('mixRows').replaceChildren(...rows);
 }
-$('mixBtn').onclick = () => { $('mixer').hidden = !$('mixer').hidden; mixerUI(); };
+$('mixBtn').onclick = () => { $('mixer').hidden = !$('mixer').hidden; backing.unlock(); mixerUI(); };
 $('mixClose').onclick = () => { $('mixer').hidden = true; };
 $('mixReset').onclick = () => {
   Object.assign(backing.levels, DEFAULT_MIX); backing.muted = {}; backing.applyGains(); saveMix(); mixerUI();
