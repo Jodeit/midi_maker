@@ -12,7 +12,8 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
-import { Backing, TRACKS, PARTS, DEFAULT_MIX } from './backing.js';
+import { Backing, TRACKS, PARTS, RATE } from './backing.js';
+import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
@@ -485,32 +486,76 @@ function saveMidi(score) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-// lyrics above the falling notes: the line being sung now, and the next one. Lines from a timed
-// (Official) tab light up word by word as they are sung, karaoke style.
-let lyricKey = null;
+// Lyrics as a ticker across the top: the words slide from right to left and light up as they pass the line
+// where they are sung. Positions are in song time, so the Speed slider and loops just work. Once the song's
+// vocal track has been decoded (for the mixer), the times are nudged onto the singing (lyrics.js).
+const TICK_PX = 150;   // pixels per second of song
+const TICK_AT = 0.3;   // the "now" line, as a share of the width
+let vocalEnv = null, lyricKey = null, tick = null;
+const prepCache = new WeakMap();
+function prepLyrics(L) {
+  if (!L?.length) return null;
+  let c = prepCache.get(L);
+  if (!c || c.env !== vocalEnv) { c = { env: vocalEnv, out: spreadWords(vocalEnv ? refineLyrics(L, vocalEnv) : L) }; prepCache.set(L, c); }
+  return c.out;
+}
 function showLyrics(score, t) {
-  const L = score.lyrics;
-  if (!L?.length) { if (lyricKey !== '') { $('lyric').innerHTML = ''; lyricKey = ''; } return; }
-  let i = -1;
-  for (let k = 0; k < L.length && L[k].t <= t + 0.15; k++) i = k;
-  const nextI = L.findIndex((l, k) => k > i && l.text);
-  const parts = i >= 0 ? L[i].parts : null;
-  let sung = 0;
-  if (parts) while (sung < parts.length && parts[sung].t <= t + 0.05) sung++;
-  const key = i + ':' + nextI + ':' + sung;
-  if (key === lyricKey) return;
-  lyricKey = key;
-  const esc = (x) => x.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-  let sec = '';
-  for (let k = i; k >= 0; k--) if (L[k].section) { sec = L[k].section; break; }
-  const now = i >= 0 ? L[i].text : '';
-  const next = nextI >= 0 ? L[nextI].text : '';
-  const nowHTML = parts
-    ? parts.map((p, k) => `<span class="${k < sung - 1 ? 'sung' : k === sung - 1 ? 'sung cur' : ''}">${esc(p.text)}</span>`).join('')
-    : esc(now);
-  $('lyric').classList.toggle('karaoke', !!parts);
-  $('lyric').innerHTML = (sec ? `<div class="sec">${esc(sec)}</div>` : '') + (now ? `<div class="now">${nowHTML}</div>` : '')
-    + (next ? `<div class="next">${esc(next)}</div>` : '');
+  const L = prepLyrics(score.lyrics);
+  const box = $('lyric');
+  if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; lyricKey = ''; tick = null; } return; }
+  if (lyricKey !== L) { // lay the words out once per set of lyrics
+    lyricKey = L;
+    const track = document.createElement('div');
+    track.className = 'track';
+    const items = [];
+    let right = -Infinity;
+    for (const l of L) {
+      if (l.section) {
+        const x = Math.max(l.t * TICK_PX, right + 24);
+        const s = Object.assign(document.createElement('span'), { className: 'sec', textContent: l.section });
+        s.style.left = x + 'px'; track.append(s);
+        right = x + 8 * l.section.length;
+      }
+      for (const p of l.parts || []) {
+        const x = Math.max(p.t * TICK_PX, right + 4);
+        const w = Object.assign(document.createElement('span'), { className: 'w', textContent: p.text.trim() });
+        w.style.left = x + 'px'; track.append(w);
+        items.push({ t: p.t, el: w });
+        right = x + 11 * p.text.trim().length; // about the width at 20px; refined below
+      }
+      right += 30; // a gap between lines
+    }
+    box.replaceChildren(track, Object.assign(document.createElement('div'), { className: 'now' }));
+    box.hidden = false;
+    // measure the real widths and push later words right where they would overlap
+    let edge = -Infinity;
+    for (const el of track.children) {
+      const x = Math.max(parseFloat(el.style.left), edge + (el.classList.contains('sec') ? 24 : 6));
+      el.style.left = x + 'px';
+      edge = x + el.offsetWidth;
+    }
+    tick = { track, items, sung: -1 };
+  }
+  const W = box.clientWidth;
+  tick.track.style.transform = `translateX(${(W * TICK_AT - t * TICK_PX).toFixed(1)}px)`;
+  let k = tick.sung;
+  while (k + 1 < tick.items.length && tick.items[k + 1].t <= t + 0.03) k++;
+  while (k >= 0 && tick.items[k].t > t + 0.03) k--;
+  if (k !== tick.sung) { // only the words between the old and the new spot change
+    for (let i = Math.max(0, Math.min(k, tick.sung)); i <= Math.max(k, tick.sung) && i < tick.items.length; i++) {
+      tick.items[i].el.classList.toggle('sung', i <= k);
+      tick.items[i].el.classList.toggle('cur', i === k);
+    }
+    tick.sung = k;
+  }
+}
+// the vocal track arrives with the mixer's parts: line the lyrics up with it
+function useVocals() {
+  if (backing.parts === useVocals.parts) return;
+  useVocals.parts = backing.parts;
+  const v = backing.parts?.vocals;
+  vocalEnv = v ? vocalEnvelope(v, RATE) : null;
+  lyricKey = null;
 }
 
 // ---------- controls ----------
@@ -556,7 +601,9 @@ for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count
 // The Mix button opens the mixer: each separated part (or, for older songs, the whole recording) with a level,
 // mute and solo. The older Backing menu (Vocals / Band / Whole song) is gone; muting everything is "off".
 backing.onchange = () => {
+  useVocals();
   $('backingGrp').hidden = !backing.rows.length;
+  $('mixBtn').textContent = backing.status === 'decoding' ? 'Mix (loading…)' : 'Mix';
   if (backing.choice !== 'mix') backing.select('mix');
   mixerUI();
 };
@@ -592,7 +639,7 @@ function mixerUI() {
 $('mixBtn').onclick = () => { $('mixer').hidden = !$('mixer').hidden; backing.unlock(); mixerUI(); };
 $('mixClose').onclick = () => { $('mixer').hidden = true; };
 $('mixReset').onclick = () => {
-  Object.assign(backing.levels, DEFAULT_MIX); backing.muted = {}; backing.applyGains(); saveMix(); mixerUI();
+  backing.reset(); saveMix(); mixerUI();
 };
 
 async function togglePlay() {

@@ -1,0 +1,38 @@
+// Lyrics timing (docs/player/lyrics.js) on a synthetic vocal track.
+import assert from 'node:assert/strict';
+import { vocalEnvelope, refineLyrics, spreadWords } from '../docs/player/lyrics.js';
+
+const RATE = 8000;
+/** Voice bursts: [[start, end], ...] in s, as 16-bit samples with silence between. */
+function voice(spans, len = 20) {
+  const x = new Int16Array(len * RATE);
+  for (const [a, b] of spans) for (let i = Math.round(a * RATE); i < b * RATE; i++) x[i] = Math.round(8000 * Math.sin(i * 0.3));
+  return x;
+}
+
+// spreading words over a line
+const s = spreadWords([{ t: 1, text: 'hello there world' }, { t: 4, text: 'next' }]);
+assert.equal(s[0].parts.length, 3);
+assert.equal(s[0].parts[0].t, 1);
+assert.ok(s[0].parts[2].t < 4 && s[0].parts[2].t > s[0].parts[1].t);
+assert.equal(s[0].parts.map((p) => p.text).join(''), 'hello there world');
+
+// timed syllables 0.4 s late: shifted back onto the voice
+const syl = [2, 2.5, 3, 6, 6.5, 7, 10, 10.5].map((t) => [t, t + 0.3]);
+const env = vocalEnvelope(voice(syl), RATE);
+const late = [
+  { t: 2.4, text: 'a b c', parts: [{ t: 2.4, text: 'a ' }, { t: 2.9, text: 'b ' }, { t: 3.4, text: 'c' }] },
+  { t: 6.4, text: 'd e f', parts: [{ t: 6.4, text: 'd ' }, { t: 6.9, text: 'e ' }, { t: 7.4, text: 'f' }] },
+  { t: 10.4, text: 'g h', parts: [{ t: 10.4, text: 'g ' }, { t: 10.9, text: 'h' }] },
+];
+const fixed = refineLyrics(late, env);
+assert.ok(Math.abs(fixed[0].parts[0].t - 2) < 0.04, 'shifted ' + fixed[0].parts[0].t);
+assert.ok(Math.abs(fixed[2].parts[1].t - 10.5) < 0.04);
+
+// chord-timed lines (no syllables): each starts on the phrase the singer starts, words spread over the singing
+const env2 = vocalEnvelope(voice([[3.2, 5], [8.1, 9.5]]), RATE);
+const lines = refineLyrics([{ t: 2.5, text: 'first line here' }, { t: 7.5, text: 'second one' }], env2);
+assert.ok(Math.abs(lines[0].t - 3.2) < 0.03, 'line 1 at ' + lines[0].t);
+assert.ok(Math.abs(lines[1].t - 8.1) < 0.03, 'line 2 at ' + lines[1].t);
+assert.ok(lines[0].parts.length === 3 && lines[0].parts[2].t < 5);
+console.log('lyrics tests passed');

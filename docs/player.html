@@ -38,10 +38,10 @@
  #editBar[hidden]{display:none}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
- #lyric{position:absolute;top:10px;left:50%;transform:translateX(-50%);max-width:min(90%,46em);text-align:center;pointer-events:none;
-   background:color-mix(in srgb,var(--bg) 80%,transparent);padding:6px 14px;border-radius:10px}
- #lyric:empty{display:none}
- #mixer{position:absolute;top:10px;right:10px;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005}
+ #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
+   background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
+ #lyric[hidden],#lyric:empty{display:none}
+ #mixer{position:absolute;top:60px;right:10px;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005}
  #mixer .mixhead{display:flex;align-items:center;gap:6px;margin-bottom:6px}
  #mixer .mixhead b{flex:1}
  #mixer .mixrow{display:grid;grid-template-columns:4.5em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
@@ -49,13 +49,12 @@
  #mixer .mixrow button.on{background:#c0392b;color:#fff;border-color:#c0392b}
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
- #lyric .sec{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
- #lyric .now{font-size:20px;font-weight:600}
- #lyric .next{font-size:14px;color:var(--dim)}
- #lyric.karaoke .now{font-size:26px;color:var(--dim)}
- #lyric.karaoke .next{font-size:17px}
- #lyric.karaoke .now .sung{color:var(--text)}
- #lyric.karaoke .now .cur{color:#e67e22}
+ #lyric .track{position:absolute;left:0;top:0;height:100%;will-change:transform}
+ #lyric .w{position:absolute;top:10px;white-space:nowrap;font-size:20px;font-weight:600;color:var(--dim)}
+ #lyric .w.sung{color:var(--text)}
+ #lyric .w.cur{color:#e67e22}
+ #lyric .sec{position:absolute;top:2px;white-space:nowrap;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+ #lyric .now{position:absolute;left:30%;top:4px;bottom:4px;width:2px;background:#e67e22;opacity:.6}
  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:16px;width:min(720px,94vw)}
  dialog::backdrop{background:#0008}
  dialog h2{font-size:16px;margin:0 0 4px}
