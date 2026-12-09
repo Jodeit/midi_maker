@@ -21,7 +21,7 @@ export const DEFAULT_MIX = { vocals: 1, drums: 0.8, bass: 0.9, guitar: 0.9, pian
 export class Backing {
   constructor() {
     this.urls = {};           // track -> object URL or http URL
-    this.choice = 'off';      // 'off', a mix name, or 'mix'
+    this.choice = 'mix';      // 'mix' (the mixer), 'off', or a single mix name
     this.levels = { ...DEFAULT_MIX };  // mixer level of each part, 0..1
     this.muted = {};          // part -> true
     this.master = 0.8;
@@ -34,9 +34,15 @@ export class Backing {
   get tracks() { return Object.keys(this.urls); }
   /** The song has the separated parts (at least two besides vocals), so the mixer can be offered. */
   get canMix() { return Object.keys(PARTS).filter((p) => p !== 'vocals' && this.urls[p]).length >= 2; }
+  /** The mixer's rows: the separated parts, or for songs made before them, the whole recording (else any mix). */
+  get rows() {
+    if (this.canMix) return Object.keys(PARTS).filter((p) => this.urls[p]);
+    const mixes = Object.keys(MIXES).filter((m) => this.urls[m]);
+    return mixes.includes('song') ? ['song'] : mixes.slice(0, 1);
+  }
   /** The tracks that should sound now, in order (the first one leads). */
   get playing() {
-    if (this.choice === 'mix') return Object.keys(PARTS).filter((p) => this.urls[p] && !this.muted[p] && this.levels[p] > 0);
+    if (this.choice === 'mix') return this.rows.filter((p) => !this.muted[p] && (this.levels[p] ?? 1) > 0);
     return this.choice !== 'off' && this.urls[this.choice] ? [this.choice] : [];
   }
   get active() { return this.playing.length > 0; }
@@ -77,7 +83,7 @@ export class Backing {
   setMuted(part, m) { this.muted[part] = !!m; this.applyGains(); }
   /** Only this part sounds (again to undo). */
   solo(part) {
-    const others = Object.keys(PARTS).filter((p) => p !== part && this.urls[p]);
+    const others = this.rows.filter((p) => p !== part);
     const soloed = !this.muted[part] && others.every((p) => this.muted[p]);
     for (const p of others) this.muted[p] = !soloed;
     this.muted[part] = false;

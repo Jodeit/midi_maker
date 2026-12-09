@@ -106,7 +106,11 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   assert.deepEqual(m.playing, ['song']);
   assert.ok(el('vocals').paused && !el('song').paused);
   // older songs without parts: no mixer
-  const o = new Backing(); await o.set({ vocals: 'https://x/v', band: 'https://x/b' });
+  const o = new Backing(); await o.set({ vocals: 'https://x/v', band: 'https://x/b', song: 'https://x/s' });
   assert.ok(!o.canMix);
+  assert.equal(o.choice, 'mix', 'the mixer is the default');
+  assert.deepEqual(o.rows, ['song'], 'older songs: the mixer has the whole recording');
+  assert.deepEqual(o.playing, ['song']);
+  o.setMuted('song', true); assert.deepEqual(o.playing, [], 'muted = off');
 }
 console.log('player-backing ok');
