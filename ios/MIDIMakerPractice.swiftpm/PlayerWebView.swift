@@ -2,6 +2,9 @@ import SwiftUI
 import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
+/// This app build, shown in the player's header. Bump it with every change to the app.
+let appBuild = "2026.12.09-1"
+
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
@@ -38,6 +41,8 @@ struct PlayerWebView: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        // the player shows this next to its own version, so you can tell which build is installed
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
