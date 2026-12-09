@@ -34,6 +34,8 @@
  body.light button.on{background:#e7e2fb;border-color:#8a7ff0}
  body.light #play{color:#fff}
  body.light .rh{color:#3f8fd2}body.light .lh{color:#e0843c}
+ #editBar{position:absolute;bottom:calc(min(150px,24%) + 12px);left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;box-shadow:0 4px 18px #0005}
+ #editBar[hidden]{display:none}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
  #lyric{position:absolute;top:10px;left:50%;transform:translateX(-50%);max-width:min(90%,46em);text-align:center;pointer-events:none;
@@ -111,6 +113,7 @@
 <main>
   <canvas id="stage"></canvas>
   <div id="msg"></div>
+  <div id="editBar" hidden><span id="editWhat"></span><button id="editUndo" type="button">Undo</button><button id="editReset" type="button" title="Put back every note you removed or added in this part of this song">Undo all edits</button></div>
   <div id="waitNote" hidden>Waiting for you…</div>
   <div id="lyric"></div>
   <div id="mixer" hidden>

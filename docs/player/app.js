@@ -6,7 +6,7 @@ import { ugSheet } from './import-ug.js';
 import { alignChords, bestOffset } from './align.js';
 import { layerNotes, MODES } from './layers.js';
 import { detectChords, rephase } from './detect.js';
-import { buildScore, barAt, gridFromTempo } from './score.js';
+import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
@@ -61,6 +61,9 @@ function show(score) {
 /** The score to play: the song, the chord part, or both layered (see layers.js). */
 function compose() {
   if (!song) return original;
+  return withEdits(composeRaw());
+}
+function composeRaw() {
   if (!layer) return song;
   const notes = layerNotes(part, layer.notes, song.notes, layer.chords);
   const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics || song.lyrics };
@@ -72,6 +75,107 @@ function compose() {
   sc.duration = Math.max(song.duration, ...notes.map((n) => n.t + n.d));
   return sc;
 }
+// ---------- note edits: long-press a falling note to remove it, or an empty spot to add one ----------
+// Kept per song and per Part (removing a note from the chord part leaves the full song alone), in localStorage.
+const noteKey = (n) => n.p + '@' + n.t.toFixed(3);
+const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? part : 'full');
+function loadEdits() {
+  try { const o = JSON.parse(localStorage[editsKey()] || '{}'); return { del: o.del || [], add: o.add || [] }; } catch { return { del: [], add: [] }; }
+}
+function saveEdits(e) {
+  const k = editsKey(); if (!k) return;
+  if (!e.del.length && !e.add.length) delete localStorage[k]; else localStorage[k] = JSON.stringify(e);
+}
+function withEdits(sc) {
+  const e = song ? loadEdits() : null;
+  if (!e || (!e.del.length && !e.add.length)) return sc;
+  const del = new Set(e.del);
+  const notes = sc.notes.filter((n) => !del.has(noteKey(n))).concat(e.add.map((n) => ({ ...n, added: true })));
+  notes.sort((a, b) => a.t - b.t || a.p - b.p);
+  const out = { ...sc, notes };
+  if (notes.length) {
+    out.lo = Math.min(...notes.map((n) => n.p)); out.hi = Math.max(...notes.map((n) => n.p));
+    out.duration = Math.max(sc.duration, ...notes.map((n) => n.t + n.d));
+  }
+  return out;
+}
+/** The note drawn at (x, y) in the falling-notes area, or null. Same geometry as render.js. */
+function noteAtPoint(x, y) {
+  const rollH = H - keyH, pps = rollH / lookahead;
+  const t = engine.time + (rollH - y) / pps;
+  let best = null;
+  for (const n of engine.score.notes) {
+    if (n.t > t + 0.05) break;
+    if (n.t + n.d < t - 0.05 || engine.hands[n.hand] === 'hide') continue;
+    const k = lay.keys.get(n.p);
+    if (!k || x < k.x - 2 || x > k.x + k.w + 2) continue;
+    if (!best || k.black) best = n; // black-key notes are drawn on top
+  }
+  return best;
+}
+/** The key lane under x (black keys win where they overlap white ones). */
+function laneAt(x) {
+  let white = null;
+  for (const [p, k] of lay.keys) {
+    if (x < k.x || x > k.x + k.w) continue;
+    if (k.black) return p;
+    white = p;
+  }
+  return white;
+}
+let lastEdit = null;
+function editAt(x, y) {
+  if (!song || !engine) { say('Open a song to edit its notes.'); setTimeout(() => say(''), 2500); return; }
+  const e = loadEdits();
+  const n = noteAtPoint(x, y);
+  if (n) {
+    if (n.added) e.add = e.add.filter((a) => noteKey(a) !== noteKey(n));
+    else e.del.push(noteKey(n));
+    lastEdit = { what: 'Removed ' + noteName(n.p), undo: n.added ? { add: n } : { del: noteKey(n) } };
+  } else {
+    const p = laneAt(x);
+    if (p == null) return;
+    const rollH = H - keyH, pps = rollH / lookahead;
+    let t = engine.time + (rollH - y) / pps;
+    // snap to the nearest half beat when the song has beats, and last one beat
+    const beats = (engine.score.beats || []).map((b) => b.t);
+    let d = 0.5;
+    if (beats.length > 2) {
+      let i = beats.findIndex((b) => b > t); if (i < 1) i = 1;
+      const len = beats[i] - beats[i - 1] || 0.5;
+      const half = Math.round((t - beats[i - 1]) / (len / 2));
+      t = beats[i - 1] + half * (len / 2);
+      d = len;
+    }
+    t = Math.max(0, +t.toFixed(3));
+    const a = { t, d, p, v: 0.7, hand: p >= 60 ? 'R' : 'L' };
+    e.add.push(a);
+    lastEdit = { what: 'Added ' + noteName(p), undo: { added: noteKey(a) } };
+  }
+  saveEdits(e);
+  refresh(compose());
+  showUndo();
+}
+function showUndo() {
+  $('editBar').hidden = false;
+  $('editWhat').textContent = lastEdit.what;
+  clearTimeout(showUndo.timer);
+  showUndo.timer = setTimeout(() => { $('editBar').hidden = true; }, 6000);
+}
+$('editUndo').onclick = () => {
+  if (!lastEdit) return;
+  const e = loadEdits(), u = lastEdit.undo;
+  if (u.del) e.del = e.del.filter((k) => k !== u.del);
+  if (u.add) e.add.push(u.add);
+  if (u.added) e.add = e.add.filter((a) => noteKey(a) !== u.added);
+  saveEdits(e); lastEdit = null; $('editBar').hidden = true;
+  refresh(compose());
+};
+$('editReset').onclick = () => {
+  saveEdits({ del: [], add: [] }); lastEdit = null; $('editBar').hidden = true;
+  refresh(compose());
+};
+
 function partUI() {
   $('partGrp').hidden = !(song && layer);
   $('partGrp').title = layer?.heard
@@ -564,6 +668,9 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!engine || drag) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, y0: e.offsetY, t0: engine.time, playing: engine.playing };
+    // hold still for half a second: edit (remove the note there, or add one)
+    const d = drag, x = e.offsetX, y = e.offsetY;
+    d.hold = setTimeout(() => { if (drag === d && !d.moved) { d.edited = true; editAt(x, y); } }, 500);
     return;
   }
   piano.start(); canvas.setPointerCapture(e.pointerId);
@@ -573,11 +680,13 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dy = e.offsetY - drag.y0;
   if (!drag.moved && Math.abs(dy) < 6) return;
-  if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
+  if (drag.edited) return;
+  if (!drag.moved) { clearTimeout(drag.hold); drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
 const lift = (e) => {
   if (drag && e.pointerId === drag.id) {
+    clearTimeout(drag.hold);
     if (drag.moved && drag.playing) engine.playing = true;
     drag = null;
     return;
