@@ -84,12 +84,15 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   const el = (n) => m.voices[n].el;
   for (const n of m.playing) { assert.ok(!el(n).paused, n + ' plays'); assert.equal(el(n).currentTime, 3); }
   m.starting = false;
-  // a follower that drifts a little is nudged by its rate, a big drift re-seeks it
+  // followers keep the leader's rate (no per-frame nudging); a drift over 80 ms is re-seeked, at most every 2 s
+  for (const n of m.playing) { m.voices[n].seekedAt = -1e9; m.voices[n].checkedAt = -1e9; }
   el('bass').currentTime = 3.05; m.follow(e);
-  assert.ok(el('bass').playbackRate < 1, 'ahead -> slower');
-  assert.equal(el('bass').currentTime, 3.05);
-  el('drums').currentTime = 4; m.follow(e);
-  assert.equal(el('drums').currentTime, 3);
+  assert.equal(el('bass').playbackRate, 1);
+  assert.equal(el('bass').currentTime, 3.05, 'small drift left alone');
+  el('drums').currentTime = 4; m.voices.drums.checkedAt = -1e9; m.follow(e);
+  assert.ok(Math.abs(el('drums').currentTime - 3.02) < 1e-9, 'big drift re-seeked');
+  el('drums').currentTime = 4; m.voices.drums.checkedAt = -1e9; m.follow(e);
+  assert.equal(el('drums').currentTime, 4, 'not again within 2 s');
   // half speed: followers run at the leader's rate
   e.speed = 0.5; el('bass').currentTime = 3; m.follow(e);
   assert.equal(el('guitar').playbackRate, 0.5);
