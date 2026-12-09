@@ -24,6 +24,7 @@ struct MakeMIDIView: View {
     @State private var error: String?
     @State private var library: [Song] = []
     @State private var ugLibrary: [UGTab] = []
+    @State private var macStatus: Bool?  // nil while checking
 
     var body: some View {
         NavigationStack {
@@ -89,15 +90,39 @@ struct MakeMIDIView: View {
                         Button(running ? "Working..." : "Make MIDI") { startLink() }
                             .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || backend.isEmpty || running)
                     } footer: {
-                        Text("Your Mac does the work: run ./run.sh there and keep it running.")
+                        Text("Your Mac does the work. It needs to be on, with Tailscale running.")
                     }
-                    Section("Your Mac") {
-                        Button("Paste setup link from run.sh") { pasteSetupLink() }
-                        TextField("Backend address", text: $backend)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        TextField("Access key", text: $backendKey)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    Section {
+                        if backend.isEmpty {
+                            Button("Paste setup link") { pasteSetupLink() }
+                        } else {
+                            HStack {
+                                switch macStatus {
+                                case .none: ProgressView(); Text("Checking your Mac…")
+                                case .some(true): Image(systemName: "checkmark.circle.fill").foregroundStyle(.green); Text("Your Mac is ready")
+                                case .some(false): Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange); Text("Mac not reachable")
+                                }
+                                Spacer()
+                                Button("Check again") { checkMac() }.buttonStyle(.borderless)
+                            }
+                        }
+                        DisclosureGroup("Connection details") {
+                            Button("Paste setup link") { pasteSetupLink() }.buttonStyle(.borderless)
+                            TextField("Backend address", text: $backend)
+                                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            TextField("Access key", text: $backendKey)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        }
+                    } header: { Text("Your Mac") } footer: {
+                        if macStatus == false {
+                            Text("Check that your Mac is on and awake, and that Tailscale is on on both the Mac and this iPad.")
+                        } else if backend.isEmpty {
+                            Text("One time only: on your Mac run ./mac-service.sh install, copy the link it prints, then tap Paste setup link.")
+                        }
                     }
+                    .onAppear { checkMac() }
+                    .onChange(of: backend) { checkMac() }
+                    .onChange(of: backendKey) { checkMac() }
                 }
                 if running || !stage.isEmpty {
                     Section("Progress") {
@@ -146,12 +171,23 @@ struct MakeMIDIView: View {
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
     private func pasteSetupLink() {
         guard let text = UIPasteboard.general.string, let comps = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            error = "Copy the setup link run.sh printed first."; return
+            error = "Copy the setup link from ./mac-service.sh link first."; return
         }
         let items = comps.queryItems ?? []
         if let b = items.first(where: { $0.name == "backend" })?.value { backend = b }
         if let k = items.first(where: { $0.name == "key" })?.value { backendKey = k }
-        if items.contains(where: { $0.name == "backend" }) { error = nil } else { error = "That isn't the setup link from run.sh." }
+        if items.contains(where: { $0.name == "backend" }) { error = nil } else { error = "That isn't the setup link from your Mac." }
+    }
+
+    /// Asks the Mac's server for /api/ping, which also checks the key.
+    private func checkMac() {
+        guard !backend.isEmpty else { macStatus = nil; return }
+        macStatus = nil
+        let base = backend, key = backendKey
+        Task {
+            let ok = await MacBackend.ping(backend: base, key: key)
+            if base == backend && key == backendKey { macStatus = ok }
+        }
     }
 
     private func startLink() {
@@ -298,6 +334,17 @@ enum MacBackend {
         return id + ".mid"
     }
 
+    static func ping(backend: String, key: String) async -> Bool {
+        let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard var comps = URLComponents(string: base + "/api/ping") else { return false }
+        comps.queryItems = [URLQueryItem(name: "key", value: key)]
+        guard let url = comps.url else { return false }
+        var r = URLRequest(url: url, timeoutInterval: 6)
+        r.setValue(key, forHTTPHeaderField: "X-Key")
+        guard let (_, resp) = try? await URLSession.shared.data(for: r) else { return false }
+        return (resp as? HTTPURLResponse)?.statusCode == 200
+    }
+
     /// Writes the MIDI to `song.midiURL` and, from servers that keep them, the backing tracks next to it.
     /// trim: let the Mac cut a music video's lead-in (talking, sound effects) before the music starts.
     static func convert(link: String, backend: String, key: String, into song: Song, trim: Bool = true,
@@ -320,7 +367,7 @@ enum MacBackend {
             let (d, resp) = try await URLSession.shared.data(for: request("/api/jobs", body: ["url": link, "trim": trim ? "true" : "false"]))
             let j = json(d)
             guard (resp as? HTTPURLResponse)?.statusCode == 200, let id = j["id"] as? String else {
-                throw Failure(errorDescription: (j["error"] as? String) ?? "Your Mac didn't accept the job. Is run.sh running, and is the setup link current?")
+                throw Failure(errorDescription: (j["error"] as? String) ?? "Your Mac didn't accept the job. Check the access key under Connection details.")
             }
             while true {
                 try await Task.sleep(nanoseconds: 2_500_000_000)
@@ -344,7 +391,7 @@ enum MacBackend {
             return .success(song)
         } catch {
             if (error as? URLError) != nil {
-                return .failure(Failure(errorDescription: "Can't reach your Mac. Make sure run.sh is running and paste its newest setup link."))
+                return .failure(Failure(errorDescription: "Mac not reachable. Check that it's on and awake, and that Tailscale is on on both devices."))
             }
             return .failure(error)
         }

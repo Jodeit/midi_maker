@@ -186,6 +186,12 @@ def events():
     return jsonify(ok=True)
 
 
+@app.route("/api/ping")
+def ping():
+    # the iPad app checks this to show whether your Mac is reachable (and the key is right)
+    return jsonify(ok=True)
+
+
 @app.route("/api/jobs/<jid>")
 def status(jid):
     if ON_LAMBDA:
