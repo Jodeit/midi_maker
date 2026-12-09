@@ -33,16 +33,21 @@ struct MakeMIDIView: View {
                     Section("Your songs") {
                         ForEach(library) { song in
                             HStack {
+                                // Two buttons in one Form row: without .borderless, a tap anywhere fires both
+                                // (the share sheet flashes up, then the dismiss closes it and nothing opens).
                                 Button { onOpen(song); dismiss() } label: {
                                     HStack {
                                         Text(song.title)
                                         if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
                                         if song.hasTab { Image(systemName: "guitars").foregroundStyle(.secondary) }
+                                        Spacer()
                                     }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.borderless)
                                 .disabled(running)
-                                Spacer()
                                 ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
+                                    .buttonStyle(.borderless)
                             }
                         }
                         .onDelete { idx in
