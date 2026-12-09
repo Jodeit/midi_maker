@@ -40,7 +40,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     run(cmd + [url], log)
     wav = workdir / "audio.wav"
 
-    progress("Removing vocals")
+    progress("Splitting the song into parts")
     run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
     stems = workdir / "stems" / "htdemucs_6s" / "audio"
     mix, sr = None, None
@@ -49,6 +49,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
         mix = x if mix is None else mix + x
     novocals = workdir / "novocals.wav"
     sf.write(novocals, mix, sr)
+    progress("Saving the parts for the mixer")
     try:
         save_backing(stems, wav, workdir, log)
     except Exception as e:  # nice to have: the MIDI doesn't depend on it

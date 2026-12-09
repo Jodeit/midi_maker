@@ -202,7 +202,7 @@ enum Pipeline {
 
             // 1. Demucs. Transkun hears bass, other, guitar, piano (server/pipeline.py KEEP_STEMS);
             //    the player gets the vocals alone and the band without the piano as backing tracks.
-            update("Removing vocals and drums", 0)
+            update("Splitting the song into parts", 0)
             var t = CFAbsoluteTimeGetCurrent()
             let mixL: [Float], mixR: [Float]
             let demucsTiming: DemucsSeparator.Timing
@@ -211,7 +211,7 @@ enum Pipeline {
                 // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
                 let (out, timing) = try DemucsSeparator(model: model).separate(
                     left: l, right: r, groups: [[1, 2, 4, 5], [3], [0, 1, 2, 3, 4]]) {
-                    update("Removing vocals and drums", $0)
+                    update("Splitting the song into parts", $0)
                 }
                 mixL = out[0][0]
                 mixR = out[0][1]
