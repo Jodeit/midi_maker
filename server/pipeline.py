@@ -12,6 +12,8 @@ from hands import split_hands
 KEEP_STEMS = ["piano", "other", "guitar", "bass"]  # everything but vocals/drums
 # Backing tracks the practice player can play along with the notes (see docs/player/backing.js)
 BACKING = {"vocals": ["vocals"], "band": ["drums", "bass", "other", "vocals", "guitar"]}
+# ...and each separated part on its own, for the player's mixer (vocals is already above)
+PARTS = ["drums", "bass", "guitar", "piano", "other"]
 
 
 def run(cmd, log):
@@ -78,9 +80,10 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
 
 
 def save_backing(stems: Path, original: Path, workdir: Path, log=print):
-    """vocals.m4a, band.m4a (no piano) and song.m4a next to the MIDI, AAC 128k."""
-    def aac(src, name):
-        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:a", "aac", "-b:a", "128k",
+    """vocals.m4a, band.m4a (no piano) and song.m4a next to the MIDI (AAC 128k), and each other separated
+    part (drums, bass, guitar, piano, other) as <part>.m4a at 96k for the mixer."""
+    def aac(src, name, rate="128k"):
+        run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(src), "-c:a", "aac", "-b:a", rate,
              str(workdir / f"{name}.m4a")], log)
     for name, parts in BACKING.items():
         mix, sr = None, None
@@ -92,6 +95,8 @@ def save_backing(stems: Path, original: Path, workdir: Path, log=print):
         aac(tmp, name)
         tmp.unlink(missing_ok=True)
     aac(original, "song")
+    for p in PARTS:
+        aac(stems / f"{p}.wav", p, "96k")
 
 
 def device() -> str:

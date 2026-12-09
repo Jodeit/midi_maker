@@ -12,13 +12,13 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
-import { Backing, TRACKS } from './backing.js';
+import { Backing, TRACKS, MIXES, PARTS, DEFAULT_MIX } from './backing.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
-let backingChoice = 'vocals'; // the backing the player last picked; used whenever a song has that track
+let backingChoice = 'mix'; // the backing the player last picked ('mix' = the mixer); used whenever a song has it
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
@@ -302,7 +302,7 @@ function warp(lyrics, from, to) {
     if (j === i || from[j] === from[i]) return t - from[i] + to[i];
     return to[i] + (to[j] - to[i]) * (t - from[i]) / (from[j] - from[i]);
   };
-  return lyrics.map((l) => ({ ...l, t: map(l.t) }));
+  return lyrics.map((l) => ({ ...l, t: map(l.t), parts: l.parts && l.parts.map((p) => ({ ...p, t: map(p.t) })) }));
 }
 
 /** Chord sheet on its own (no song open): a timed UG tab keeps its bars; others get a steady tempo. */
@@ -382,7 +382,8 @@ function saveMidi(score) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-// lyrics above the falling notes: the line being sung now, and the next one
+// lyrics above the falling notes: the line being sung now, and the next one. Lines from a timed
+// (Official) tab light up word by word as they are sung, karaoke style.
 let lyricKey = null;
 function showLyrics(score, t) {
   const L = score.lyrics;
@@ -390,7 +391,10 @@ function showLyrics(score, t) {
   let i = -1;
   for (let k = 0; k < L.length && L[k].t <= t + 0.15; k++) i = k;
   const nextI = L.findIndex((l, k) => k > i && l.text);
-  const key = i + ':' + nextI;
+  const parts = i >= 0 ? L[i].parts : null;
+  let sung = 0;
+  if (parts) while (sung < parts.length && parts[sung].t <= t + 0.05) sung++;
+  const key = i + ':' + nextI + ':' + sung;
   if (key === lyricKey) return;
   lyricKey = key;
   const esc = (x) => x.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
@@ -398,7 +402,11 @@ function showLyrics(score, t) {
   for (let k = i; k >= 0; k--) if (L[k].section) { sec = L[k].section; break; }
   const now = i >= 0 ? L[i].text : '';
   const next = nextI >= 0 ? L[nextI].text : '';
-  $('lyric').innerHTML = (sec ? `<div class="sec">${esc(sec)}</div>` : '') + (now ? `<div class="now">${esc(now)}</div>` : '')
+  const nowHTML = parts
+    ? parts.map((p, k) => `<span class="${k < sung - 1 ? 'sung' : k === sung - 1 ? 'sung cur' : ''}">${esc(p.text)}</span>`).join('')
+    : esc(now);
+  $('lyric').classList.toggle('karaoke', !!parts);
+  $('lyric').innerHTML = (sec ? `<div class="sec">${esc(sec)}</div>` : '') + (now ? `<div class="now">${nowHTML}</div>` : '')
     + (next ? `<div class="next">${esc(next)}</div>` : '');
 }
 
@@ -445,17 +453,57 @@ for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count
 // ---------- backing track (vocals etc., when the song came with them) ----------
 backing.onchange = () => {
   const have = backing.tracks;
-  $('backingGrp').hidden = !have.length;
-  $('backing').replaceChildren(...['off', ...have].map((t) => new Option(t === 'off' ? 'Off' : TRACKS[t], t)));
-  const pick = have.includes(backingChoice) ? backingChoice : 'off';
+  const opts = [...(backing.canMix ? ['mix'] : []), ...Object.keys(MIXES).filter((t) => have.includes(t))];
+  $('backingGrp').hidden = !opts.length;
+  $('backing').replaceChildren(...['off', ...opts].map((t) => new Option(t === 'off' ? 'Off' : t === 'mix' ? 'Mixer' : TRACKS[t], t)));
+  const pick = opts.includes(backingChoice) ? backingChoice : backingChoice !== 'off' && opts.includes('vocals') ? 'vocals' : 'off';
   $('backing').value = pick;
   if (backing.choice !== pick) backing.select(pick);
+  mixerUI();
 };
 $('backing').onchange = () => {
   backingChoice = $('backing').value;
   backing.select(backingChoice);
   backing.unlock();
   applyControls();
+  if (backingChoice === 'mix') { $('mixer').hidden = false; mixerUI(); }
+};
+
+// the mixer: a level, mute and solo for each separated part
+try {
+  const m = JSON.parse(localStorage['player.mix'] || '{}');
+  Object.assign(backing.levels, m.levels || {});
+  Object.assign(backing.muted, m.muted || {});
+} catch {}
+const saveMix = () => { localStorage['player.mix'] = JSON.stringify({ levels: backing.levels, muted: backing.muted }); };
+function mixerUI() {
+  const on = backing.choice === 'mix';
+  $('mixBtn').hidden = !on;
+  if (!on) { $('mixer').hidden = true; return; }
+  const rows = Object.keys(PARTS).filter((p) => backing.urls[p]).map((p) => {
+    const row = document.createElement('div');
+    row.className = 'mixrow' + (backing.muted[p] ? ' muted' : '');
+    const name = Object.assign(document.createElement('span'), { textContent: PARTS[p] });
+    const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + PARTS[p] });
+    mute.className = 'mute' + (backing.muted[p] ? ' on' : '');
+    mute.onclick = () => { backing.setMuted(p, !backing.muted[p]); backing.unlock(); saveMix(); mixerUI(); };
+    const solo = Object.assign(document.createElement('button'), { textContent: 'S', title: 'Only ' + PARTS[p] });
+    solo.onclick = () => { backing.solo(p); backing.unlock(); saveMix(); mixerUI(); };
+    const lvl = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, value: Math.round((backing.levels[p] ?? 1) * 100) });
+    lvl.oninput = () => {
+      backing.setLevel(p, lvl.value / 100);
+      if (backing.muted[p] && lvl.value > 0) { backing.setMuted(p, false); row.classList.remove('muted'); mute.classList.remove('on'); }
+      backing.unlock(); saveMix();
+    };
+    row.append(name, mute, solo, lvl);
+    return row;
+  });
+  $('mixRows').replaceChildren(...rows);
+}
+$('mixBtn').onclick = () => { $('mixer').hidden = !$('mixer').hidden; mixerUI(); };
+$('mixClose').onclick = () => { $('mixer').hidden = true; };
+$('mixReset').onclick = () => {
+  Object.assign(backing.levels, DEFAULT_MIX); backing.muted = {}; backing.applyGains(); saveMix(); mixerUI();
 };
 
 async function togglePlay() {

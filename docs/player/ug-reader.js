@@ -15,7 +15,7 @@ window.__ugReader = (() => {
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
-    version: 2,
+    version: 3,
     /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
     tab() {
       if (window.__ugProMeta) return window.__ugProMeta;
@@ -52,8 +52,29 @@ window.__ugReader = (() => {
       // a video the page shows right now (an embed with its id in the address) goes first
       for (const f of document.querySelectorAll('iframe[src*="youtube"]')) {
         const m = /\/embed\/([\w-]{11})/.exec(f.src);
-        if (m && !seen.has(m[1])) out.unshift({ id: m[1], title: 'Video on this page', thumb: '', plain: true });
+        if (m && !seen.has(m[1])) { seen.add(m[1]); out.unshift({ id: m[1], title: 'Video on this page', thumb: '', plain: true }); }
       }
+      // ahead of all: the recording the tab itself is synced to. Official tabs name it in their page data
+      // (tab_view.lyrics_lines.youtube_id), so it's there without scrolling to UG's video section.
+      const own = [], found = new Set();
+      const scan = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 8) return;
+        for (const [k, v] of Object.entries(o)) {
+          if (/^youtube_ids?$/.test(k)) for (const x of [].concat(v || [])) {
+            if (typeof x === 'string' && /^[\w-]{11}$/.test(x) && !found.has(x)) { found.add(x); own.push(x); }
+          } else if (v && typeof v === 'object') scan(v, depth + 1);
+        }
+      };
+      scan(dig(store(), ['store', 'page', 'data', 'tab_view']), 0);
+      try { scan(window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null, 0); } catch (e) {}
+      const t = dig(store(), ['store', 'page', 'data', 'tab']) || {};
+      const name = [t.artist_name, t.song_name].filter(Boolean).join(' – ') || 'This song';
+      own.reverse().forEach((id, i) => {
+        const at = out.findIndex((v) => v.id === id);
+        const known = at >= 0 ? out.splice(at, 1)[0] : null;
+        out.unshift(known || { id, title: name + (own.length > 1 && i < own.length - 1 ? ' (another version)' : ' (the recording this tab follows)'),
+          thumb: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg', plain: true });
+      });
       return JSON.stringify(out.slice(0, 12));
     },
     /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */

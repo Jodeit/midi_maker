@@ -32,6 +32,7 @@ struct UseTabSheet: View {
     @State private var stage = ""
     @State private var error: String?
     @State private var songs: [Song] = []
+    @State private var findingVideo = false
 
     private var name: String {
         SongLibrary.safeName([picked.title, picked.artist].filter { !$0.isEmpty }.joined(separator: " - "))
@@ -69,8 +70,9 @@ struct UseTabSheet: View {
                     Section {
                         TextField("Paste a YouTube link for this song", text: $pasted)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Find it on YouTube") { findingVideo = true }.disabled(running)
                     } header: { Text("Recording") } footer: {
-                        Text("No videos came with this page. Scroll the tab page down to its video section first, or paste a link.")
+                        Text("No videos came with this page. Tap Find it on YouTube and tap the recording, or paste a link.")
                     }
                 }
                 Section {
@@ -80,7 +82,7 @@ struct UseTabSheet: View {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Your Mac downloads the video, makes the two-hand MIDI and the vocal/band tracks, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
+                    Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
                 }
                 if running || !stage.isEmpty {
                     Section("Progress") {
@@ -109,6 +111,9 @@ struct UseTabSheet: View {
                 if video.isEmpty { video = picked.videos.first?.id ?? "" }
             }
             .interactiveDismissDisabled(running)
+            .sheet(isPresented: $findingVideo) {
+                YouTubePicker(query: [picked.artist, picked.title].filter { !$0.isEmpty }.joined(separator: " ")) { pasted = $0 }
+            }
         }
     }
 

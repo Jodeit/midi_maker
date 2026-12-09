@@ -18,53 +18,95 @@ await b.set({ vocals: 'https://example.com/v.m4a' });
 assert.deepEqual(b.tracks, ['vocals']);
 b.select('vocals');
 assert.ok(b.active);
+const V = () => b.voices.vocals.el;
 const eng = { playing: false, waiting: false, time: -2, speed: 1 };
 
 // count-in: no audio before 0 s, notes move at wall speed
 eng.playing = true;
 assert.equal(b.clock(eng, 0.1), 0.1);
 b.follow(eng);
-assert.ok(b.el.paused);
+assert.ok(V().paused);
 
 // crossing 0: audio starts there, and the notes hold until it moves
 eng.time = 0.02;
 b.follow(eng);
-assert.ok(!b.el.paused);
-assert.equal(b.el.currentTime, 0.02);
+assert.ok(!V().paused);
+assert.equal(V().currentTime, 0.02);
 assert.equal(b.clock(eng, 0.016), 0);
-b.el.advance(0.05);
+V().advance(0.05);
 assert.ok(b.clock(eng, 0.016) > 0.016, 'notes catch up with audio that is ahead');
 
 // half speed: audio rate follows, pitch kept
 eng.speed = 0.5; b.follow(eng);
-assert.equal(b.el.playbackRate, 0.5);
-assert.equal(b.el.preservesPitch, true);
+assert.equal(V().playbackRate, 0.5);
+assert.equal(V().preservesPitch, true);
 
 // small drift is pulled in, not jumped: audio 0.1 s behind -> notes slow down
-eng.speed = 1; eng.time = 5; b.el.currentTime = 4.9;
+eng.speed = 1; eng.time = 5; V().currentTime = 4.9;
 const d = b.clock(eng, 0.016);
 assert.ok(d >= 0 && d < 0.016);
 b.follow(eng);
-assert.equal(b.el.currentTime, 4.9, 'no re-seek for small drift');
+assert.equal(V().currentTime, 4.9, 'no re-seek for small drift');
 
 // wait mode: audio pauses while waiting, resumes from the note clock
 eng.waiting = true; b.follow(eng);
-assert.ok(b.el.paused);
+assert.ok(V().paused);
 eng.waiting = false; eng.time = 5.2; b.follow(eng);
-assert.ok(!b.el.paused); assert.equal(b.el.currentTime, 5.2);
+assert.ok(!V().paused); assert.equal(V().currentTime, 5.2);
 
 // loop wrap (big jump): audio re-seeks
 b.starting = false; eng.time = 1; b.follow(eng);
-assert.equal(b.el.currentTime, 1);
+assert.equal(V().currentTime, 1);
 
 // pause stops audio; Off stops it too
-eng.playing = false; b.follow(eng); assert.ok(b.el.paused);
-eng.playing = true; b.select('off'); b.follow(eng); assert.ok(b.el.paused);
+eng.playing = false; b.follow(eng); assert.ok(V().paused);
+eng.playing = true; b.select('off'); b.follow(eng); assert.ok(V().paused);
 assert.equal(b.clock(eng, 0.016), 0.016);
 
 // a track that fails to load leaves the list
 b.select('vocals'); b.follow(eng);
 let changed = 0; b.onchange = () => changed++;
-b.el.l.error();
+V().l.error();
 assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
+
+// the mixer: separated parts play together, the piano starts muted, the others follow the leader
+{
+  const { DEFAULT_MIX } = await import('../docs/player/backing.js');
+  const m = new Backing();
+  const parts = { vocals: 'https://x/v', drums: 'https://x/d', bass: 'https://x/b', guitar: 'https://x/g', piano: 'https://x/p', other: 'https://x/o', song: 'https://x/s' };
+  await m.set(parts);
+  assert.ok(m.canMix);
+  m.select('mix');
+  assert.deepEqual(m.playing, ['vocals', 'drums', 'bass', 'guitar', 'other'], 'piano off by default');
+  assert.equal(DEFAULT_MIX.piano, 0);
+  const e = { playing: true, waiting: false, time: 3, speed: 1 };
+  m.follow(e);
+  const el = (n) => m.voices[n].el;
+  for (const n of m.playing) { assert.ok(!el(n).paused, n + ' plays'); assert.equal(el(n).currentTime, 3); }
+  m.starting = false;
+  // a follower that drifts a little is nudged by its rate, a big drift re-seeks it
+  el('bass').currentTime = 3.05; m.follow(e);
+  assert.ok(el('bass').playbackRate < 1, 'ahead -> slower');
+  assert.equal(el('bass').currentTime, 3.05);
+  el('drums').currentTime = 4; m.follow(e);
+  assert.equal(el('drums').currentTime, 3);
+  // half speed: followers run at the leader's rate
+  e.speed = 0.5; el('bass').currentTime = 3; m.follow(e);
+  assert.equal(el('guitar').playbackRate, 0.5);
+  // mute pauses a part, solo leaves one
+  m.setMuted('drums', true); m.follow(e);
+  assert.ok(el('drums').paused); assert.ok(!m.playing.includes('drums'));
+  m.solo('vocals'); assert.deepEqual(m.playing, ['vocals']);
+  m.solo('vocals'); assert.ok(m.playing.length > 1, 'solo again undoes');
+  // levels go to the element volume when there is no Web Audio
+  m.setLevel('vocals', 0.5); m.volume = 0.8;
+  assert.equal(el('vocals').volume, 0.4);
+  // a single mix still works on the same song
+  m.select('song'); m.follow(e);
+  assert.deepEqual(m.playing, ['song']);
+  assert.ok(el('vocals').paused && !el('song').paused);
+  // older songs without parts: no mixer
+  const o = new Backing(); await o.set({ vocals: 'https://x/v', band: 'https://x/b' });
+  assert.ok(!o.canMix);
+}
 console.log('player-backing ok');
