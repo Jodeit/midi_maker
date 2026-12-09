@@ -23,7 +23,10 @@ def run(cmd, log):
         raise RuntimeError((p.stderr or p.stdout)[-600:])
 
 
-def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Path:
+def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, trim=True, info=None) -> Path:
+    """trim: cut a music video's lead-in (talking, sound effects, silence) before the music starts.
+    info, if given, gets "trimmed": the seconds cut from the start of the video."""
+    info = {} if info is None else info
     workdir.mkdir(parents=True, exist_ok=True)
     bindir = Path(sys.executable).parent
 
@@ -43,6 +46,16 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     progress("Splitting the song into parts")
     run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
     stems = workdir / "stems" / "htdemucs_6s" / "audio"
+    info["trimmed"] = 0.0
+    if trim:
+        try:
+            cut = music_start(stems)
+            if cut > 0:
+                log(f"trimming {cut:.2f} s of lead-in")
+                trim_start(stems, wav, cut)
+                info["trimmed"] = round(cut, 3)
+        except Exception as e:  # nice to have: keep the whole video
+            log(f"lead-in trim skipped: {e}")
     mix, sr = None, None
     for name in KEEP_STEMS:
         x, sr = sf.read(stems / f"{name}.wav")
@@ -69,6 +82,9 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     out = pretty_midi.PrettyMIDI(initial_tempo=estimate_tempo(novocals) if beats is None else 120.0)
     if beats is not None:
         set_beat_grid(out, beats)  # bar and beat lines in the player follow the recording
+    if info["trimmed"]:
+        # the player reads this to line up chord sheets timed to the full video (docs/player/import-midi.js)
+        out.text_events.append(pretty_midi.Text(f"midi_maker:trimmed={info['trimmed']}", 0.0))
     rh = pretty_midi.Instrument(0, name="Right Hand")
     lh = pretty_midi.Instrument(0, name="Left Hand")
     right, left = split_hands(notes)
@@ -78,6 +94,54 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     result = workdir / "output.mid"
     out.write(str(result))
     return result
+
+
+def music_start(stems: Path, hop=0.1, need=4.0, min_cut=2.0) -> float:
+    """Seconds of lead-in to cut: where the band (drums, bass, guitar, piano, other; not vocals, so a skit's talking
+    doesn't count) first plays steadily, i.e. at least 70% of the next `need` seconds sit above -30 dB of the song's
+    loud level. A little before that, on a quiet spot. 0 when the music starts within `min_cut` s."""
+    x, sr = None, None
+    for p in ["drums", "bass", "guitar", "piano", "other"]:
+        y, sr = sf.read(stems / f"{p}.wav", always_2d=True)
+        y = y.mean(axis=1)
+        x = y if x is None else x + y
+    n = int(sr * hop)
+    frames = len(x) // n
+    if frames < 10:
+        return 0.0
+    rms = np.sqrt(np.mean(x[: frames * n].reshape(frames, n) ** 2, axis=1) + 1e-12)
+    db = 20 * np.log10(rms / (np.percentile(rms, 90) + 1e-12))
+    on = (db > -30).astype(float)
+    w = int(need / hop)
+    if frames <= w:
+        return 0.0
+    steady = np.convolve(on, np.ones(w) / w, mode="valid")  # steady[i] = share of frames i..i+w that sound
+    hits = np.nonzero(steady >= 0.7)[0]
+    if not len(hits):
+        return 0.0
+    i = int(hits[0])
+    while i < frames and not on[i]:  # first sounding frame of that stretch
+        i += 1
+    start = i * hop
+    if start < min_cut:
+        return 0.0
+    # back off half a second, then to the quietest frame in the 1.5 s before, so no attack is clipped
+    lo = max(0, i - int(2.0 / hop))
+    hi = max(lo + 1, i - int(0.5 / hop))
+    seg = rms[lo:hi]
+    j = hi - 1 - int(np.argmin(seg[::-1]))  # the latest of the quietest frames
+    return max(0.0, j * hop)
+
+
+def trim_start(stems: Path, original: Path, cut: float):
+    """Cut the first `cut` seconds from every stem and the original recording, in place (short fade-in)."""
+    for f in [*stems.glob("*.wav"), original]:
+        x, sr = sf.read(f, always_2d=True)
+        k = int(cut * sr)
+        y = x[k:].copy()
+        fade = min(len(y), int(0.05 * sr))
+        y[:fade] *= np.linspace(0, 1, fade)[:, None]
+        sf.write(f, y, sr)
 
 
 def save_backing(stems: Path, original: Path, workdir: Path, log=print):

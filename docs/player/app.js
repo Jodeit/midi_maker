@@ -16,7 +16,7 @@ import { Backing, TRACKS, MIXES, PARTS, DEFAULT_MIX } from './backing.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.09-1';
+export const PLAYER_VERSION = '2026.12.09-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -248,11 +248,15 @@ function makeLayer(text, ug, opts) {
   let timed, lyrics, shift;
   if (ug?.timed) {
     shift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : ug.meta.capo || 0);
-    const off = bestOffset(ug.timed, notes, 15, shift);
-    const prior = ug.timed.map((c) => c.t + off.offset);
-    const al = alignChords(ug.timed.map((c) => c.name), notes, { shift, prior });
-    timed = ug.timed.map((c, i) => ({ ...c, ...(al ? al[i] : { t: prior[i] }) }));
-    lyrics = ug.lyrics && warp(ug.lyrics, ug.timed.map((c) => c.t), timed.map((c) => c.t));
+    // a tab is timed to the whole video; the Mac may have cut the video's lead-in from this song
+    const cut = song.trimmed || 0;
+    const ut = cut ? ug.timed.map((c) => ({ ...c, t: c.t - cut })) : ug.timed;
+    const ul = cut && ug.lyrics ? ug.lyrics.map((l) => ({ ...l, t: l.t - cut, parts: l.parts && l.parts.map((p) => ({ ...p, t: p.t - cut })) })) : ug.lyrics;
+    const off = bestOffset(ut, notes, 15, shift);
+    const prior = ut.map((c) => c.t + off.offset);
+    const al = alignChords(ut.map((c) => c.name), notes, { shift, prior });
+    timed = ut.map((c, i) => ({ ...c, ...(al ? al[i] : { t: prior[i] }) }));
+    lyrics = ul && warp(ul, ut.map((c) => c.t), timed.map((c) => c.t));
   } else {
     const sheet = parseSheet(text);
     if (!sheet.lines.length) throw new Error('No chords found in the sheet.');

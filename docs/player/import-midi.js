@@ -10,7 +10,13 @@ export function importMidi(bytes, title) {
       notes: t.notes.map((n) => ({ t: n.time, d: n.duration, p: n.midi, v: n.velocity })),
     }));
   const end = Math.max(1, ...tracks.flatMap((t) => t.notes.map((n) => n.t + n.d)));
-  return buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+  const score = buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+  // midi_maker notes how much of the video's lead-in it cut (server/pipeline.py), for chord sheets timed to the video
+  for (const e of m.header.meta || []) {
+    const k = /midi_maker:trimmed=([\d.]+)/.exec(e.text || '');
+    if (k) score.trimmed = +k[1];
+  }
+  return score;
 }
 
 /** Bars and beats from the file's tempo and time-signature events. */
