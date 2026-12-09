@@ -67,8 +67,20 @@ const attr = (a, k) => { const m = new RegExp(k + '="([^"]*)"').exec(a); return 
  * text: plain chords-over-lyrics (what the page shows; feeds the ordinary chord-sheet reader).
  * chords: [{ name, section, hint }] in order; hint = ms of the syllable sung where the chord sits, or null.
  * syllables: [{ t (ms), m (measure index), b (beat index) }].
- * lyrics: [{ t (ms) | null, text, section }] one per sung line.
+ * lyrics: [{ t (ms) | null, text, section, parts }] one per sung line; parts: [{ t (ms), text }] the line cut
+ *   at each timed syllable (joined they give text), for karaoke.
  */
+/** A lyric row -> [{ t, text }]: the text from each timed syllable to the next. */
+function lineParts(r) {
+  const syl = r.syl.filter((x) => x.t != null);
+  if (!syl.length) return null;
+  const parts = syl.map((x, k) => ({ t: x.t, text: r.txt.slice(k ? x.col : 0, k + 1 < syl.length ? syl[k + 1].col : r.txt.length) }));
+  for (const p of parts) p.text = p.text.replace(/\s+/g, ' ');
+  parts[0].text = parts[0].text.trimStart();
+  parts[parts.length - 1].text = parts[parts.length - 1].text.trimEnd();
+  return parts;
+}
+
 export function parseUG(content) {
   const out = { text: '', chords: [], lyrics: [], syllables: [] };
   const lines = content.replace(/\r\n?/g, '\n').replace(/\[\/?tab\]/g, '').split('\n');
@@ -102,7 +114,7 @@ export function parseUG(content) {
     for (const s of r.syl) if (s.t != null) out.syllables.push({ t: s.t, m: s.m, b: s.b });
     if (r.syl.length && !r.chords.length) {
       const t = r.syl.find((s) => s.t != null)?.t ?? null;
-      out.lyrics.push({ t, text: r.txt.replace(/\s+/g, ' ').trim(), section });
+      out.lyrics.push({ t, text: r.txt.replace(/\s+/g, ' ').trim(), section, parts: lineParts(r) });
     }
     if (!r.chords.length) continue;
     // the line under a chord line carries the syllables those chords are sung on
@@ -240,7 +252,8 @@ export function ugSheet(input) {
   const head = [meta.title && `Title: ${meta.title}`, meta.artist && `Artist: ${meta.artist}`, meta.capo ? `Capo: ${meta.capo}` : '', meta.key && `Key: ${meta.key}`]
     .filter(Boolean).join('\n');
   const text = (head ? head + '\n\n' : '') + ug.text.replace(/\n{3,}/g, '\n\n').trim() + '\n';
-  const lyrics = timed ? ug.lyrics.filter((l) => l.t != null).map((l) => ({ t: l.t / 1000, text: l.text, section: l.section })) : null;
+  const lyrics = timed ? ug.lyrics.filter((l) => l.t != null).map((l) => ({ t: l.t / 1000, text: l.text, section: l.section,
+    parts: l.parts && l.parts.map((p) => ({ t: p.t / 1000, text: p.text })) })) : null;
   // a section heading shows on the first lyric line after it
   if (lyrics) { let s = null; for (const l of lyrics) { if (l.section === s) l.section = ''; else s = l.section; } }
   return { meta, text, timed, grid, lyrics, chordCount: parseSheet(text).lines.length };

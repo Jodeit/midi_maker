@@ -211,8 +211,8 @@ def midi(jid):
 
 @app.route("/api/jobs/<jid>/audio/<track>")
 def audio(jid, track):
-    """A backing track for the practice player: vocals, band (everything but piano) or song."""
-    if ON_LAMBDA or track not in ("vocals", "band", "song") or not JOB_ID.match(jid):
+    """A backing track for the practice player: vocals, band (everything but piano), song, or one separated part."""
+    if ON_LAMBDA or track not in ("vocals", "band", "song", "drums", "bass", "guitar", "piano", "other") or not JOB_ID.match(jid):
         return jsonify(error="no audio"), 404
     j = JOBS.get(jid)
     path = JOBS_DIR / jid / f"{track}.m4a"

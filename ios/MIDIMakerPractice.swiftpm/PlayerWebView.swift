@@ -102,7 +102,7 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         /// Hands the MIDI bytes to the page's own file loader (window.__player in docs/player/app.js),
-        /// then the backing tracks (vocals, band, song) as base64 m4a. Pages from before backing
+        /// then the backing tracks (vocals, band, song and the separated parts) as base64 m4a. Pages from before backing
         /// tracks existed have no setBacking and just get the MIDI.
         func open(_ song: Song) {
             guard let midi = try? Data(contentsOf: song.midiURL) else { return }

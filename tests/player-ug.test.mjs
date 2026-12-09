@@ -27,6 +27,10 @@ assert.deepEqual(u.chords.map((c) => c.name), ['C', 'G', 'Am', 'F', 'C', 'G', 'A
 assert.equal(u.chords[2].hint, 3000); // over "Walking"
 assert.equal(u.chords[3].hint, 5000); // over "the"
 assert.equal(u.lyrics[0].text, 'Walking down the road');
+// karaoke: the line cut at each timed syllable, joined back it is the line
+assert.deepEqual(u.lyrics[0].parts.map((p) => p.t), [3000, 3500, 5000, 5500]);
+assert.equal(u.lyrics[0].parts.map((p) => p.text).join(''), 'Walking down the road');
+assert.equal(ugSheet(meta).lyrics[0].parts[1].t, 3.5);
 
 const s = ugSheet(meta);
 assert.ok(s.grid && Math.abs(s.grid.bars[1] - 3) < 1e-6 && Math.abs(s.grid.bars[0] - 1) < 1e-6, 'bar 0 at 1 s, 2 s bars');

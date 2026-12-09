@@ -82,7 +82,7 @@ struct UseTabSheet: View {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Your Mac downloads the video, makes the two-hand MIDI and the vocal/band tracks, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
+                    Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
                 }
                 if running || !stage.isEmpty {
                     Section("Progress") {

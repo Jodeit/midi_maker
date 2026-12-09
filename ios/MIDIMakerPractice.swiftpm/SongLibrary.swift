@@ -6,7 +6,9 @@ import Foundation
 ///   <name>.vocals.m4a      the singer alone (Demucs vocals stem)
 ///   <name>.band.m4a        everything except the piano (drums, bass, guitar, other, vocals)
 ///   <name>.song.m4a        the original recording
-/// All three are decoded from the same audio as the MIDI, so they line up with the notes from 0 s.
+///   <name>.drums.m4a, .bass, .guitar, .piano, .other   each separated part, for the player's mixer
+///                          (songs made on your Mac; with vocals they add up to the recording)
+/// All of them are decoded from the same audio as the MIDI, so they line up with the notes from 0 s.
 struct Song: Identifiable, Equatable {
     var midiURL: URL
     var id: String { midiURL.path }
@@ -14,7 +16,7 @@ struct Song: Identifiable, Equatable {
     var title: String { midiURL.deletingPathExtension().lastPathComponent }
 
     /// Backing tracks in the order the player lists them, and the file each lives in.
-    static let tracks = ["vocals", "band", "song"]
+    static let tracks = ["vocals", "band", "song", "drums", "bass", "guitar", "piano", "other"]
     func backingURL(_ track: String) -> URL {
         midiURL.deletingPathExtension().appendingPathExtension(track).appendingPathExtension("m4a")
     }
