@@ -71,6 +71,7 @@
  body.app header{padding-right:56px}
  body.app h1{cursor:pointer}
  body.app h1::after{content:" ▾";color:var(--dim)}
+ #ver{color:var(--dim);font-size:11px;white-space:nowrap;opacity:.8}
  #appGear{position:absolute;top:8px;right:10px;padding:6px 10px;font-size:16px}
 </style></head><body>
 <header>
@@ -107,7 +108,7 @@
     <label><input id="theme" type="checkbox"> Light</label>
     <button id="midiState">Connect keyboard</button>
   </div>
-  <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span></div>
+  <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span><span id="ver" title="Player version (and the iPad app build) - changes with every update"></span></div>
 </header>
 <main>
   <canvas id="stage"></canvas>

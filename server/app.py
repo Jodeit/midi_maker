@@ -92,18 +92,20 @@ def create():
             Payload=json.dumps({"job": jid, "url": url, "key": KEY}).encode())
         return jsonify(id=jid)
     JOBS[jid] = {"status": "queued", "step": "Queued", "error": None}
-    threading.Thread(target=work, args=(jid, url), daemon=True).start()
+    trim = data.get("trim", True) not in (False, 0, "false", "0", "no")  # skip a music video's talking/silent lead-in
+    threading.Thread(target=work, args=(jid, url, trim), daemon=True).start()
     return jsonify(id=jid)
 
 
-def work(jid, url):
+def work(jid, url, trim=True):
     job = JOBS[jid]
     with LOCK:
         try:
             job.update(status="running")
+            info = {}
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s))
-            job.update(status="done", step="Done", file=str(path))
+                             progress=lambda s: job.update(step=s), trim=trim, info=info)
+            job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0))
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
