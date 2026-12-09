@@ -81,6 +81,7 @@ def create():
         return "", 204
     data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
+    arrange = data.get("arrange")  # "cover" (default) or "transcribe"
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     jid = uuid.uuid4().hex[:10]
@@ -89,20 +90,20 @@ def create():
         put_status(jid, status="queued", step="Queued", error=None)
         boto3.client("lambda").invoke(
             FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
-            Payload=json.dumps({"job": jid, "url": url, "key": KEY}).encode())
+            Payload=json.dumps({"job": jid, "url": url, "key": KEY, "arrange": arrange}).encode())
         return jsonify(id=jid)
     JOBS[jid] = {"status": "queued", "step": "Queued", "error": None}
-    threading.Thread(target=work, args=(jid, url), daemon=True).start()
+    threading.Thread(target=work, args=(jid, url, arrange), daemon=True).start()
     return jsonify(id=jid)
 
 
-def work(jid, url):
+def work(jid, url, arrange=None):
     job = JOBS[jid]
     with LOCK:
         try:
             job.update(status="running")
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s))
+                             progress=lambda s: job.update(step=s), arrange=arrange)
             job.update(status="done", step="Done", file=str(path))
         except Exception as e:
             job.update(status="error", error=str(e))
@@ -125,7 +126,8 @@ def convert():
     """
     if request.method == "OPTIONS":
         return "", 204
-    url = ((request.get_json(silent=True) or {}).get("url") or "").strip()
+    data = request.get_json(silent=True) or {}
+    url, arrange = (data.get("url") or "").strip(), data.get("arrange")
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     events = queue.Queue()
@@ -135,7 +137,7 @@ def convert():
         with LOCK:
             try:
                 path = make_midi(url, JOBS_DIR / jid, log=print,
-                                 progress=lambda s: events.put({"step": s}))
+                                 progress=lambda s: events.put({"step": s}), arrange=arrange)
                 events.put({"done": True, "midi": base64.b64encode(Path(path).read_bytes()).decode()})
             except Exception as e:
                 events.put({"error": str(e)})
@@ -171,7 +173,8 @@ def events():
     try:
         put_status(jid, status="running", step="Starting", error=None)
         path = make_midi(url, JOBS_DIR / jid, log=print,
-                         progress=lambda st: put_status(jid, status="running", step=st, error=None))
+                         progress=lambda st: put_status(jid, status="running", step=st, error=None),
+                         arrange=data.get("arrange"))
         s3().upload_file(str(path), BUCKET, f"jobs/{jid}/output.mid")
         put_status(jid, status="done", step="Done", error=None)
     except Exception as e:

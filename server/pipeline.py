@@ -1,4 +1,9 @@
-"""YouTube URL -> two-hand MIDI.  yt-dlp -> Demucs (drop vocals/drums) -> Transkun V2 Aug -> split by hand."""
+"""YouTube URL -> two-hand MIDI.
+
+yt-dlp -> Demucs (parts for the mixer) -> AMT-APC level1 piano cover of the whole song -> split by hand.
+arrange="transcribe" (per job, or MIDI_ARRANGE=transcribe for the server) transcribes the band without vocals and
+drums with Transkun V2 Aug instead, as songs were made before; AMT-APC failing falls back to that too.
+"""
 import os, subprocess, sys, shutil
 from pathlib import Path
 
@@ -6,7 +11,7 @@ import numpy as np
 import pretty_midi
 import soundfile as sf
 
-import models
+import apc, models
 from hands import split_hands
 
 KEEP_STEMS = ["piano", "other", "guitar", "bass"]  # everything but vocals/drums
@@ -23,7 +28,10 @@ def run(cmd, log):
         raise RuntimeError((p.stderr or p.stdout)[-600:])
 
 
-def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Path:
+ARRANGE = ("cover", "transcribe")
+
+
+def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arrange=None) -> Path:
     workdir.mkdir(parents=True, exist_ok=True)
     bindir = Path(sys.executable).parent
 
@@ -40,7 +48,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
     run(cmd + [url], log)
     wav = workdir / "audio.wav"
 
-    progress("Removing vocals")
+    progress("Splitting the song into parts")
     run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
     stems = workdir / "stems" / "htdemucs_6s" / "audio"
     mix, sr = None, None
@@ -49,17 +57,27 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None) -> Pa
         mix = x if mix is None else mix + x
     novocals = workdir / "novocals.wav"
     sf.write(novocals, mix, sr)
+    progress("Saving the parts")
     try:
         save_backing(stems, wav, workdir, log)
     except Exception as e:  # nice to have: the MIDI doesn't depend on it
         log(f"backing tracks skipped: {e}")
     shutil.rmtree(workdir / "stems", ignore_errors=True)
 
-    progress("Transcribing piano")
     raw = workdir / "raw.mid"
-    weight, conf = models.ensure(log)
-    run([str(bindir / "transkun"), str(novocals), str(raw), "--weight", str(weight),
-         "--conf", str(conf), "--device", device()], log)
+    engine = arrange if arrange in ARRANGE else os.environ.get("MIDI_ARRANGE", "cover")
+    if engine == "cover":
+        progress("Arranging for piano")
+        try:
+            apc.cover(wav, raw, os.environ.get("APC_STYLE", "level1"), device(), log)
+        except Exception as e:  # keep making songs if AMT-APC can't be fetched or run
+            log(f"AMT-APC failed, transcribing with Transkun instead: {e}")
+            engine = "transcribe"
+    if engine != "cover":
+        progress("Transcribing piano")
+        weight, conf = models.ensure(log)
+        run([str(bindir / "transkun"), str(novocals), str(raw), "--weight", str(weight),
+             "--conf", str(conf), "--device", device()], log)
 
     progress("Splitting hands")
     src = pretty_midi.PrettyMIDI(str(raw))

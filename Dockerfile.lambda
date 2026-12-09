@@ -16,7 +16,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 ENV TORCH_HOME=/opt/torch MIDI_MAKER_MODELS=/opt/models
 RUN python -c "from demucs.pretrained import get_model; get_model('htdemucs_6s')"
 COPY . .
-RUN python server/models.py
+RUN python server/models.py && python server/apc.py
 
 ENV HOME=/tmp NUMBA_CACHE_DIR=/tmp MPLCONFIGDIR=/tmp MIDI_MAKER_JOBS=/tmp/jobs \
     HOST=0.0.0.0 PORT=8080 AWS_LWA_PORT=8080 AWS_LWA_PASS_THROUGH_PATH=/events \

@@ -19,8 +19,8 @@ RUN python -c "from demucs.pretrained import get_model; get_model('htdemucs_6s')
 
 COPY --chown=user . .
 
-# bake the Transkun V2 Aug model (checksum-verified) into the image
-RUN python server/models.py
+# bake the AMT-APC (piano cover) and Transkun V2 Aug (fallback) models, checksum-verified, into the image
+RUN python server/models.py && python server/apc.py
 ENV HOST=0.0.0.0 PORT=7860
 EXPOSE 7860
 CMD ["python", "server/app.py"]
