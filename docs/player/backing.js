@@ -9,7 +9,7 @@
 // down. Its volume goes through Web Audio (iPad ignores an element's own volume). The first
 // playing track leads: the note clock is nudged toward it every frame, held while it is starting
 // up, and paused while Wait for me waits and re-seeked after a loop or a jump. The other tracks
-// follow the leader, sped up or slowed a little to stay with it, re-seeked if they fall far behind.
+// follow the leader at the same rate, re-seeked now and then if they drift.
 
 export const MIXES = { vocals: 'Vocals', band: 'Band (no piano)', song: 'Whole song' };
 export const PARTS = { vocals: 'Vocals', drums: 'Drums', bass: 'Bass', guitar: 'Guitar', piano: 'Piano', other: 'Other' };
@@ -193,13 +193,20 @@ export class Backing {
       return;
     }
     if (this.starting) return;
-    // the others follow the leader
+    // The others follow the leader. They run at the same rate and are only checked once a second; one that has drifted
+    // more than 80 ms is re-seeked (at most every 2 s). Nudging their playbackRate every frame made iPad stutter.
+    const now = performance.now();
     for (const n of on.slice(1)) {
-      const el = this.voice(n).el;
+      const v = this.voice(n), el = v.el;
+      if (el.paused) { this.start(el, lead.currentTime, rate); v.seekedAt = now; continue; }
+      if (el.playbackRate !== rate) el.playbackRate = rate;
+      if (now - (v.checkedAt || 0) < 1000) continue;
+      v.checkedAt = now;
       const err = el.currentTime - lead.currentTime;
-      if (el.paused || Math.abs(err) > 0.25) { this.start(el, lead.currentTime, rate); continue; }
-      const r = Math.abs(err) < 0.015 ? rate : rate * (1 - Math.max(-0.05, Math.min(0.05, err * 0.5)));
-      if (Math.abs(el.playbackRate - r) > 0.001) el.playbackRate = r;
+      if (Math.abs(err) > 0.08 && now - (v.seekedAt || 0) > 2000) {
+        try { el.currentTime = lead.currentTime + 0.02; } catch {}
+        v.seekedAt = now;
+      }
     }
   }
 
