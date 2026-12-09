@@ -572,13 +572,34 @@ if (window.__nativeMIDI) {
 } else if (midi.supported) navigator.permissions?.query({ name: 'midi' }).then((s) => { if (s.state === 'granted') midi.connect(); }).catch(() => {});
 
 const touches = new Map();
+// drag the falling notes up and down to move through the song (down = later, as if pulling the notes onto the keys)
+let drag = null;
 canvas.addEventListener('pointerdown', (e) => {
   const p = keyAt(lay, keyH, H, e.offsetX, e.offsetY);
-  if (p == null) return;
+  if (p == null) {
+    if (!engine || drag) return;
+    canvas.setPointerCapture(e.pointerId);
+    drag = { id: e.pointerId, y0: e.offsetY, t0: engine.time, playing: engine.playing };
+    return;
+  }
   piano.start(); canvas.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, p); keyDown(p, 0.7);
 });
-const lift = (e) => { const p = touches.get(e.pointerId); if (p != null) { keyUp(p); touches.delete(e.pointerId); } };
+canvas.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  const dy = e.offsetY - drag.y0;
+  if (!drag.moved && Math.abs(dy) < 6) return;
+  if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
+  engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
+});
+const lift = (e) => {
+  if (drag && e.pointerId === drag.id) {
+    if (drag.moved && drag.playing) engine.playing = true;
+    drag = null;
+    return;
+  }
+  const p = touches.get(e.pointerId); if (p != null) { keyUp(p); touches.delete(e.pointerId); }
+};
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 
