@@ -437,7 +437,7 @@ function applyControls() {
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
-    backing: backingChoice, backVol: $('backVol').value,
+    backing2: backingChoice, backVol: $('backVol').value,
   });
   backing.volume = +$('backVol').value / 100;
 }
@@ -445,7 +445,8 @@ try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme']) if (s[k] != null) $(k).checked = s[k];
-  if (s.backing) backingChoice = s.backing;
+  // backing2: picked since the mixer arrived (an older saved 'vocals' would hide the mixer, so it isn't carried over)
+  if (s.backing2) backingChoice = s.backing2;
   if (s.backVol != null) $('backVol').value = s.backVol;
 } catch {}
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
