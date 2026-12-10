@@ -110,18 +110,8 @@ export function refineLyrics(lyrics, env) {
     if (best) out = out.map((l) => (l.parts?.length && !l.spread ? shiftLine(l, best) : l));
     return refineLines(out, onsetNear);
   }
-  // chord-timed lines: snap each line to a phrase start, keeping the order
-  const starts = phraseStarts(env);
-  let prev = -Infinity;
-  out = out.map((l) => {
-    if (!l.text || l.t == null) return l;
-    let best = null;
-    for (const s of starts) if (Math.abs(s - l.t) <= 1.5 && s > prev + 0.3 && (best == null || Math.abs(s - l.t) < Math.abs(best - l.t))) best = s;
-    const t = best ?? l.t;
-    prev = t;
-    const { parts, spread, ...rest } = l;
-    return { ...rest, t, ...(spread || !parts ? {} : { parts }) };
-  });
+  // chord-timed lines: each line goes to a phrase the singer starts (see placeLines)
+  out = placeLines(out, env);
   // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
   // a syllable onset close by
   return out.map((l, i) => {
@@ -151,6 +141,64 @@ export function refineLyrics(lyrics, env) {
     });
     return { ...l, parts, spread: true };
   });
+}
+
+/**
+ * Lines timed only by their chords (a plain chord sheet lined up chord by chord, which can be off by a bar or
+ * more): put each line on a phrase start of the singer, in order. First the whole sheet shifts by the offset
+ * that puts the most line starts on phrase starts (±12 s); then a dynamic programme picks one phrase start per
+ * line, in order, close to where its chords put it (within 10 s), leaving each line time to be sung (about
+ * 0.18 s a syllable). Phrases the sheet doesn't have (ad-libs, repeats) are skipped.
+ */
+export function placeLines(lyrics, env) {
+  const S = phraseStarts(env, 0.25);
+  const idx = lyrics.map((l, i) => (l.text && l.t != null ? i : -1)).filter((i) => i >= 0);
+  if (!S.length || !idx.length) return lyrics;
+  const strip = (l, t) => { const { parts, spread, ...rest } = l; return { ...rest, t, ...(spread || !parts ? {} : { parts }) }; };
+  // whole-sheet shift: line starts onto phrase starts
+  const near = (t) => { let b = Infinity; for (const x of S) { const d = Math.abs(x - t); if (d < b) b = d; if (x > t + 1) break; } return b; };
+  const hits = (d) => idx.reduce((n, i) => n + (near(lyrics[i].t + d) < 0.2 ? 1 : 0), 0);
+  // nearer shifts first, and a farther one has to be clearly better; only with enough lines to go on
+  let shift = 0, best = hits(0);
+  if (idx.length >= 4) {
+    for (let k = 1; k <= 240; k++) for (const d of [k * 0.05, -k * 0.05]) {
+      const h = hits(d);
+      if (h > best * (Math.abs(d) > 1 ? 1.25 : 1) + (Math.abs(d) > 1 ? 1 : 0)) { best = h; shift = d; }
+    }
+  }
+  const prior = idx.map((i) => lyrics[i].t + shift);
+  const syl = idx.map((i) => words(lyrics[i].text).reduce((a, w) => a + w.weight, 0));
+  // candidates per line: phrase starts within 10 s of its chords' time, or staying put (no phrase fits)
+  const n = idx.length, WIN = 10, STAY = 6;
+  const C = prior.map((p) => {
+    const c = [{ t: p, c: STAY }];
+    for (const x of S) if (Math.abs(x - p) <= WIN) { const d = (x - p) / 1.5; c.push({ t: x, c: Math.min(d * d, 30) }); }
+    return c;
+  });
+  const D = C.map((c) => new Float64Array(c.length).fill(Infinity));
+  const P = C.map((c) => new Int32Array(c.length).fill(-1));
+  C[0].forEach((x, j) => { D[0][j] = x.c; });
+  for (let k = 1; k < n; k++) {
+    const need = syl[k - 1] * 0.18;
+    C[k].forEach((x, j) => {
+      let b = Infinity, bj = -1;
+      C[k - 1].forEach((y, q) => {
+        if (D[k - 1][q] === Infinity || x.t <= y.t + 0.3) return;
+        const short = Math.max(0, need - (x.t - y.t));
+        const c = D[k - 1][q] + (short / 0.5) ** 2;
+        if (c < b) { b = c; bj = q; }
+      });
+      if (bj >= 0) { D[k][j] = b + x.c; P[k][j] = bj; }
+    });
+  }
+  let j = -1, best2 = Infinity;
+  D[n - 1].forEach((v, q) => { if (v < best2) { best2 = v; j = q; } });
+  if (j < 0) return lyrics;
+  const at = new Array(n);
+  for (let k = n - 1; k >= 0; k--) { at[k] = C[k][j].t; j = P[k][j]; }
+  const out = lyrics.slice();
+  idx.forEach((i, k) => { out[i] = strip(lyrics[i], at[k]); });
+  return out;
 }
 
 /** Clear syllable onsets between frames f0 and f1: local peaks of onset strength, as times. */
