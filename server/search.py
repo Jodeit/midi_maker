@@ -90,3 +90,49 @@ def search(q: str, n: int = 12) -> list:
             })
         return res
     return _cached(("q", q.lower()), 1800, fetch)
+
+
+_JUNK = re.compile(r"\s*[\(\[\{][^\)\]\}]*(official|video|audio|lyric|visuali[sz]er|hd|4k|remaster|mv|m/v|clip|live at|explicit)"
+                   r"[^\)\]\}]*[\)\]\}]", re.I)
+
+
+def _clean_artist(a: str) -> str:
+    a = re.sub(r"\s*-\s*topic$", "", a or "", flags=re.I)
+    a = re.sub(r"vevo$", "", a, flags=re.I)
+    a = re.sub(r"\s*(official( channel)?|music)$", "", a, flags=re.I)
+    return a.strip()
+
+
+def song_name(meta: dict) -> str:
+    """'Song - Artist' from yt-dlp metadata (YouTube Music's track/artist when there, else the video title)."""
+    track, artist = (meta.get("track") or "").strip(), (meta.get("artist") or meta.get("creator") or "").strip()
+    artist = artist.split(",")[0].strip()
+    if track and artist:
+        return f"{track} - {artist}"
+    title = (meta.get("title") or "").strip()
+    t = _JUNK.sub("", title)
+    t = re.split(r"\s+[|｜]\s+", t)[0]
+    t = re.sub(r"\s+", " ", t).strip(" -–—")
+    m = re.match(r"^(.+?)\s+[-–—]\s+(.+)$", t)
+    if m:
+        a, s = m.group(1).strip(), m.group(2).strip(' "“”')
+        return f"{s} - {a}"
+    m = re.match(r'^(.+?),?\s+["“](.+)["”]$', t)  # Artist "Song"
+    if m:
+        return f"{m.group(2).strip()} - {m.group(1).strip()}"
+    a = _clean_artist(meta.get("channel") or meta.get("uploader") or "")
+    t = t.strip(' "“”') or title
+    return f"{t} - {a}" if a and a.lower() not in t.lower() else t
+
+
+def name_for(url: str) -> str:
+    """song_name for one video, asking YouTube (for songs saved before names were kept)."""
+    def fetch():
+        ytdlp = Path(sys.executable).parent / "yt-dlp"
+        cmd = [str(ytdlp) if ytdlp.exists() else "yt-dlp", "--no-playlist", "--skip-download", "--no-warnings",
+               "--print", "%(.{title,track,artist,creator,channel,uploader})j", url]
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+        if out.returncode != 0:
+            raise RuntimeError((out.stderr or "yt-dlp failed").strip().splitlines()[-1][:300])
+        return song_name(json.loads(out.stdout.strip().splitlines()[-1]))
+    return _cached(("n", url), 86400, fetch)

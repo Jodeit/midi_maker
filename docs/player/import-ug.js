@@ -27,6 +27,13 @@ export function readUG(input) {
   if (typeof o === 'string') return /\[ch\]|\[ch\s|\[syllable/.test(o) ? { title: '', artist: '', capo: 0, key: '', content: o } : null;
   if (!o || typeof o !== 'object') return null;
   if (typeof o.content === 'string' && 'capo' in o) return o; // already read (stored with a song)
+  // the iPad app's bundle (ug-reader.js v4): the Official tab's pro/meta when the page loaded it, plus the page data
+  if (o.kind === 'ug-bundle') {
+    const fromPage = o.page ? readUG({ page: { data: o.page } }) : null;
+    const fromPro = o.proMeta ? readUG(o.proMeta) : null;
+    if (fromPro) return { ...fromPro, lines: fromPro.lines || fromPage?.lines || null, youtubeId: fromPage?.youtubeId || '' };
+    return fromPage;
+  }
   // official tab: pro/meta
   if (typeof o.lyrics === 'string' && /\[ch|\[syllable/.test(o.lyrics)) {
     return { title: o.name || '', artist: o.artist || '', capo: +(o.meta?.capo || 0), key: '', content: o.lyrics,
@@ -35,10 +42,13 @@ export function readUG(input) {
   // page store (whole js-store, or just store.page.data)
   const data = o.store?.page?.data || o.page?.data || o.data || o;
   const tv = data.tab_view;
-  if (tv?.wiki_tab?.content) {
-    return { title: data.tab?.song_name || '', artist: data.tab?.artist_name || '', capo: +(tv.meta?.capo || 0),
-      key: tv.meta?.tonality || data.tab?.tonality_name || '', content: tv.wiki_tab.content };
-  }
+  // Official tabs carry their sung lines, timed in seconds on the recording UG syncs the tab to (youtube_id)
+  const ll = tv?.lyrics_lines;
+  const lines = Array.isArray(ll?.lyrics) && ll.lyrics.length ? ll.lyrics : null;
+  const base = { title: data.tab?.song_name || '', artist: data.tab?.artist_name || '', capo: +(tv?.meta?.capo || 0),
+    key: tv?.meta?.tonality || data.tab?.tonality_name || '', lines, youtubeId: ll?.youtube_id || '' };
+  if (tv?.wiki_tab?.content) return { ...base, content: tv.wiki_tab.content };
+  if (lines) return { ...base, content: '' }; // an Official tab whose chords didn't come with it: lyrics only
   return null;
 }
 
@@ -252,9 +262,22 @@ export function ugSheet(input) {
   const head = [meta.title && `Title: ${meta.title}`, meta.artist && `Artist: ${meta.artist}`, meta.capo ? `Capo: ${meta.capo}` : '', meta.key && `Key: ${meta.key}`]
     .filter(Boolean).join('\n');
   const text = (head ? head + '\n\n' : '') + ug.text.replace(/\n{3,}/g, '\n\n').trim() + '\n';
-  const lyrics = timed ? ug.lyrics.filter((l) => l.t != null).map((l) => ({ t: l.t / 1000, text: l.text, section: l.section,
+  let lyrics = timed ? ug.lyrics.filter((l) => l.t != null).map((l) => ({ t: l.t / 1000, text: l.text, section: l.section,
     parts: l.parts && l.parts.map((p) => ({ t: p.t / 1000, text: p.text })) })) : null;
+  // no syllable timing, but the page's own timed lines (Official tabs): each line at its time, words spread later
+  if (!lyrics?.length && meta.lines) lyrics = linesLyrics(meta.lines);
   // a section heading shows on the first lyric line after it
   if (lyrics) { let s = null; for (const l of lyrics) { if (l.section === s) l.section = ''; else s = l.section; } }
-  return { meta, text, timed, grid, lyrics, chordCount: parseSheet(text).lines.length };
+  return { meta, text, timed, grid, lyrics, chordCount: ug.chords.length ? parseSheet(text).lines.length : 0 };
+}
+
+/** tab_view.lyrics_lines.lyrics ([[text, start s, end s], ...]) -> lyric lines { t, text, section: '', lines: true }. */
+export function linesLyrics(lines) {
+  const out = [];
+  for (const l of lines || []) {
+    if (!Array.isArray(l)) continue;
+    const text = String(l[0] || '').replace(/\s+/g, ' ').trim(), t = parseFloat(l[1]);
+    if (text && Number.isFinite(t)) out.push({ t, text, section: '', end: parseFloat(l[2]) || null });
+  }
+  return out.length ? out.sort((a, b) => a.t - b.t) : null;
 }

@@ -89,6 +89,7 @@ struct YTResultRow: View {
 /// Watch a search result before building it: YouTube's embedded player, plus "Make this song".
 struct YTPreviewSheet: View {
     let video: YTResult
+    var action = "Make this song"
     var onMake: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -104,12 +105,13 @@ struct YTPreviewSheet: View {
                     Text(video.details)
                 }
                 .font(.subheadline).foregroundStyle(.secondary)
+                .opacity(video.details.isEmpty && !video.official ? 0 : 1)
                 Button {
                     dismiss()
                     // start once the sheet is gone
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onMake() }
                 } label: {
-                    Label("Make this song", systemImage: "pianokeys").frame(maxWidth: .infinity)
+                    Label(action, systemImage: "pianokeys").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)

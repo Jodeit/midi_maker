@@ -23,6 +23,24 @@ enum UGLibrary {
     static func save(_ tabs: [UGTab]) {
         try? JSONEncoder().encode(tabs).write(to: file, options: .atomic)
     }
+
+    /// Songs made from (or attached to) a tab, by the tab's address. The tab saved with a song names its page
+    /// ("url" in the reader's bundle); older songs are matched by their "Song - Artist" name.
+    static func songsByTab(_ tabs: [UGTab]) -> [String: Song] {
+        var out: [String: Song] = [:]
+        let songs = SongLibrary.all()
+        for s in songs where s.hasTab {
+            guard let data = try? Data(contentsOf: s.tabURL),
+                  let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let url = o["url"] as? String else { continue }
+            out[url.components(separatedBy: "?")[0]] = s
+        }
+        let byName = Dictionary(songs.map { ($0.title.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        for t in tabs where out[t.url] == nil {
+            if let s = byName[SongLibrary.safeName("\(t.title) - \(t.artist)").lowercased()] { out[t.url] = s }
+        }
+        return out
+    }
 }
 
 let ugHome = URL(string: "https://www.ultimate-guitar.com/")!
@@ -36,9 +54,12 @@ struct UltimateGuitarView: View {
     var start: URL = ugHome
     var onUseTab: (String) -> Void
     var onOpenSong: (Song) -> Void = { _ in }
+    /// Opened from My Tabs to make a song: read the tab as soon as its data is in and open Use this tab.
+    var autoUse = false
     @State private var model = UGBrowserModel()
     @State private var note: String?
     @State private var picked: UGPicked?
+    @State private var waited = false
     @AppStorage("playerURL") private var playerURL = defaultPlayerURL
 
     var body: some View {
@@ -60,6 +81,13 @@ struct UltimateGuitarView: View {
                 }
             }
             .sheet(item: $picked) { p in UseTabSheet(picked: p, onUseTab: onUseTab, onOpenSong: onOpenSong) }
+            .onChange(of: model.loads) {
+                // the first time the tab's page is in: wait for its chord data, then open Use this tab
+                guard autoUse, !waited, model.onTab, let web = model.web else { return }
+                waited = true
+                note = "Reading the tab…"
+                waitForTab(web, tries: 24)
+            }
             .overlay(alignment: .bottom) {
                 if let note {
                     Text(note).padding(.horizontal, 14).padding(.vertical, 9)
@@ -69,17 +97,56 @@ struct UltimateGuitarView: View {
             }
     }
 
+    /// Polls the page (every half second) until its chords are in: an ordinary tab has them as it loads, an
+    /// Official tab once the page has fetched its timed chords. Some pages fetch those only when the tab is in view,
+    /// so the page is scrolled a little along the way. Then reads it, chords or not.
+    private func waitForTab(_ web: WKWebView, tries: Int) {
+        withReader(web) {
+            web.evaluateJavaScript("window.__ugReader.status ? window.__ugReader.status() : '{\"ready\":true}'") { result, _ in
+                let st = (result as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(UGStatus.self, from: $0) }
+                let ready = st?.ready ?? false
+                // an ordinary tab with no chords at all won't get any: don't wait long for it
+                let giveUp = tries <= 1 || (st.map { !$0.official && tries < 20 } ?? false)
+                if ready || giveUp { note = nil; useTab(); return }
+                if tries == 18 || tries == 12 { web.evaluateJavaScript("window.scrollBy(0, Math.round(innerHeight * 0.6));0") }
+                if tries == 6 { web.evaluateJavaScript("window.scrollTo(0, 0);0") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { waitForTab(web, tries: tries - 1) }
+            }
+        }
+    }
+
     private func useTab() {
         guard let web = model.web else { return }
         withReader(web) {
-            let js = "JSON.stringify({ tab: window.__ugReader.tab(), meta: window.__ugReader.meta ? JSON.parse(window.__ugReader.meta()) : {}, videos: window.__ugReader.videos ? JSON.parse(window.__ugReader.videos()) : [] })"
+            let js = "JSON.stringify({ tab: window.__ugReader.tab(), meta: window.__ugReader.meta ? JSON.parse(window.__ugReader.meta()) : {}, videos: window.__ugReader.videos ? JSON.parse(window.__ugReader.videos()) : [], status: window.__ugReader.status ? JSON.parse(window.__ugReader.status()) : null })"
             web.evaluateJavaScript(js) { result, _ in
+                saveDebug(web)
                 guard let text = result as? String, let data = text.data(using: .utf8),
                       let r = try? JSONDecoder().decode(UGPicked.Read.self, from: data), !r.tab.isEmpty else {
                     note = "This page has no chords to use. Open a Chords or Official tab."; return
                 }
-                picked = UGPicked(data: r.tab, title: r.meta.title ?? "", artist: r.meta.artist ?? "", videos: r.videos)
+                picked = UGPicked(data: r.tab, title: r.meta.title ?? "", artist: r.meta.artist ?? "", videos: r.videos,
+                                  status: r.status, url: web.url?.absoluteString.components(separatedBy: "?")[0] ?? "")
             }
+        }
+    }
+
+    /// Keeps what the page held when a tab was read (Documents/ug-debug/<tab>.json, newest 20), so a tab that
+    /// reads wrong can be looked at later.
+    private func saveDebug(_ web: WKWebView) {
+        web.evaluateJavaScript("window.__ugReader.debug ? window.__ugReader.debug() : ''") { result, _ in
+            guard let text = result as? String, !text.isEmpty else { return }
+            let dir = SongLibrary.folder.appendingPathComponent("ug-debug")
+            let fm = FileManager.default
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let name = SongLibrary.safeName(web.url?.lastPathComponent ?? "tab")
+            try? text.write(to: dir.appendingPathComponent(name + ".json"), atomically: true, encoding: .utf8)
+            let old = ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .sorted { a, b in
+                    let d = { (u: URL) in (try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast }
+                    return d(a) > d(b)
+                }
+            for u in old.dropFirst(20) { try? fm.removeItem(at: u) }
         }
     }
 
@@ -140,6 +207,23 @@ struct UltimateGuitarView: View {
     }
 }
 
+/// A tab opened from My Tabs: to make a song from it, or just to look at it.
+struct UGRoute: Hashable, Identifiable {
+    var tab: UGTab
+    var make: Bool
+    var id: String { tab.url + (make ? "#make" : "") }
+}
+
+/// What an open tab has so far (ug-reader.js status()).
+struct UGStatus: Decodable, Hashable {
+    var official: Bool
+    var proMeta: Bool
+    var chords: Int
+    var syllables: Int
+    var lines: Int
+    var ready: Bool
+}
+
 struct UGLibraryRead: Decodable {
     var tabs: [UGTab]
     var reason: String
@@ -147,13 +231,17 @@ struct UGLibraryRead: Decodable {
     var signedIn: Bool
 }
 
-/// Your imported tabs, searchable; a tap opens the tab in the Ultimate Guitar browser.
+/// Your imported tabs, searchable. A tap makes a song from the tab: the tab opens, the app reads it and offers
+/// Make this song (with the recording picked). A tab you've already made a song from opens that song; the
+/// eye button just shows the tab.
 struct UGLibraryView: View {
     var onUseTab: (String) -> Void
     var onOpenSong: (Song) -> Void = { _ in }
     @State private var tabs = UGLibrary.load()
+    @State private var made: [String: Song] = [:]
     @State private var query = ""
     @State private var kind = "All"
+    @State private var route: UGRoute?
 
     var body: some View {
         let kinds = ["All"] + Array(Set(tabs.map(\.type))).sorted()
@@ -165,20 +253,43 @@ struct UGLibraryView: View {
             if kinds.count > 2 {
                 Picker("Type", selection: $kind) { ForEach(kinds, id: \.self) { Text($0) } }.pickerStyle(.segmented)
             }
-            ForEach(shown) { t in
-                NavigationLink {
-                    UltimateGuitarView(start: URL(string: t.url) ?? ugHome, onUseTab: onUseTab, onOpenSong: onOpenSong)
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(t.title)
-                        Text("\(t.artist) · \(t.type)").font(.footnote).foregroundStyle(.secondary)
+            Section {
+                ForEach(shown) { t in
+                    Button {
+                        if let s = made[t.url] { onOpenSong(s) } else { route = UGRoute(tab: t, make: true) }
+                    } label: { row(t, made: made[t.url] != nil) }
+                    .contextMenu {
+                        Button { route = UGRoute(tab: t, make: true) } label: {
+                            Label(made[t.url] == nil ? "Make a song" : "Make the song again", systemImage: "pianokeys")
+                        }
+                        Button { route = UGRoute(tab: t, make: false) } label: { Label("Just show the tab", systemImage: "eye") }
                     }
                 }
+            } footer: {
+                Text("Tap a tab to make it a song: it opens, the app reads its chords and lyrics, and your Mac makes the song from its recording. Songs you've made have a check and open straight away. Touch and hold a tab for more.")
             }
         }
         .searchable(text: $query, prompt: "Song or artist")
         .navigationTitle("My Tabs (\(tabs.count))")
-        .onAppear { tabs = UGLibrary.load() }
+        .navigationDestination(item: $route) { r in
+            UltimateGuitarView(start: URL(string: r.tab.url) ?? ugHome, onUseTab: onUseTab, onOpenSong: onOpenSong, autoUse: r.make)
+        }
+        .onAppear { tabs = UGLibrary.load(); made = UGLibrary.songsByTab(tabs) }
+    }
+
+    private func row(_ t: UGTab, made: Bool) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(t.title).foregroundStyle(.primary)
+                Text("\(t.artist) · \(t.type)").font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if made {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
+                    .accessibilityLabel("Song made")
+            }
+        }
+        .contentShape(Rectangle())
     }
 }
 
@@ -188,6 +299,8 @@ struct UGLibraryView: View {
     var canGoBack = false
     var onTab = false
     var afterLoad: (() -> Void)?
+    /// Counts finished page loads (views watch it to act once a page is in).
+    var loads = 0
 }
 
 struct UGWebView: UIViewRepresentable {
@@ -220,6 +333,7 @@ struct UGWebView: UIViewRepresentable {
             model.title = web.title ?? ""
             model.canGoBack = web.canGoBack
             model.onTab = web.url?.host?.hasPrefix("tabs.") == true && web.url?.path.hasPrefix("/tab/") == true
+            model.loads += 1
             if let next = model.afterLoad { model.afterLoad = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: next) }
         }
     }
@@ -230,14 +344,22 @@ struct UGWebView: UIViewRepresentable {
 let ugCaptureJS = """
 (() => {
   const keep = (url, text) => {
-    if (/\\/tab\\/pro\\/meta/.test(url) && text && text[0] === '{') window.__ugProMeta = text;
+    // what the page asked UG for (for ug-debug); and an Official tab's timed chords, from pro/meta or any other
+    // answer of UG's that carries the same "lyrics" markup (the iPad version of the page may ask differently)
+    try { (window.__ugApi = window.__ugApi || []).push(String(url).slice(0, 200) + ' ' + (text ? text.length : 0)); } catch (e) {}
+    if (!text || text[0] !== '{') return;
+    if (/\\/tab\\/pro\\/meta/.test(url)) window.__ugProMeta = text;
+    else if (!window.__ugProMeta && /"lyrics"\\s*:\\s*"/.test(text) && /\\[(ch|syllable)[\\]\\s]/.test(text)) {
+      try { const o = JSON.parse(text); const p = o && (typeof o.lyrics === 'string' ? o : o.data || o.tab || null);
+        if (p && typeof p.lyrics === 'string') window.__ugProMeta = JSON.stringify(p); } catch (e) {}
+    }
     // UG's video panel searches YouTube for this song: keep the answers (the first plain search is the recording)
     if (/\\/tab\\/video\\/youtube/.test(url) && text && text[0] === '{') (window.__ugVideos = window.__ugVideos || []).push({ url, text });
   };
   const f = window.fetch;
   if (f) window.fetch = function (input, init) {
     return f.apply(this, arguments).then((r) => {
-      try { const u = typeof input === 'string' ? input : input.url; if (/\\/tab\\/(pro\\/meta|video\\/youtube)/.test(u)) r.clone().text().then((t) => keep(u, t)); } catch (e) {}
+      try { const u = typeof input === 'string' ? input : input.url; if (/ultimate-guitar\\.com|^\\//.test(u) && !/\\/static\\//.test(u)) r.clone().text().then((t) => keep(u, t)); } catch (e) {}
       return r;
     });
   };
@@ -253,7 +375,7 @@ let ugCaptureJS = """
   if (!grab()) watch.observe(document, { childList: true, subtree: true });
   const open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (m, u) {
-    this.addEventListener('load', () => { try { keep(String(u), this.responseText); } catch (e) {} });
+    this.addEventListener('load', () => { try { if (!this.responseType || this.responseType === 'text') keep(String(u), this.responseText); } catch (e) {} });
     return open.apply(this, arguments);
   };
 })();
@@ -263,7 +385,7 @@ let ugCaptureJS = """
 let ugReaderJS = #"""
 // Runs inside Ultimate Guitar pages in the iPad app's UG browser (UltimateGuitarView.swift fetches this file from
 // the player's site, so fixes reach the app without reinstalling it; the app keeps a built-in copy as a fallback).
-// Defines window.__ugReader = { tab(), library() }; each returns a JSON string.
+// Defines window.__ugReader = { tab(), status(), meta(), videos(), library(), debug() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
     // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
@@ -278,12 +400,51 @@ window.__ugReader = (() => {
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
-    version: 3,
-    /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
+    version: 4,
+    /**
+     * The open tab's data, as one JSON bundle for the player (docs/player/import-ug.js readUG):
+     * { kind: 'ug-bundle', proMeta (an Official tab's timed JSON, captured as the page loaded, or null),
+     *   page: { tab, tab_view } (the page's own data, trimmed to what the player reads), url }.
+     */
     tab() {
-      if (window.__ugProMeta) return window.__ugProMeta;
+      let pro = null;
+      try { pro = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
       const d = store();
-      return d ? JSON.stringify(d) : '';
+      const data = dig(d, ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      if (!pro && !data.tab && !tv.wiki_tab) return '';
+      const page = { tab: data.tab || null, tab_view: { meta: tv.meta || null, wiki_tab: tv.wiki_tab || null,
+        lyrics_lines: tv.lyrics_lines || null, strummings: tv.strummings || null } };
+      return JSON.stringify({ kind: 'ug-bundle', proMeta: pro, page, url: location.href });
+    },
+    /**
+     * What the open tab has so far (the app waits on this before reading it):
+     * { official, proMeta, wiki, chords (count), lyrics (timed lines), ready }.
+     */
+    status() {
+      let pro = null;
+      try { pro = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
+      const data = dig(store(), ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      const type = String((data.tab || {}).type || '');
+      const content = String((pro && pro.lyrics) || (tv.wiki_tab && tv.wiki_tab.content) || '');
+      const chords = (content.match(/\[ch[\]\s]/g) || []).length;
+      const syl = (content.match(/\[syllable/g) || []).length;
+      const lines = ((tv.lyrics_lines || {}).lyrics || []).length;
+      return JSON.stringify({ official: /official/i.test(type), type, proMeta: !!pro, wiki: !!(tv.wiki_tab && tv.wiki_tab.content),
+        chords, syllables: syl, lines, ready: chords > 0 });
+    },
+    /** For finding out why a tab reads wrong: what the page asked UG's servers for, and what it shows. */
+    debug() {
+      const data = dig(store(), ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      const res = (performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+        .map((r) => r.name).filter((u) => /ultimate-guitar\.com\/(?!static)/.test(u)).slice(0, 80);
+      return JSON.stringify({ url: location.href, ua: navigator.userAgent, platform: navigator.platform,
+        captured: window.__ugApi || [], resources: res, storeKeys: Object.keys(data), tabViewKeys: Object.keys(tv),
+        tab: data.tab || null, meta: tv.meta || null, lyricsLines: tv.lyrics_lines || null,
+        wikiTab: tv.wiki_tab ? Object.keys(tv.wiki_tab) : null, xtz: data.xtz_player_mode, best_pro_tab_url: data.best_pro_tab_url,
+        text: (document.body && document.body.innerText || '').slice(0, 6000) });
     },
     /** { title, artist } of the open tab. */
     meta() {

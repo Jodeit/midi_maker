@@ -53,6 +53,18 @@ enum SongLibrary {
         try? fm.removeItem(at: song.tabURL)
     }
 
+    /// Moves a song and everything saved with it to a new name. False if that name is taken.
+    @discardableResult
+    static func rename(_ song: Song, to name: String) -> Bool {
+        let fm = FileManager.default
+        let new = Song(midiURL: url(for: name + ".mid"))
+        guard new.midiURL != song.midiURL, !fm.fileExists(atPath: new.midiURL.path) else { return false }
+        do { try fm.moveItem(at: song.midiURL, to: new.midiURL) } catch { return false }
+        for t in Song.tracks where fm.fileExists(atPath: song.backingURL(t).path) { try? fm.moveItem(at: song.backingURL(t), to: new.backingURL(t)) }
+        if fm.fileExists(atPath: song.tabURL.path) { try? fm.moveItem(at: song.tabURL, to: new.tabURL) }
+        return true
+    }
+
     static func saveTab(_ data: String, for song: Song) {
         try? data.write(to: song.tabURL, atomically: true, encoding: .utf8)
     }

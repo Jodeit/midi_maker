@@ -106,7 +106,8 @@ def work(jid, url, arrange=None, trim=True):
             info = {}
             path = make_midi(url, JOBS_DIR / jid, log=print,
                              progress=lambda s: job.update(step=s), arrange=arrange, trim=trim, info=info)
-            job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0))
+            job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0),
+                       name=info.get("name"))
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
@@ -206,6 +207,19 @@ def api_suggest():
         return jsonify(suggestions=[], error=str(e)[:200])
 
 
+@app.route("/api/name")
+def api_name():
+    # "Song - Artist" for a video, so the app can rename songs it saved under the video id
+    import search
+    url = request.args.get("url", "")
+    if not check_url(url):
+        return jsonify(error="That link isn't supported."), 400
+    try:
+        return jsonify(name=search.name_for(url))
+    except Exception as e:
+        return jsonify(error=f"{e}"[:300]), 502
+
+
 @app.route("/api/search")
 def api_search():
     # YouTube results for the app, ranked toward the song's own music video
@@ -226,7 +240,7 @@ def status(jid):
     j = JOBS.get(jid)
     if not j:
         return jsonify(error="unknown job"), 404
-    return jsonify(status=j["status"], step=j["step"], error=j["error"])
+    return jsonify(status=j["status"], step=j["step"], error=j["error"], name=j.get("name"))
 
 
 @app.route("/api/jobs/<jid>/midi")
