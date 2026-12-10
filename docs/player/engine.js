@@ -102,7 +102,7 @@ export class Engine {
     const m = new Map();
     for (const n of this.score.notes) {
       if (n.t > this.time) break;
-      if (n.t + n.d > this.time && this.hands[n.hand] !== 'hide') m.set(n.p, n.hand);
+      if (n.t + n.d > this.time && this.hands[n.hand] !== 'hide') m.set(n.p, { hand: n.hand, t: n.t }); // latest onset wins
     }
     return m;
   }
