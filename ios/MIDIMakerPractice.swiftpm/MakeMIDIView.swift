@@ -242,7 +242,7 @@ struct MakeMIDIView: View {
                     }
                 }
             }
-            .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load() }
+            .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs() }
             .navigationTitle("Songs")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -279,6 +279,22 @@ struct MakeMIDIView: View {
     }
 
     /// Asks the Mac's server for /api/ping, which also checks the key.
+    /// Songs made from a link before names were kept are called by their video id: ask the Mac for "Song - Artist".
+    private func renameIDSongs() {
+        let base = backend, key = backendKey
+        let old = library.filter { $0.title.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil }
+        guard !base.isEmpty, !old.isEmpty else { return }
+        Task {
+            var changed = false
+            for s in old {
+                guard let n = await MacBackend.name(for: "https://www.youtube.com/watch?v=\(s.title)", backend: base, key: key) else { continue }
+                if await MainActor.run(body: { running }) { break }  // don't move files under a running job
+                if SongLibrary.rename(s, to: SongLibrary.safeName(n)) { changed = true }
+            }
+            if changed { await MainActor.run { library = SongLibrary.all() } }
+        }
+    }
+
     private func checkMac() {
         guard !backend.isEmpty else { macStatus = nil; return }
         macStatus = nil
@@ -297,7 +313,7 @@ struct MakeMIDIView: View {
         let base = backend, key = backendKey
         Task.detached(priority: .userInitiated) {
             let song = Song(midiURL: SongLibrary.url(for: MacBackend.fileName(for: url)))
-            let r = await MacBackend.convert(link: url, backend: base, key: key, into: song) { s in Task { @MainActor in stage = s } }
+            let r = await MacBackend.convert(link: url, backend: base, key: key, into: song, nameFromMac: true) { s in Task { @MainActor in stage = s } }
             await MainActor.run {
                 running = false
                 switch r {
@@ -436,6 +452,20 @@ enum MacBackend {
         return id + ".mid"
     }
 
+    /// "Song - Artist" for a YouTube link, from the Mac (nil if it can't say).
+    static func name(for link: String, backend: String, key: String) async -> String? {
+        let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard var comps = URLComponents(string: base + "/api/name") else { return nil }
+        comps.queryItems = [URLQueryItem(name: "url", value: link), URLQueryItem(name: "key", value: key)]
+        guard let url = comps.url else { return nil }
+        var r = URLRequest(url: url, timeoutInterval: 60)
+        r.setValue(key, forHTTPHeaderField: "X-Key")
+        guard let (d, resp) = try? await URLSession.shared.data(for: r), (resp as? HTTPURLResponse)?.statusCode == 200,
+              let j = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let n = j["name"] as? String,
+              !n.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return n
+    }
+
     static func ping(backend: String, key: String) async -> Bool {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard var comps = URLComponents(string: base + "/api/ping") else { return false }
@@ -449,8 +479,10 @@ enum MacBackend {
 
     /// Writes the MIDI to `song.midiURL` and, from servers that keep them, the backing tracks next to it.
     /// trim: let the Mac cut a music video's lead-in (talking, sound effects) before the music starts.
-    static func convert(link: String, backend: String, key: String, into song: Song, trim: Bool = true,
+    /// nameFromMac: save it as "Song - Artist" from the video's details when the Mac sends them (else as `song`).
+    static func convert(link: String, backend: String, key: String, into song: Song, trim: Bool = true, nameFromMac: Bool = false,
                         update: @escaping (String) -> Void) async -> Result<Song, Error> {
+        var song = song
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         func request(_ path: String, body: [String: String]? = nil) throws -> URLRequest {
             guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
@@ -476,7 +508,12 @@ enum MacBackend {
                 let (sd, _) = try await URLSession.shared.data(for: request("/api/jobs/\(id)"))
                 let st = json(sd)
                 if st["status"] as? String == "error" { throw Failure(errorDescription: (st["error"] as? String) ?? "The conversion failed.") }
-                if st["status"] as? String == "done" { break }
+                if st["status"] as? String == "done" {
+                    if nameFromMac, let n = st["name"] as? String, !n.trimmingCharacters(in: .whitespaces).isEmpty {
+                        song = Song(midiURL: SongLibrary.url(for: SongLibrary.safeName(n) + ".mid"))
+                    }
+                    break
+                }
                 update(((st["step"] as? String) ?? "Working") + " on your Mac (a few minutes)")
             }
             let (midi, mresp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)/midi"))

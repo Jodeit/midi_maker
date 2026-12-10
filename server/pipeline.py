@@ -4,7 +4,7 @@ yt-dlp -> Demucs (parts for the mixer) -> AMT-APC level1 piano cover of the whol
 arrange="transcribe" (per job, or MIDI_ARRANGE=transcribe for the server) transcribes the band without vocals and
 drums with Transkun V2 Aug instead, as songs were made before; AMT-APC failing falls back to that too.
 """
-import os, subprocess, sys, shutil
+import json, os, subprocess, sys, shutil
 from pathlib import Path
 
 import numpy as np
@@ -43,7 +43,9 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
     # run.sh starts the venv's python without activating the venv, so find yt-dlp next to it
     ytdlp = bindir / "yt-dlp"
     cmd = [str(ytdlp) if ytdlp.exists() else "yt-dlp", "--no-playlist", "-x", "--audio-format", "wav",
-           "-o", str(workdir / "audio.%(ext)s")]
+           "-o", str(workdir / "audio.%(ext)s"),
+           # title/artist, so the app can name the song "Song - Artist" instead of the video id
+           "--print-to-file", "%(.{title,track,artist,creator,channel,uploader})j", str(workdir / "meta.json")]
     cookies = os.environ.get("YTDLP_COOKIES")  # optional: Netscape cookies.txt contents (hosted setups)
     if cookies:
         cf = workdir / "cookies.txt"
@@ -51,6 +53,11 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
         cmd += ["--cookies", str(cf)]
     run(cmd + [url], log)
     wav = workdir / "audio.wav"
+    try:
+        from search import song_name
+        info["name"] = song_name(json.loads((workdir / "meta.json").read_text().strip().splitlines()[-1]))
+    except Exception as e:  # nice to have
+        log(f"no song name: {e}")
 
     progress("Splitting the song into parts")
     run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
