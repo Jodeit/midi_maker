@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 /// A YouTube video from the Mac's /api/search, best match for "the song itself" first.
 struct YTResult: Identifiable, Decodable, Equatable {
@@ -82,5 +83,86 @@ struct YTResultRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
+    }
+}
+
+/// Watch a search result before building it: YouTube's embedded player, plus "Make this song".
+struct YTPreviewSheet: View {
+    let video: YTResult
+    var onMake: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 14) {
+                YouTubeEmbed(id: video.id)
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(video.title).font(.headline)
+                HStack(spacing: 4) {
+                    if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77)) }
+                    Text(video.details)
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
+                Button {
+                    dismiss()
+                    // start once the sheet is gone
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onMake() }
+                } label: {
+                    Label("Make this song", systemImage: "pianokeys").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(Color(red: 0.18, green: 0.9, blue: 0.77))
+                .foregroundStyle(Color(red: 0.04, green: 0.06, blue: 0.13))
+                Spacer()
+            }
+            .padding()
+            .navigationTitle("Preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+    }
+}
+
+/// YouTube's embed player for one video. Plays inline; links inside it open nothing (no surprise navigation).
+struct YouTubeEmbed: UIViewRepresentable {
+    let id: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.isOpaque = false
+        web.backgroundColor = .black
+        web.scrollView.isScrollEnabled = false
+        web.navigationDelegate = context.coordinator
+        // YouTube refuses embeds without a referrer (error 153), so give the page an https origin
+        let origin = "https://jodeit.github.io"
+        let html = """
+        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style></head>
+        <body><iframe src="https://www.youtube.com/embed/\(id)?playsinline=1&autoplay=1&rel=0&modestbranding=1&origin=\(origin)"
+        referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></body></html>
+        """
+        web.loadHTMLString(html, baseURL: URL(string: origin + "/"))
+        return web
+    }
+
+    func updateUIView(_ web: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        web.loadHTMLString("", baseURL: nil)  // stop the sound when the sheet closes
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            // the page itself and the iframe load; taps on "Watch on YouTube" etc. don't leave the preview
+            decisionHandler(action.navigationType == .linkActivated && action.targetFrame?.isMainFrame != false ? .cancel : .allow)
+        }
     }
 }
