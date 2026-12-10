@@ -7,10 +7,15 @@
 // mixer's levels, which plays through a single <audio> element: six elements playing at once
 // stuttered on iPad. Moving a fader re-mixes (a moment later) and swaps the track in place.
 //
-// The <audio> element keeps the pitch when the speed slider slows it down. Its volume goes through
-// Web Audio (iPad ignores an element's own volume). The audio clock leads: the note clock is nudged
-// toward it every frame, held while the audio is starting up, and the audio is paused while Wait for
-// me waits and re-seeked after a loop or a jump.
+// Playback is Web Audio once the parts are decoded: the mix becomes one AudioBuffer played by an
+// AudioBufferSourceNode, on the audio thread, so a busy page can't make it stutter. Its clock is exact,
+// and the notes (and the lyrics) are locked to it. Other speeds play a time-stretched copy of the mix
+// (WSOLA, pitch kept), made in the background; until it's ready the old copy plays at the new rate.
+// A fader move or a speed change cross-fades to the new buffer at the same spot.
+//
+// Before the parts are decoded (or without Web Audio), an <audio> element plays the whole recording.
+// It keeps the pitch when slowed down, its volume goes through Web Audio (iPad ignores an element's own
+// volume), and the note clock is nudged toward it every frame.
 
 export const MIXES = { vocals: 'Vocals', band: 'Band (no piano)', song: 'Whole song' };
 export const PARTS = { vocals: 'Vocals', drums: 'Drums', bass: 'Bass', guitar: 'Guitar', piano: 'Piano', other: 'Other' };
@@ -69,6 +74,39 @@ export async function mixPartsAsync(parts, levels, cancelled = () => false) {
   return clip(acc);
 }
 
+/**
+ * Time-stretch mono samples (Float32Array) by `speed` without changing the pitch (WSOLA): the result is
+ * length / speed long. Each output frame is taken from near its nominal input spot, nudged (within `tol`)
+ * to where it best continues the previous frame, and overlap-added with a Hann window.
+ */
+export async function stretch(x, speed, { N = 1024, tol = 256, cancelled = () => false } = {}) {
+  if (Math.abs(speed - 1) < 1e-3) return x;
+  const Hs = N >> 1, outLen = Math.floor(x.length / speed);
+  const y = new Float32Array(outLen + N), win = new Float32Array(N);
+  for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); // periodic Hann: halves sum to 1
+  const L = Hs, last = x.length - N - 1;
+  let pos = 0;
+  for (let out = 0, k = 0; out < outLen; out += Hs, k++) {
+    const nominal = Math.min(last, Math.round(out * speed));
+    let best = Math.max(0, nominal);
+    if (out > 0 && nominal > tol && nominal + tol < last) {
+      const nat = pos + Hs; // where the previous frame would naturally go on
+      let bestC = -Infinity;
+      for (let d = -tol; d <= tol; d += 2) {
+        const c0 = nominal + d;
+        let c = 0;
+        for (let i = 0; i < L; i += 4) c += x[nat + i] * x[c0 + i];
+        if (c > bestC) { bestC = c; best = c0; }
+      }
+    }
+    if (best < 0 || best > last) break;
+    for (let i = 0; i < N; i++) y[out + i] += x[best + i] * win[i];
+    pos = best;
+    if ((k & 511) === 511) { await new Promise((r) => setTimeout(r, 0)); if (cancelled()) return null; }
+  }
+  return y.subarray(0, outLen);
+}
+
 /** A compressed track (URL) -> mono 16-bit samples at RATE, through Web Audio. */
 async function decodeMono(url) {
   const ab = await (await fetch(url)).arrayBuffer();
@@ -113,6 +151,11 @@ export class Backing {
     this.lastCT = -1; this.lastCTWall = 0;
     this.onchange = () => {};
     this.mixing = null;       // promise of the re-mix in progress
+    // Web Audio playback (once the parts are decoded)
+    this.mixSamples = null;   // Int16 mix at the current levels, at normal speed
+    this.abuf = null;         // { buffer, speed }: what plays (the mix, stretched for `speed`)
+    this.node = null;         // the playing source: { src, g, startCtx, at (song s), rate (song s per s) }
+    this.stretching = null;   // speed being stretched for
   }
 
   makeElement() {
@@ -148,7 +191,9 @@ export class Backing {
     if (this.choice === 'mix') return this.rows.filter((p) => !this.muted[p] && (this.levels[p] ?? 1) > 0);
     return this.choice !== 'off' && this.urls[this.choice] ? [this.choice] : [];
   }
-  get active() { return !!this.src && this.playing.length > 0; }
+  get active() { return this.playing.length > 0 && (!!this.src || !!this.abuf); }
+  /** Web Audio plays the mix (the parts are decoded and there is an AudioContext). */
+  get buffered() { return !!this.abuf; }
 
   /** tracks: { name: Blob | http(s) URL | base64 m4a } for any names in TRACKS. Replaces any earlier set. */
   async set(tracks = {}) {
@@ -161,8 +206,10 @@ export class Backing {
     }
     this.update(true);
     this.onchange();
-    if (this.canMix) return this.prepare();
+    if (this.canMix || (this.rows.length && this.hasWebAudio())) return this.prepare();
   }
+
+  hasWebAudio() { return !!(globalThis.AudioContext || globalThis.webkitAudioContext); }
 
   /** Decode the parts (in the background); until then the whole recording plays, if the song has it. */
   async prepare() {
@@ -170,7 +217,7 @@ export class Backing {
     this.status = 'decoding'; this.onchange();
     const parts = {};
     try {
-      for (const p of Object.keys(PARTS)) {
+      for (const p of this.canMix ? Object.keys(PARTS) : this.rows) {
         if (!this.urls[p]) continue;
         parts[p] = await this.decode(this.urls[p]);
         if (gen !== this.gen) return; // another song came in meanwhile
@@ -195,6 +242,7 @@ export class Backing {
     if (this.mixURL) URL.revokeObjectURL(this.mixURL);
     this.urls = {}; this.parts = null; this.src = null; this.mixURL = null; this.status = '';
     this.starting = false;
+    this.stopNode(); this.abuf = null; this.mixSamples = null; this.stretching = null;
     this.onchange();
   }
 
@@ -229,7 +277,7 @@ export class Backing {
     clearTimeout(this.remixTimer);
     const on = this.playing;
     let want = null;
-    if (on.length && this.choice === 'mix' && this.canMix) {
+    if (on.length && this.choice === 'mix' && (this.canMix || this.parts)) {
       if (this.parts) {
         this.status = 'mixing';
         if (now || !this.remixDelay) return this.remix();
@@ -240,6 +288,7 @@ export class Backing {
     } else if (on.length) want = this.urls[on[0]];
     this.mixGen = (this.mixGen || 0) + 1; // drop a re-mix in progress
     this.status = this.status === 'mixing' ? '' : this.status;
+    if (!on.length) { this.stopNode(); this.abuf = null; this.mixSamples = null; }
     this.swap(want);
     return Promise.resolve();
   }
@@ -253,6 +302,15 @@ export class Backing {
     this.mixing = (async () => {
       const samples = on.size ? await mixPartsAsync(this.parts, levels, stale) : null;
       if (stale()) return;
+      if (samples && this.context()) {
+        // Web Audio: the element stops, the buffer takes over (cross-faded if already playing)
+        this.mixSamples = samples;
+        await this.rebuild(this.lastSpeed ?? 1, stale);
+        if (stale()) return;
+        this.status = '';
+        this.swap(null);
+        return;
+      }
       const old = this.mixURL;
       this.mixURL = samples ? URL.createObjectURL(wav(samples)) : null;
       this.status = '';
@@ -365,6 +423,12 @@ export class Backing {
    * a gentle pull toward the audio's position (none within 15 ms, and never more than half a frame).
    */
   clock(engine, dt) {
+    if (this.abuf) {
+      if (!this.node || !this.playing.length) return dt;
+      const err = this.nodeTime() - engine.time;
+      if (Math.abs(err) > 0.3) return dt; // a jump: follow() restarts the audio there
+      return Math.max(0, err / engine.speed); // locked to the audio clock
+    }
     if (!this.active || this.el.paused) return dt;
     if (this.starting) {
       // hold the notes until the audio moves (give up after 1.5 s, e.g. still buffering)
@@ -380,6 +444,7 @@ export class Backing {
 
   /** After engine.tick: start, stop or re-seek the audio to match the notes. */
   follow(engine) {
+    if (this.abuf) return this.followBuffer(engine);
     if (!this.active) { if (!this.el.paused) this.el.pause(); this.starting = false; this.pending = null; return; }
     const dur = this.el.duration || Infinity;
     this.want = engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
@@ -409,5 +474,89 @@ export class Backing {
     if (p) p.catch((e) => { this.starting = false; if (e.name === 'NotAllowedError') this.unlocked = false; });
   }
 
-  stop() { this.el.pause(); this.spare.pause(); this.pending = null; this.starting = false; }
+  stop() { this.el.pause(); this.spare.pause(); this.pending = null; this.starting = false; this.stopNode(); }
+
+  // ---------- Web Audio playback ----------
+
+  /** Make the buffer that plays at `speed` from the current mix (stretched in the background). */
+  async rebuild(speed, stale = () => false) {
+    const ctx = this.context();
+    if (!ctx || !this.mixSamples) return;
+    const src = this.mixSamples, f = new Float32Array(src.length);
+    for (let i = 0; i < src.length; i++) f[i] = src[i] / 32768;
+    this.stretching = speed;
+    const y = await stretch(f, speed, { cancelled: () => stale() || this.mixSamples !== src });
+    if (!y || stale() || this.mixSamples !== src) return;
+    if (this.stretching === speed) this.stretching = null;
+    const buffer = ctx.createBuffer(1, Math.max(1, y.length), RATE);
+    if (buffer.copyToChannel) buffer.copyToChannel(y, 0); else buffer.getChannelData(0).set(y);
+    const was = this.node ? this.nodeTime() : null;
+    this.abuf = { buffer, speed };
+    if (was != null) this.startNode(was); // cross-fade to the new mix at the same spot
+  }
+
+  /** Song time the listener hears now (the output latency taken off). */
+  nodeTime() {
+    const n = this.node, ctx = this.ctx;
+    if (!n || !ctx) return 0;
+    // the time of the sample being heard now: getOutputTimestamp carries it forward smoothly between the
+    // audio thread's updates (and includes the output latency); otherwise currentTime minus the latency
+    let now = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+    const ts = ctx.getOutputTimestamp?.();
+    if (ts && ts.performanceTime > 0 && ctx.state === 'running') {
+      const est = ts.contextTime + (performance.now() - ts.performanceTime) / 1000;
+      if (Math.abs(est - now) < 0.25) now = est;
+    }
+    return n.at + Math.max(0, now - n.startCtx) * n.rate;
+  }
+
+  /** Play the buffer from song time t (a short fade in; the old source fades out). */
+  startNode(t) {
+    const ctx = this.context(), ab = this.abuf;
+    if (!ctx || !ab) return;
+    const when = ctx.currentTime + 0.03, fade = 0.02;
+    this.stopNode(when, fade);
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = ab.buffer;
+    const rate = this.lastSpeed ? this.lastSpeed / ab.speed : 1; // until the stretched copy is ready
+    src.playbackRate.value = rate;
+    src.connect(g); g.connect(this.gain || ctx.destination);
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(1, when + fade);
+    const off = Math.max(0, t / ab.speed);
+    if (off >= ab.buffer.duration) return;
+    src.start(when, off);
+    this.node = { src, g, startCtx: when, at: Math.max(0, t), rate: ab.speed * rate }; // nodeTime() takes the latency off `now`
+  }
+
+  stopNode(when, fade = 0.02) {
+    const n = this.node;
+    if (!n) return;
+    this.node = null;
+    try {
+      const ctx = this.ctx, at = when ?? ctx.currentTime;
+      n.g.gain.cancelScheduledValues(at);
+      n.g.gain.setValueAtTime(n.g.gain.value, at);
+      n.g.gain.linearRampToValueAtTime(0, at + fade);
+      n.src.stop(at + fade + 0.01);
+    } catch { try { n.src.stop(); } catch {} }
+  }
+
+  followBuffer(engine) {
+    if (!this.el.paused) this.el.pause(); // the element only plays before the buffer is ready
+    const dur = this.abuf.buffer.duration * this.abuf.speed;
+    const want = this.playing.length > 0 && engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
+    this.want = want;
+    const speed = Math.max(0.25, Math.min(4, engine.speed));
+    if (speed !== this.lastSpeed) {
+      this.lastSpeed = speed;
+      if (Math.abs(this.abuf.speed - speed) > 1e-3 && this.stretching !== speed) {
+        const gen = this.gen, mix = this.mixSamples;
+        this.rebuild(speed, () => gen !== this.gen || mix !== this.mixSamples || this.lastSpeed !== speed);
+      }
+      if (this.node && want) { this.startNode(engine.time); return; } // the new rate, from here
+    }
+    if (!want) { this.stopNode(); return; }
+    if (!this.node) { this.ctx?.state === 'suspended' && this.ctx.resume().catch(() => {}); this.startNode(engine.time); return; }
+    if (Math.abs(this.nodeTime() - engine.time) > 0.3) this.startNode(engine.time); // loop, seek or drag
+  }
 }
