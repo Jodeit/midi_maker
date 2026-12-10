@@ -1,6 +1,15 @@
 // Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
 import { isBlack, noteName } from './score.js';
 
+// Notes that have reached the keys fade to OLD_ALPHA over FADE_SEC; a held key settles to KEY_HELD of its colour.
+const FADE_SEC = 0.45, OLD_ALPHA = 0.28, KEY_HELD = 0.35;
+
+/** Mix colour a (#rrggbb) over b by f (1 = all a). */
+function blend(a, b, f) {
+  const n = (c, i) => parseInt(c.slice(1 + 2 * i, 3 + 2 * i), 16);
+  return '#' + [0, 1, 2].map((i) => Math.round(n(a, i) * f + n(b, i) * (1 - f)).toString(16).padStart(2, '0')).join('');
+}
+
 export const HAND_COLOR = { R: '#2ee6c5', L: '#ff7a59' };
 
 // Colors match the app icon: navy night, teal right hand, coral left hand.
@@ -93,9 +102,12 @@ export function draw(g, W, H, v) {
       if (bot <= top) continue;
       const pad = k.black ? 1 : 2;
       const col = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
+      // once a note reaches the keys it fades, so the ones still coming (the new ones) stand out
+      g.globalAlpha = n.t > v.time ? 1 : Math.max(OLD_ALPHA, 1 - (v.time - n.t) / FADE_SEC * (1 - OLD_ALPHA));
       roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(8, k.w / 2.6));
       if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
-        g.fillStyle = col; g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
+        const a = g.globalAlpha;
+        g.fillStyle = col; g.globalAlpha = 0.45 * a; g.fill(); g.globalAlpha = a;
         g.strokeStyle = col; g.lineWidth = 1.5; g.stroke();
       } else { // fades in toward the top, like the icon
         const gr = g.createLinearGradient(0, top, 0, bot);
@@ -103,6 +115,7 @@ export function draw(g, W, H, v) {
         g.fillStyle = gr; g.fill();
       }
       if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
+      g.globalAlpha = 1;
       if (v.labels && bot - top > 16 && k.w > 12) {
         g.fillStyle = T.label;
         g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, bot - 5);
@@ -152,9 +165,14 @@ export function draw(g, W, H, v) {
     if (pr === 'hit') return '#7ef0c0';
     if (pr === 'miss') return '#ef6b73';
     if (pr === 'free') return '#c9cfdb';
-    const h = v.active.get(p);
-    return h ? T.hand[h] : null;
+    const a = v.active.get(p);
+    if (!a) return null;
+    const h = typeof a === 'string' ? a : a.hand;
+    // a key lights up bright when its note starts, then settles to a pale tint while held
+    const age = typeof a === 'string' ? 0 : Math.max(0, v.time - a.t);
+    return mix(T.hand[h], p, Math.max(KEY_HELD, 1 - (age / FADE_SEC) * (1 - KEY_HELD)));
   };
+  const mix = (col, p, f) => blend(col, lay.keys.get(p).black ? T.black : T.white, f);
   for (const [p, k] of lay.keys) {
     if (k.black) continue;
     g.fillStyle = lit(p) || T.white;
