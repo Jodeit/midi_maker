@@ -110,8 +110,9 @@ export function refineLyrics(lyrics, env) {
     if (best) out = out.map((l) => (l.parts?.length && !l.spread ? shiftLine(l, best) : l));
     return refineLines(out, onsetNear);
   }
-  // chord-timed lines: each line goes to a phrase the singer starts (see placeLines)
-  out = placeLines(out, env);
+  // chord-timed lines keep the times their chords give them: measured against the words speech recognition
+  // hears (Dec 10, two real songs), snapping them to phrase starts (placeLines) made them later, not better.
+  // The heard words (alignToWords) are what fixes them; placeLines stays for reference.
   // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
   // a syllable onset close by
   return out.map((l, i) => {
