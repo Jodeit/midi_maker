@@ -88,20 +88,25 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                     Button("Pair a Bluetooth MIDI keyboard", action: onBluetooth)
                 }
-                Section("Experiments") {
-                    Button("Test on-device stem split", action: onSpike)
+                Section {
+                    LabeledContent("App build", value: appBuild)
+                    Button("Reload the player", action: onReload)
+                } footer: {
+                    Text("Practice settings (Wait for me, Count-in, note speed, Light...) are in the player under the gear.")
                 }
-                Section("Player address") {
-                    TextField(defaultPlayerURL, text: $draft)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("Use this address") {
-                        playerURL = draft.trimmingCharacters(in: .whitespaces).isEmpty ? defaultPlayerURL : draft
-                        onReload()
+                Section {
+                    DisclosureGroup("Advanced") {
+                        TextField(defaultPlayerURL, text: $draft)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                        Button("Use this player address") {
+                            playerURL = draft.trimmingCharacters(in: .whitespaces).isEmpty ? defaultPlayerURL : draft
+                            onReload()
+                        }
+                        Button("Reset player address") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
+                        Button("Test on-device stem split", action: onSpike)
                     }
-                    Button("Reset to default") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
-                    Button("Reload page", action: onReload)
                 }
             }
             .navigationTitle("Settings")
