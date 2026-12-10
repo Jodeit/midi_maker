@@ -77,3 +77,17 @@ console.log('lyrics tests passed');
   assert.equal(lyricOffset(syl, () => 0), 0);
 }
 console.log('lyric offset ok');
+
+// a chord sheet lined up a couple of bars off: every line 4 s early. The lines still find their phrases, in order.
+{
+  const sung = [[10, 12.5], [13.5, 16.2], [18.2, 20.4], [21, 24], [26.3, 28.6], [29.4, 31.5]];
+  const envS = vocalEnvelope(voice(sung, 34), RATE);
+  const sheet = sung.map(([a], i) => ({ t: a - 4, text: 'line number ' + i }));
+  const r = refineLyrics(sheet, envS);
+  r.forEach((l, i) => assert.ok(Math.abs(l.t - sung[i][0]) < 0.05, `line ${i} at ${l.t}`));
+  // an extra phrase the sheet doesn't have (an ad-lib) is skipped
+  const envA = vocalEnvelope(voice([[10, 12.5], [13.2, 13.8], [16, 18], [20, 22]], 24), RATE);
+  const r2 = refineLyrics([{ t: 9.6, text: 'one two three' }, { t: 15.5, text: 'four five' }, { t: 19.7, text: 'six seven' }], envA);
+  assert.deepEqual(r2.map((l) => Math.round(l.t * 10) / 10), [10, 16, 20]);
+}
+console.log('sheet lines ok');
