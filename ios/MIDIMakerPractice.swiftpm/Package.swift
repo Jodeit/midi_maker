@@ -8,15 +8,16 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "MIDI Maker Practice",
+    name: "Cover Keys",
     platforms: [
         .iOS("17.0")
     ],
     products: [
         .iOSApplication(
-            name: "MIDI Maker Practice",
+            name: "Cover Keys",
             targets: ["AppModule"],
             bundleIdentifier: "io.github.jodeit.midimaker.practice",
+            appIcon: .asset("AppIcon"),
             displayVersion: "1.0",
             bundleVersion: "1",
             supportedDeviceFamilies: [
