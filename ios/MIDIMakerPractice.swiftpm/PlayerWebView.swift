@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.10-2"
+let appBuild = "2026.12.10-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -47,6 +47,7 @@ struct PlayerWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.isInspectable = true // Safari > Develop on a Mac can debug the page
+        webView.allowsLinkPreview = false // long press is the note editor, not a preview
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         // no pinch or double-tap zoom: taps on the keys must stay taps
