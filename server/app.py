@@ -81,6 +81,7 @@ def create():
         return "", 204
     data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
+    arrange = data.get("arrange")  # "cover" (default) or "transcribe"
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     jid = uuid.uuid4().hex[:10]
@@ -89,26 +90,31 @@ def create():
         put_status(jid, status="queued", step="Queued", error=None)
         boto3.client("lambda").invoke(
             FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
-            Payload=json.dumps({"job": jid, "url": url, "key": KEY}).encode())
+            Payload=json.dumps({"job": jid, "url": url, "key": KEY, "arrange": arrange}).encode())
         return jsonify(id=jid)
     JOBS[jid] = {"status": "queued", "step": "Queued", "error": None}
-    threading.Thread(target=work, args=(jid, url), daemon=True).start()
+    trim = data.get("trim", True) not in (False, 0, "false", "0", "no")  # skip a music video's talking/silent lead-in
+    threading.Thread(target=work, args=(jid, url, arrange, trim), daemon=True).start()
     return jsonify(id=jid)
 
 
-def work(jid, url):
+def work(jid, url, arrange=None, trim=True):
     job = JOBS[jid]
     with LOCK:
         try:
             job.update(status="running")
+            info = {}
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s))
-            job.update(status="done", step="Done", file=str(path))
+                             progress=lambda s: job.update(step=s), arrange=arrange, trim=trim, info=info)
+            job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0))
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
             for p in (JOBS_DIR / jid).glob("*.wav"):
                 p.unlink(missing_ok=True)
+            if job["status"] == "error":
+                shutil.rmtree(JOBS_DIR / jid, ignore_errors=True)
+            prune_jobs()
 
 
 def check_url(url):
@@ -125,7 +131,9 @@ def convert():
     """
     if request.method == "OPTIONS":
         return "", 204
-    url = ((request.get_json(silent=True) or {}).get("url") or "").strip()
+    data = request.get_json(silent=True) or {}
+    url, arrange = (data.get("url") or "").strip(), data.get("arrange")
+    trim = data.get("trim", True) not in (False, 0, "false", "0", "no")
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     events = queue.Queue()
@@ -135,7 +143,7 @@ def convert():
         with LOCK:
             try:
                 path = make_midi(url, JOBS_DIR / jid, log=print,
-                                 progress=lambda s: events.put({"step": s}))
+                                 progress=lambda s: events.put({"step": s}), arrange=arrange, trim=trim)
                 events.put({"done": True, "midi": base64.b64encode(Path(path).read_bytes()).decode()})
             except Exception as e:
                 events.put({"error": str(e)})
@@ -171,13 +179,20 @@ def events():
     try:
         put_status(jid, status="running", step="Starting", error=None)
         path = make_midi(url, JOBS_DIR / jid, log=print,
-                         progress=lambda st: put_status(jid, status="running", step=st, error=None))
+                         progress=lambda st: put_status(jid, status="running", step=st, error=None),
+                         arrange=data.get("arrange"))
         s3().upload_file(str(path), BUCKET, f"jobs/{jid}/output.mid")
         put_status(jid, status="done", step="Done", error=None)
     except Exception as e:
         put_status(jid, status="error", step="Error", error=str(e)[-500:])
     finally:
         shutil.rmtree(JOBS_DIR / jid, ignore_errors=True)
+    return jsonify(ok=True)
+
+
+@app.route("/api/ping")
+def ping():
+    # the iPad app checks this to show whether your Mac is reachable (and the key is right)
     return jsonify(ok=True)
 
 
@@ -221,9 +236,39 @@ def audio(jid, track):
     return send_file(path, mimetype="audio/mp4", conditional=True)
 
 
+KEEP_JOBS = int(os.environ.get("MIDI_MAKER_KEEP_JOBS", 30))
+
+
+def restore_jobs(keep=KEEP_JOBS):
+    """On start: finished songs from before a restart stay available (the iPad app may still be fetching their
+    audio); unfinished ones are removed, and only the newest `keep` are kept."""
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    done = []
+    for d in JOBS_DIR.iterdir():
+        if d.is_dir() and JOB_ID.match(d.name) and (d / "output.mid").is_file():
+            done.append(d)
+        elif d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+    done.sort(key=lambda d: (d / "output.mid").stat().st_mtime, reverse=True)
+    for d in done[keep:]:
+        shutil.rmtree(d, ignore_errors=True)
+    for d in done[:keep]:
+        for w in d.glob("*.wav"):
+            w.unlink(missing_ok=True)
+        JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid")}
+
+
+def prune_jobs(keep=KEEP_JOBS):
+    """Keep the newest `keep` finished songs on disk."""
+    done = [j for j, v in JOBS.items() if v.get("status") == "done"]
+    done.sort(key=lambda j: os.path.getmtime(JOBS[j]["file"]) if os.path.exists(JOBS[j]["file"]) else 0, reverse=True)
+    for j in done[keep:]:
+        JOBS.pop(j, None)
+        shutil.rmtree(JOBS_DIR / j, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    shutil.rmtree(JOBS_DIR, ignore_errors=True)
-    JOBS_DIR.mkdir(parents=True)
+    restore_jobs()
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and not os.environ.get("MIDI_MAKER_KEY"):
         raise SystemExit("Set MIDI_MAKER_KEY on the Lambda function")
     port = int(os.environ.get("PORT", 8000))

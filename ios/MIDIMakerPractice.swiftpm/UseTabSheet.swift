@@ -33,6 +33,7 @@ struct UseTabSheet: View {
     @State private var error: String?
     @State private var songs: [Song] = []
     @State private var findingVideo = false
+    @AppStorage("trimIntro") private var trimIntro = true
 
     private var name: String {
         SongLibrary.safeName([picked.title, picked.artist].filter { !$0.isEmpty }.joined(separator: " - "))
@@ -76,13 +77,14 @@ struct UseTabSheet: View {
                     }
                 }
                 Section {
+                    Toggle("Skip the video's intro", isOn: $trimIntro).disabled(running)
                     Button(running ? "Working…" : "Make the song from this video") { make() }
                         .disabled((picked.videos.isEmpty ? !pasted.contains("http") : video.isEmpty) || backend.isEmpty || running)
                     if backend.isEmpty {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
+                    Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills. Skip the video's intro cuts talking or sound effects before the music starts; turn it off if a song's quiet opening gets cut.")
                 }
                 if running || !stage.isEmpty {
                     Section("Progress") {
@@ -131,7 +133,7 @@ struct UseTabSheet: View {
         let song = Song(midiURL: SongLibrary.url(for: name + ".mid"))
         let (base, key, data) = (backend, backendKey, picked.data)
         Task {
-            let r = await MacBackend.convert(link: link, backend: base, key: key, into: song) { s in Task { @MainActor in stage = s } }
+            let r = await MacBackend.convert(link: link, backend: base, key: key, into: song, trim: trimIntro) { s in Task { @MainActor in stage = s } }
             await MainActor.run {
                 running = false
                 UIApplication.shared.isIdleTimerDisabled = false

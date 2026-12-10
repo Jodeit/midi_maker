@@ -12,7 +12,7 @@ pinned: false
 
 Paste a YouTube or Instagram piano link, get a MIDI file with the **right hand** and **left hand** on separate tracks and separate channels, so Synthesia (or similar) can colour them and mute one hand for practice. Hands are assigned by a small beam search over hand span, register and continuity, not a fixed cutoff, plus an in-browser preview.
 
-Pipeline: `yt-dlp` → [Demucs](https://github.com/facebookresearch/demucs) (removes vocals/drums) → [Transkun](https://github.com/Yujia-Yan/Transkun) V2 Aug (piano transcription; its weights download automatically on first use) → split by hand.
+Pipeline: `yt-dlp` → [Demucs](https://github.com/facebookresearch/demucs) (splits the song into parts for the player's mixer) → [AMT-APC](https://github.com/misya11p/amt-apc) `level1` (a playable piano cover of the whole song: tune, harmony and bass, with real rhythms and dynamics) → split by hand. Its code (pinned commit) and weights (checksum-verified) download automatically on first use into `models/amt-apc`, or the folder `AMT_APC_DIR` names. Send `"arrange": "transcribe"` with a job (or set `MIDI_ARRANGE=transcribe` for the server) to transcribe the band (without vocals and drums) with [Transkun](https://github.com/Yujia-Yan/Transkun) V2 Aug instead, which the server also falls back to if AMT-APC can't run; `APC_STYLE=level2` or `level3` gives fuller covers.
 
 The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in a small Python server on your own machine, reached through a free Cloudflare tunnel so an iPad can use it.
 
@@ -49,6 +49,16 @@ uv pip install -p .venv/bin/python -r requirements.txt
 It prints a link. Open it on your iPad (or anywhere); it fills in the backend address and access key, then paste a YouTube link and tap **Make MIDI**. Expect a few minutes per song on CPU; the first run also downloads the Demucs model.
 
 Keep the Mac awake and `run.sh` running while you use it. The tunnel address changes each run, so use the fresh link each time.
+
+### Always on, with Tailscale (for the iPad app)
+
+Install [Tailscale](https://tailscale.com/download) on the Mac and the iPad and sign in to the same account. Then, once:
+
+```bash
+./mac-service.sh install
+```
+
+The server now starts at every login and restarts if it crashes, with a key that never changes. If HTTPS certificates are on for your tailnet, it's served at `https://<your-mac>.<tailnet>.ts.net` (reachable only from your own devices); otherwise at the Mac's Tailscale IP. Copy the link it prints, and in the app tap **Songs > Link (via your Mac) > Paste setup link**. `./mac-service.sh link` prints it again; `status` and `uninstall` do what they say.
 
 ## Same-Wi-Fi mode (no tunnel)
 
