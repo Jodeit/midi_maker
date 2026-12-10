@@ -2,23 +2,26 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Practice · MIDI Maker</title>
+<title>Undercover Keys</title>
+<link rel="icon" href="icon.svg">
 <style>
- :root{color-scheme:dark;--bg:#0d0f14;--panel:#171a22;--line:#2a2f3c;--text:#e6e8ee;--dim:#8a91a2;--accent:#4fc3f7}
+ :root{color-scheme:dark;--bg:#0b1020;--panel:#111a33;--line:#223056;--text:#eef2ff;--dim:#8b96b5;--accent:#2ee6c5;--coral:#ff7a59;--btn:#1a2546;--btnh:#22305a;--on:color-mix(in srgb,var(--accent) 20%,var(--btn))}
  *{box-sizing:border-box}
+ input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px}
  [hidden]{display:none!important}
  /* no iOS text selection, magnifier or callout menu on long press: long press is the note editor */
  html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
  textarea,input[type=text],input[type=number]{-webkit-user-select:text;user-select:text}
  html,body{touch-action:manipulation;margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,sans-serif}
  body{display:flex;flex-direction:column;overscroll-behavior:none}
- header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
- h1{font-size:15px;margin:0;font-weight:600;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 14px;background:linear-gradient(180deg,#14213d,var(--panel));border-bottom:1px solid var(--line)}
+ h1{font-size:16px;margin:0;font-weight:700;letter-spacing:-.01em;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .grp{display:flex;gap:6px;align-items:center}
- button,select,.btn{font:inherit;color:var(--text);background:#232836;border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer}
- button:hover,.btn:hover{border-color:#495064}
- button.on{background:#3b3466;border-color:#7a6ff0}
- #play{min-width:46px;background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:700}
+ button,select,.btn{font:inherit;font-weight:500;color:var(--text);background:var(--btn);border:1px solid transparent;border-radius:10px;padding:7px 12px;cursor:pointer;transition:background .15s,border-color .15s}
+ button:hover,.btn:hover,select:hover{background:var(--btnh)}
+ button.on{background:var(--on);border-color:var(--accent);color:var(--accent)}
+ #play{min-width:48px;background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700;box-shadow:0 0 14px color-mix(in srgb,var(--accent) 45%,transparent)}
+ #play:hover{background:var(--accent);filter:brightness(1.08)}
  label{color:var(--dim);display:flex;gap:5px;align-items:center}
  input[type=range]{accent-color:var(--accent);height:34px;touch-action:none}
  /* bigger slider thumbs for fingers */
@@ -33,27 +36,26 @@
  #seek{flex:1;min-width:140px}
  .row2{width:100%;display:flex;gap:10px;align-items:center}
  #clock,#stats{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
- .rh{color:#4fc3f7}.lh{color:#ffb74d}
+ .rh{color:var(--accent)}.lh{color:var(--coral)}
  main{position:relative;flex:1;min-height:0}
  canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
- #msg{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:#232836;padding:8px 14px;border-radius:8px;pointer-events:none}
+ #msg{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--btn);padding:8px 14px;border-radius:10px;pointer-events:none;box-shadow:0 4px 18px #0006}
  #msg:empty{display:none}#msg.err{background:#4a1f26;color:#ffd5d9}
  #waitNote{position:absolute;right:12px;top:12px;background:#3d3412;color:#f5d04f;padding:6px 10px;border-radius:8px;font-size:13px}
- body.drop main::after{content:"Drop to open";position:absolute;inset:10px;border:2px dashed var(--accent);border-radius:12px;display:grid;place-items:center;font-size:20px;background:#0d0f14cc}
+ body.drop main::after{content:"Drop to open";position:absolute;inset:10px;border:2px dashed var(--accent);border-radius:12px;display:grid;place-items:center;font-size:20px;background:#0b1020cc}
  a{color:var(--accent)}
- body.light{color-scheme:light;--bg:#fbf8f1;--panel:#f3eee3;--line:#ddd4c2;--text:#2a2824;--dim:#7d7566;--accent:#3f8fd2}
- body.light button,body.light select,body.light .btn{background:#fffdf8}
- body.light button.on{background:#e7e2fb;border-color:#8a7ff0}
- body.light #play{color:#fff}
- body.light .rh{color:#3f8fd2}body.light .lh{color:#e0843c}
- #editBar{position:absolute;bottom:calc(min(150px,24%) + 12px);left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;box-shadow:0 4px 18px #0005}
+ body.light{color-scheme:light;--bg:#f5f7fb;--panel:#ffffff;--line:#dfe4ee;--text:#16203a;--dim:#6b7590;--accent:#10b394;--coral:#f0643c;--btn:#eef1f7;--btnh:#e3e8f2}
+ body.light header{background:linear-gradient(180deg,#fff,#f5f7fb)}
+  body.light button.on{color:#0b7d68}
+ body.light #play{color:#fff;box-shadow:none}
+  #editBar{position:absolute;bottom:calc(min(150px,24%) + 12px);left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;box-shadow:0 4px 18px #0005}
  #editBar[hidden]{display:none}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
  #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
    background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
  #lyric[hidden],#lyric:empty{display:none}
- .pop{position:absolute;top:60px;right:10px;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
+ .pop{position:absolute;top:60px;right:10px;z-index:5;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
  #opts{display:flex;flex-direction:column;gap:9px;min-width:280px;padding:8px 14px 14px}
  #opts[hidden]{display:none}
  #opts .mixhead,#mixer .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
@@ -66,17 +68,17 @@
  #mixer .mixrow.master{grid-template-columns:4.5em 1fr;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:3px}
  #mixer .mixrow{display:grid;grid-template-columns:4.5em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
  #mixer .mixrow button{padding:3px 0;font-size:12px}
- #mixer .mixrow button.on{background:#c0392b;color:#fff;border-color:#c0392b}
+ #mixer .mixrow button.on{background:var(--coral);color:#fff;border-color:var(--coral)}
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
  #lyric .track{position:absolute;left:0;top:0;height:100%;will-change:transform}
  #lyric .w{position:absolute;top:10px;white-space:nowrap;font-size:20px;font-weight:600;color:var(--dim)}
  #lyric .w.sung{color:var(--text)}
- #lyric .w.cur{color:#e67e22}
+ #lyric .w.cur{color:var(--coral)}
  #lyric .sec{position:absolute;top:2px;white-space:nowrap;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
- #lyric .now{position:absolute;left:30%;top:4px;bottom:4px;width:2px;background:#e67e22;opacity:.6}
+ #lyric .now{position:absolute;left:30%;top:4px;bottom:4px;width:2px;background:var(--coral);opacity:.6}
  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:16px;width:min(720px,94vw)}
- dialog::backdrop{background:#0008}
+ dialog::backdrop{background:#0b1020aa;backdrop-filter:blur(3px)}
  dialog h2{font-size:16px;margin:0 0 4px}
  dialog p{margin:0 0 10px;color:var(--dim)}
  #chordText{width:100%;height:min(46vh,380px);font:13px/1.35 ui-monospace,Menlo,monospace;background:var(--bg);color:var(--text);
@@ -91,7 +93,7 @@
  body.app h1::after{content:" ▾";color:var(--dim)}
  #ver{color:var(--dim);font-size:11px;white-space:nowrap;opacity:.8}
  #gear{margin-left:auto;padding:6px 10px;font-size:16px}
- #gear.on{background:#3b3466;border-color:#7a6ff0}
+ #gear.on{background:var(--on);border-color:var(--accent)}
 </style></head><body>
 <header>
   <h1 id="title" title="Songs">Practice</h1>
@@ -175,7 +177,7 @@ Nothing here but me
       <button value="cancel">Cancel</button>
       <button id="chHeard" type="button" title="Forget the chord sheet for this song and use the chords heard in the recording" hidden>Chords from the song</button>
       <button id="chSave" type="button" title="Download the piano part as a MIDI file">Save MIDI</button>
-      <button id="chGo" type="button" style="background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:700">Make piano part</button>
+      <button id="chGo" type="button" style="background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700">Make piano part</button>
     </div>
   </form>
 </dialog>

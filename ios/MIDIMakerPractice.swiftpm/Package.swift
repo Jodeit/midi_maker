@@ -8,17 +8,18 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "MIDI Maker Practice",
+    name: "Undercover Keys",
     platforms: [
         .iOS("17.0")
     ],
     products: [
         .iOSApplication(
-            name: "MIDI Maker Practice",
+            name: "Undercover Keys",
             targets: ["AppModule"],
             bundleIdentifier: "io.github.jodeit.midimaker.practice",
             displayVersion: "1.0",
             bundleVersion: "1",
+            appIcon: .asset("AppIcon"),
             supportedDeviceFamilies: [
                 .pad,
                 .phone

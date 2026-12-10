@@ -16,6 +16,7 @@ struct PracticeApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .tint(Color(red: 0.18, green: 0.90, blue: 0.77)) // teal from the app icon
         }
     }
 }

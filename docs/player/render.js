@@ -1,15 +1,16 @@
 // Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
 import { isBlack, noteName } from './score.js';
 
-export const HAND_COLOR = { R: '#4fc3f7', L: '#ffb74d' };
+export const HAND_COLOR = { R: '#2ee6c5', L: '#ff7a59' };
 
+// Colors match the app icon: navy night, teal right hand, coral left hand.
 export const THEMES = {
-  dark: { bg: '#12141a', lane: '#161922', octave: '#252a36', bar: '#3a4152', beat: '#1c2029', num: '#6b7385',
-    hitLine: '#3a4152', white: '#f4f1ea', black: '#1d1f24', label: '#0d1016', keyName: '#8a8f99',
-    hand: HAND_COLOR, dim: { R: '#2a6f8f', L: '#94683a' }, miss: '#5b3138', chord: '#c7b8ff' },
-  light: { bg: '#fbf8f1', lane: '#f4f0e6', octave: '#e6dfcf', bar: '#d6ccb6', beat: '#efe9dc', num: '#a39a86',
-    hitLine: '#c9bfa8', white: '#fffdf8', black: '#26272b', label: '#ffffff', keyName: '#9a9384',
-    hand: { R: '#3f8fd2', L: '#e0843c' }, dim: { R: '#a9cbe8', L: '#efc39d' }, miss: '#e6b3b8', chord: '#6a55d8' },
+  dark: { bg: '#0b1020', lane: '#0f1629', octave: '#1b2544', bar: '#2c3a60', beat: '#141d36', num: '#6c7aa0',
+    hitLine: '#2ee6c5', white: '#f4f6fb', black: '#0d1324', label: '#06141a', keyName: '#7f8aa8',
+    hand: HAND_COLOR, dim: { R: '#1f9988', L: '#b8583f' }, miss: '#5a2a3a', chord: '#b7c4ff' },
+  light: { bg: '#f5f7fb', lane: '#edf0f6', octave: '#dde3ee', bar: '#c9d1e0', beat: '#e7ebf3', num: '#8a94ab',
+    hitLine: '#10b394', white: '#ffffff', black: '#1a2238', label: '#ffffff', keyName: '#9aa3b8',
+    hand: { R: '#10b394', L: '#f0643c' }, dim: { R: '#a5e2d6', L: '#f7c3b3' }, miss: '#f0c2c8', chord: '#4b5bd6' },
 };
 
 /** Key layout for pitches lo..hi (widened to whole octaves, at least 3). */
@@ -91,12 +92,16 @@ export function draw(g, W, H, v) {
       const top = Math.max(-4, y0), bot = Math.min(rollH, y1);
       if (bot <= top) continue;
       const pad = k.black ? 1 : 2;
-      g.fillStyle = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
-      roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(6, k.w / 3));
+      const col = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
+      roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(8, k.w / 2.6));
       if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
-        g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
-        g.strokeStyle = g.fillStyle; g.lineWidth = 1.5; g.stroke();
-      } else g.fill();
+        g.fillStyle = col; g.globalAlpha = 0.45; g.fill(); g.globalAlpha = 1;
+        g.strokeStyle = col; g.lineWidth = 1.5; g.stroke();
+      } else { // fades in toward the top, like the icon
+        const gr = g.createLinearGradient(0, top, 0, bot);
+        gr.addColorStop(0, col + '80'); gr.addColorStop(Math.min(1, 40 / Math.max(1, bot - top)), col); gr.addColorStop(1, col);
+        g.fillStyle = gr; g.fill();
+      }
       if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
       if (v.labels && bot - top > 16 && k.w > 12) {
         g.fillStyle = T.label;
@@ -137,12 +142,14 @@ export function draw(g, W, H, v) {
 
   // hit line
   g.fillStyle = v.waiting ? '#f5b84f' : T.hitLine;
+  g.shadowColor = g.fillStyle; g.shadowBlur = 10;
   g.fillRect(0, rollH - 2, W, 3);
+  g.shadowBlur = 0;
 
   // keyboard
   const lit = (p) => {
     const pr = v.pressed.get(p);
-    if (pr === 'hit') return '#7ee2a8';
+    if (pr === 'hit') return '#7ef0c0';
     if (pr === 'miss') return '#ef6b73';
     if (pr === 'free') return '#c9cfdb';
     const h = v.active.get(p);
