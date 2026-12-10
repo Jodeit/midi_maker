@@ -17,9 +17,9 @@ let package = Package(
             name: "Undercover Keys",
             targets: ["AppModule"],
             bundleIdentifier: "io.github.jodeit.midimaker.practice",
-            appIcon: .asset("AppIcon"),
             displayVersion: "1.0",
             bundleVersion: "1",
+            appIcon: .asset("AppIcon"),
             supportedDeviceFamilies: [
                 .pad,
                 .phone
