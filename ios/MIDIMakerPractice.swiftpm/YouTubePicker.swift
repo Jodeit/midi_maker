@@ -5,10 +5,12 @@ import WebKit
 /// back to the caller and the sheet closes. Used when the tab page didn't give us any videos.
 struct YouTubePicker: View {
     let query: String
+    var title = "Tap the recording"
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
 
     private var start: URL {
+        if query.isEmpty { return URL(string: "https://m.youtube.com/")! }
         var c = URLComponents(string: "https://m.youtube.com/results")!
         c.queryItems = [URLQueryItem(name: "search_query", value: query)]
         return c.url!
@@ -21,7 +23,7 @@ struct YouTubePicker: View {
                 dismiss()
             }
             .ignoresSafeArea(edges: .bottom)
-            .navigationTitle("Tap the recording")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }

@@ -25,6 +25,16 @@ struct MakeMIDIView: View {
     @State private var library: [Song] = []
     @State private var ugLibrary: [UGTab] = []
     @State private var macStatus: Bool?  // nil while checking
+    @State private var searching = false
+
+    /// What's typed is a link (make MIDI from it) rather than words to search YouTube for.
+    private var isLink: Bool {
+        let t = link.trimmingCharacters(in: .whitespaces).lowercased()
+        return t.hasPrefix("http://") || t.hasPrefix("https://") || t.hasPrefix("www.") || t.hasPrefix("youtu.be/")
+            || t.hasPrefix("youtube.com/") || t.hasPrefix("m.youtube.com/") || t.hasPrefix("music.youtube.com/")
+    }
+
+    private func searchYouTube() { if !running { searching = true } }
 
     var body: some View {
         NavigationStack {
@@ -68,7 +78,7 @@ struct MakeMIDIView: View {
                 Section("Make a new one") {
                     Picker("From", selection: $source) {
                         Text("Song file").tag("file")
-                        Text("Link (via your Mac)").tag("link")
+                        Text("YouTube (via your Mac)").tag("link")
                     }
                     .pickerStyle(.segmented)
                     .disabled(running)
@@ -85,12 +95,36 @@ struct MakeMIDIView: View {
                     }
                 } else {
                     Section {
-                        TextField("Paste a song link", text: $link)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button(running ? "Working..." : "Make MIDI") { startLink() }
-                            .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || backend.isEmpty || running)
+                        HStack {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            TextField("Search YouTube or paste a link", text: $link)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .submitLabel(isLink ? .go : .search)
+                                .onSubmit { isLink ? startLink() : searchYouTube() }
+                            if !link.isEmpty {
+                                Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                    .buttonStyle(.borderless)
+                            }
+                            Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
+                                .buttonStyle(.borderless)
+                        }
+                        .disabled(running)
+                        if isLink {
+                            Button(running ? "Working..." : "Make MIDI") { startLink() }
+                                .disabled(backend.isEmpty || running)
+                        } else {
+                            Button(link.trimmingCharacters(in: .whitespaces).isEmpty ? "Search YouTube" : "Search YouTube for \u{201C}\(link.trimmingCharacters(in: .whitespaces))\u{201D}") { searchYouTube() }
+                                .disabled(backend.isEmpty || running)
+                        }
                     } footer: {
-                        Text("Your Mac does the work. It needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
+                        Text("Type a song name to search YouTube, then tap the video you want. Or paste a link. Your Mac does the work: it needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
+                    }
+                    .sheet(isPresented: $searching) {
+                        YouTubePicker(query: link.trimmingCharacters(in: .whitespaces), title: "Tap a video to make it a song") { picked in
+                            link = picked
+                            // the sheet is still closing; start once it's gone
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { startLink() }
+                        }
                     }
                     Section {
                         if backend.isEmpty {
@@ -191,8 +225,11 @@ struct MakeMIDIView: View {
     }
 
     private func startLink() {
+        guard !running, isLink else { return }
         running = true; result = nil; error = nil; report = ""; progress = 0; stage = "Sending the link to your Mac"
-        let url = link.trimmingCharacters(in: .whitespaces), base = backend, key = backendKey
+        var url = link.trimmingCharacters(in: .whitespaces)
+        if !url.lowercased().hasPrefix("http") { url = "https://" + url }
+        let base = backend, key = backendKey
         Task.detached(priority: .userInitiated) {
             let song = Song(midiURL: SongLibrary.url(for: MacBackend.fileName(for: url)))
             let r = await MacBackend.convert(link: url, backend: base, key: key, into: song) { s in Task { @MainActor in stage = s } }
