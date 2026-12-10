@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-3';
+export const PLAYER_VERSION = '2026.12.10-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -603,6 +603,14 @@ try {
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
 } catch {}
+// Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
+const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); applyControls(); };
+$('slower').onclick = () => setSpeed(+$('speed').value - 5);
+$('faster').onclick = () => setSpeed(+$('speed').value + 5);
+$('speedOut').onclick = () => setSpeed(100);
+// long press on the notes is the note editor, never the iOS menu
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.

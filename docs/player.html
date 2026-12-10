@@ -7,6 +7,9 @@
  :root{color-scheme:dark;--bg:#0d0f14;--panel:#171a22;--line:#2a2f3c;--text:#e6e8ee;--dim:#8a91a2;--accent:#4fc3f7}
  *{box-sizing:border-box}
  [hidden]{display:none!important}
+ /* no iOS text selection, magnifier or callout menu on long press: long press is the note editor */
+ html,body{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+ textarea,input[type=text],input[type=number]{-webkit-user-select:text;user-select:text}
  html,body{touch-action:manipulation;margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,sans-serif}
  body{display:flex;flex-direction:column;overscroll-behavior:none}
  header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -17,7 +20,16 @@
  button.on{background:#3b3466;border-color:#7a6ff0}
  #play{min-width:46px;background:var(--accent);color:#06222e;border-color:var(--accent);font-weight:700}
  label{color:var(--dim);display:flex;gap:5px;align-items:center}
- input[type=range]{accent-color:var(--accent)}
+ input[type=range]{accent-color:var(--accent);height:34px;touch-action:none}
+ /* bigger slider thumbs for fingers */
+ input[type=range]{-webkit-appearance:none;appearance:none;background:transparent}
+ input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--line)}
+ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-10px;border-radius:50%;background:var(--accent);border:2px solid var(--panel);box-shadow:0 1px 4px #0006}
+ input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
+ input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
+ .step{color:var(--dim)}
+ .step button{min-width:42px;padding:7px 0;font-size:16px}
+ #speedOut{min-width:58px;font-size:14px;font-variant-numeric:tabular-nums}
  #seek{flex:1;min-width:140px}
  .row2{width:100%;display:flex;gap:10px;align-items:center}
  #clock,#stats{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -92,7 +104,9 @@
   <label title="Which hand you play. The computer plays (or hides) the other one: see the gear">Hands <select id="hands">
     <option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select></label>
   <span id="backingGrp" hidden><button id="mixBtn" type="button" title="The song plays along with the notes: volume, mute and solo for each part (vocals, drums, bass, guitar, piano, other)">Mix</button></span>
-  <label title="Playback speed">Speed <input id="speed" type="range" min="25" max="150" step="5" value="100" style="width:96px"><span id="speedOut">100%</span></label>
+  <span class="grp step" title="Playback speed: tap − or +, tap the number for 100%">Speed
+    <button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" title="Back to 100%">100%</button><button id="faster" type="button" aria-label="Faster">+</button>
+    <input id="speed" type="range" min="25" max="150" step="5" value="100" hidden></span>
   <button id="gear" title="Practice settings">⚙︎</button>
   <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span><span id="ver" title="Player version (and the iPad app build) - changes with every update"></span></div>
   <!-- the hands as the engine sees them; set from Hands + "The other hand" -->
