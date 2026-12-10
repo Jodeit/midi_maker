@@ -127,7 +127,7 @@ struct MakeMIDIView: View {
                         NavigationLink("My Tabs (\(ugLibrary.count))") { UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong) }
                     }
                 } header: { Text("Ultimate Guitar") } footer: {
-                    Text("Open a song first, then find its tab and tap Use this tab. The chords line up with the recording, and Part in the player switches between Chords, Chords + fills and Full song.")
+                    Text("Tap a tab in My Tabs to make it a song with its chords and lyrics (your Mac does the work). Or browse, open any tab and tap Use this tab. Part in the player switches between Chords, Chords + fills and Full song.")
                 }
                 Section("Make a new one") {
                     Picker("From", selection: $source) {

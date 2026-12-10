@@ -1,6 +1,6 @@
 // Runs inside Ultimate Guitar pages in the iPad app's UG browser (UltimateGuitarView.swift fetches this file from
 // the player's site, so fixes reach the app without reinstalling it; the app keeps a built-in copy as a fallback).
-// Defines window.__ugReader = { tab(), library() }; each returns a JSON string.
+// Defines window.__ugReader = { tab(), status(), meta(), videos(), library(), debug() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
     // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
@@ -15,12 +15,51 @@ window.__ugReader = (() => {
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
-    version: 3,
-    /** The open tab's chord data: an Official tab's timed JSON (captured as the page loaded), else the page's store. */
+    version: 4,
+    /**
+     * The open tab's data, as one JSON bundle for the player (docs/player/import-ug.js readUG):
+     * { kind: 'ug-bundle', proMeta (an Official tab's timed JSON, captured as the page loaded, or null),
+     *   page: { tab, tab_view } (the page's own data, trimmed to what the player reads), url }.
+     */
     tab() {
-      if (window.__ugProMeta) return window.__ugProMeta;
+      let pro = null;
+      try { pro = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
       const d = store();
-      return d ? JSON.stringify(d) : '';
+      const data = dig(d, ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      if (!pro && !data.tab && !tv.wiki_tab) return '';
+      const page = { tab: data.tab || null, tab_view: { meta: tv.meta || null, wiki_tab: tv.wiki_tab || null,
+        lyrics_lines: tv.lyrics_lines || null, strummings: tv.strummings || null } };
+      return JSON.stringify({ kind: 'ug-bundle', proMeta: pro, page, url: location.href });
+    },
+    /**
+     * What the open tab has so far (the app waits on this before reading it):
+     * { official, proMeta, wiki, chords (count), lyrics (timed lines), ready }.
+     */
+    status() {
+      let pro = null;
+      try { pro = window.__ugProMeta ? JSON.parse(window.__ugProMeta) : null; } catch (e) {}
+      const data = dig(store(), ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      const type = String((data.tab || {}).type || '');
+      const content = String((pro && pro.lyrics) || (tv.wiki_tab && tv.wiki_tab.content) || '');
+      const chords = (content.match(/\[ch[\]\s]/g) || []).length;
+      const syl = (content.match(/\[syllable/g) || []).length;
+      const lines = ((tv.lyrics_lines || {}).lyrics || []).length;
+      return JSON.stringify({ official: /official/i.test(type), type, proMeta: !!pro, wiki: !!(tv.wiki_tab && tv.wiki_tab.content),
+        chords, syllables: syl, lines, ready: chords > 0 });
+    },
+    /** For finding out why a tab reads wrong: what the page asked UG's servers for, and what it shows. */
+    debug() {
+      const data = dig(store(), ['store', 'page', 'data']) || {};
+      const tv = data.tab_view || {};
+      const res = (performance.getEntriesByType ? performance.getEntriesByType('resource') : [])
+        .map((r) => r.name).filter((u) => /ultimate-guitar\.com\/(?!static)/.test(u)).slice(0, 80);
+      return JSON.stringify({ url: location.href, ua: navigator.userAgent, platform: navigator.platform,
+        captured: window.__ugApi || [], resources: res, storeKeys: Object.keys(data), tabViewKeys: Object.keys(tv),
+        tab: data.tab || null, meta: tv.meta || null, lyricsLines: tv.lyrics_lines || null,
+        wikiTab: tv.wiki_tab ? Object.keys(tv.wiki_tab) : null, xtz: data.xtz_player_mode, best_pro_tab_url: data.best_pro_tab_url,
+        text: (document.body && document.body.innerText || '').slice(0, 6000) });
     },
     /** { title, artist } of the open tab. */
     meta() {

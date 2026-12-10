@@ -7,6 +7,10 @@ struct UGPicked: Identifiable {
     var title: String
     var artist: String
     var videos: [Video]
+    /// What the tab brought: chord names (timed or not) and lyrics. nil from an older reader.
+    var status: UGStatus? = nil
+    /// The tab's page, so My Tabs can tell which tabs have songs.
+    var url = ""
 
     struct Video: Decodable, Hashable, Identifiable { var id: String; var title: String; var thumb: String; var plain: Bool }
     struct Read: Decodable {
@@ -14,6 +18,17 @@ struct UGPicked: Identifiable {
         var tab: String
         var meta: Meta
         var videos: [Video]
+        var status: UGStatus?
+    }
+
+    /// One line on what the song will get from this tab.
+    var found: String? {
+        guard let s = status else { return nil }
+        let chords = s.chords > 0
+            ? (s.syllables > 0 ? "Chords timed to the recording" : "\(s.chords) chords, lined up with the recording")
+            : "No chord names on this page, so the chords will come from the recording"
+        let lyrics = s.syllables > 0 ? "lyrics that light up word by word" : s.lines > 0 ? "timed lyrics" : s.chords > 0 ? "lyrics from the tab" : "no lyrics"
+        return chords + ", " + lyrics + "."
     }
 }
 
@@ -74,6 +89,7 @@ struct UseTabSheet: View {
                     VStack(alignment: .leading) {
                         Text(picked.title.isEmpty ? "This tab" : picked.title).font(.headline)
                         if !picked.artist.isEmpty { Text(picked.artist).foregroundStyle(.secondary) }
+                        if let f = picked.found { Text(f).font(.footnote).foregroundStyle(.secondary).padding(.top, 2) }
                     }
                 }
                 Section {
@@ -107,7 +123,7 @@ struct UseTabSheet: View {
                 }
                 Section {
                     Toggle("Skip the video's intro", isOn: $trimIntro).disabled(running)
-                    Button(running ? "Working…" : "Make the song from this video") { make() }
+                    Button(running ? "Working…" : "Make this song") { make() }
                         .disabled((pasted.contains("http") ? false : video.isEmpty) || backend.isEmpty || running)
                     if backend.isEmpty {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
@@ -144,7 +160,7 @@ struct UseTabSheet: View {
             }
             .interactiveDismissDisabled(running)
             .sheet(item: $preview) { v in
-                YTPreviewSheet(video: v, action: "Make the song from this video") { video = v.id; pasted = ""; make() }
+                YTPreviewSheet(video: v, action: "Make this song") { video = v.id; pasted = ""; make() }
             }
         }
     }

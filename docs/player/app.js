@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-8';
+export const PLAYER_VERSION = '2026.12.10-9';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -340,6 +340,11 @@ function openChordDialog(text, ug = null) {
 function openUG(data) {
   const ug = ugSheet(data);
   if (!ug) throw new Error('That page has no chords the player can read.');
+  if (!ug.chordCount) {
+    // an Official tab whose chord names didn't come with the page: its lyrics still go with a song
+    if (song) { const r = setSheet(data); say(`Lyrics from the tab, chords heard in the recording (${r.chords}).`); return { title: ug.meta.title, chords: r.chords, timed: false }; }
+    throw new Error('This tab came without chord names. Make a song from it (Songs → My Tabs) to get the chords from the recording.');
+  }
   openChordDialog(null, ug);
   return { title: ug.meta.title, chords: ug.timed?.length || ug.chordCount, timed: !!ug.timed };
 }
@@ -355,6 +360,15 @@ function makeLayer(text, ug, opts) {
   const beats = song.beats || [];
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
   let timed, lyrics, shift;
+  if (ug && !ug.chordCount) {
+    // no chord names in the tab (an Official tab read without its timed chords): the chords heard in the
+    // recording, with the tab's lyrics (timed on the tab's own video, less any intro the Mac cut)
+    const heard = heardLayer(opts);
+    if (!heard && !ug.lyrics) throw new Error('No chords found in the tab or the recording.');
+    const cut = song.trimmed || 0;
+    const ly = ug.lyrics && ug.lyrics.map((l) => ({ ...l, t: l.t - cut }));
+    return { ...(heard || { notes: [], chords: [] }), lyrics: ly, heard: !!heard };
+  }
   if (ug?.timed) {
     shift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : ug.meta.capo || 0);
     // a tab is timed to the whole video; the Mac may have cut the video's lead-in from this song

@@ -86,3 +86,26 @@ import { detectChords, rephase } from '../docs/player/detect.js';
   assert.ok(g.bars.every((b) => Math.abs(((b.t - 1) / 2) - Math.round((b.t - 1) / 2)) < 1e-9), 'bars on chord changes');
 }
 console.log('detect tests passed');
+
+// The iPad app's bundle (ug-reader.js v4): pro/meta when the page loaded it, plus the page's own data. An Official
+// tab read without its pro/meta still has the page's timed lines (tab_view.lyrics_lines, seconds on its video).
+{
+  const page = { tab: { song_name: 'Test Song', artist_name: 'Nobody', type: 'Official' },
+    tab_view: { meta: { capo: 0 }, wiki_tab: { revision_id: 1 }, lyrics_lines: { youtube_id: 'abcdefghijk',
+      lyrics: [['Walking down the road', '3.2', '6.0'], ['Nothing here but me', '7.1', '10.0'], ['', '11', '12']] } } };
+  const only = ugSheet(JSON.stringify({ kind: 'ug-bundle', proMeta: null, page }));
+  assert.equal(only.chordCount, 0, 'no chord names');
+  assert.equal(only.timed, null);
+  assert.equal(only.meta.youtubeId, 'abcdefghijk');
+  assert.deepEqual(only.lyrics.map((l) => [l.t, l.text]), [[3.2, 'Walking down the road'], [7.1, 'Nothing here but me']]);
+  // stored with the song (its meta) and read again: same lines
+  assert.equal(ugSheet(only.meta).lyrics.length, 2);
+  const both = ugSheet(JSON.stringify({ kind: 'ug-bundle', proMeta: meta, page }));
+  assert.ok(both.timed.length >= 8 && both.chordCount > 0, 'pro/meta wins when there');
+  assert.equal(both.lyrics[0].parts.length, 4, 'syllable-timed karaoke lines');
+  assert.equal(both.meta.youtubeId, 'abcdefghijk');
+  // an ordinary Chords tab in a bundle
+  const wiki = { tab: { song_name: 'X', artist_name: 'Y' }, tab_view: { meta: {}, wiki_tab: { content: '[ch]G[/ch] [ch]C[/ch]\nla la' } } };
+  assert.equal(ugSheet(JSON.stringify({ kind: 'ug-bundle', proMeta: null, page: wiki })).chordCount, 1);
+}
+console.log('bundle tests passed');
