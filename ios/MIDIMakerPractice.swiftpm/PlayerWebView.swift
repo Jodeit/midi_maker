@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.09-3"
+let appBuild = "2026.12.10-1"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL

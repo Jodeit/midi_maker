@@ -89,14 +89,14 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   assert.equal(mix[0], expect(DEFAULT_MIX));
   // muting re-mixes into a new track; solo leaves one part
   const before = m.src;
-  m.setMuted('drums', true);
+  await m.setMuted('drums', true);
   assert.notEqual(m.src, before); assert.ok(!m.playing.includes('drums'));
-  m.solo('vocals'); assert.deepEqual(m.playing, ['vocals']);
-  m.solo('vocals'); assert.ok(m.playing.length > 1, 'solo again undoes');
+  await m.solo('vocals'); assert.deepEqual(m.playing, ['vocals']);
+  await m.solo('vocals'); assert.ok(m.playing.length > 1, 'solo again undoes');
   // all muted: nothing plays
-  for (const p of m.rows) m.setMuted(p, true);
+  for (const p of m.rows) await m.setMuted(p, true);
   assert.ok(!m.active);
-  m.reset(); assert.ok(m.active); assert.deepEqual(m.playing, ['vocals', 'drums', 'bass', 'guitar', 'other']);
+  await m.reset(); assert.ok(m.active); assert.deepEqual(m.playing, ['vocals', 'drums', 'bass', 'guitar', 'other']);
   // the single element follows the notes as before
   const e = { playing: true, waiting: false, time: 3, speed: 0.5 };
   m.follow(e);
@@ -119,5 +119,45 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   assert.equal(o.choice, 'mix', 'the mixer is the default');
   assert.deepEqual(o.rows, ['song']); assert.equal(o.src, 'https://x/s');
   o.setMuted('song', true); assert.ok(!o.active, 'muted = off');
+}
+// a fader move while playing: the new mix loads into the spare element and takes over without a gap
+{
+  const { mixParts, mixPartsAsync } = await import('../docs/player/backing.js');
+  const parts = { a: new Int16Array(600000).fill(1000), b: new Int16Array(300000).fill(-500) };
+  assert.deepEqual(await mixPartsAsync(parts, { a: 1, b: 0.5 }), mixParts(parts, { a: 1, b: 0.5 }), 'sliced mix = plain mix');
+  let n = 0;
+  globalThis.URL.createObjectURL = () => 'blob:m' + (++n);
+  const m = new Backing({ decode: async () => new Int16Array(10).fill(100), remixDelay: 0 });
+  await m.set({ vocals: 'https://x/vocals', drums: 'https://x/drums', bass: 'https://x/bass' });
+  const e = { playing: true, waiting: false, time: 10, speed: 1 };
+  m.follow(e); m.starting = false;
+  const first = m.el; first.readyState = 4; first.currentTime = 10;
+  const oldSrc = m.src;
+  await m.setLevel('drums', 0.3);
+  assert.equal(m.el, first, 'old mix keeps playing');
+  assert.ok(!first.paused);
+  assert.ok(m.pending && m.spare.src === m.src && m.src !== oldSrc, 'new mix loading in the spare');
+  m.spare.readyState = 1; m.follow(e);
+  assert.ok(Math.abs(m.spare.currentTime - 10.4) < 1e-9, 'spare seeks a little ahead');
+  m.spare.readyState = 4; m.follow(e);
+  assert.ok(m.spare.paused, 'waits for the old one to get there');
+  first.currentTime = 10.4; e.time = 10.4; m.follow(e);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.notEqual(m.el, first, 'spare took over'); assert.ok(first.paused); assert.ok(!m.el.paused);
+  assert.equal(m.pending, null);
+  // paused: a plain swap
+  e.playing = false; m.follow(e);
+  await m.setLevel('drums', 0.5);
+  assert.equal(m.pending, null); assert.equal(m.el.src, m.src);
+}
+
+// the note clock ignores tiny audio jitter and never lurches
+{
+  const b2 = new Backing(); await b2.set({ vocals: 'https://x/v' }); b2.select('vocals');
+  const e = { playing: true, waiting: false, time: 2, speed: 1 };
+  b2.el.paused = false; b2.el.currentTime = 2.005;
+  assert.equal(b2.clock(e, 0.016), 0.016, 'within 15 ms: no pull');
+  b2.el.currentTime = 2.25;
+  assert.ok(b2.clock(e, 0.016) <= 0.024 + 1e-9, 'at most half a frame faster');
 }
 console.log('player-backing ok');

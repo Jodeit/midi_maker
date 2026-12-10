@@ -36,13 +36,37 @@ export function wav(samples, rate = RATE) {
 export function mixParts(parts, levels) {
   const names = Object.keys(parts).filter((n) => levels[n] > 0);
   const len = Math.max(0, ...names.map((n) => parts[n].length));
-  const out = new Int16Array(len);
-  for (let i = 0; i < len; i++) {
-    let s = 0;
-    for (const n of names) { const x = parts[n]; if (i < x.length) s += x[i] * levels[n]; }
-    out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+  const acc = new Float32Array(len);
+  for (let i = 0; i < len; i += CHUNK) mixChunk(parts, names, levels, acc, i, Math.min(len, i + CHUNK));
+  return clip(acc);
+}
+
+const CHUNK = 1 << 18; // samples mixed per slice (about 8 s of audio), so a re-mix never blocks a frame for long
+
+function mixChunk(parts, names, levels, acc, a, b) {
+  for (const n of names) {
+    const x = parts[n], g = levels[n], e = Math.min(b, x.length);
+    for (let i = a; i < e; i++) acc[i] += x[i] * g;
   }
+}
+
+function clip(acc) {
+  const out = new Int16Array(acc.length);
+  for (let i = 0; i < acc.length; i++) { const s = acc[i]; out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s; }
   return out;
+}
+
+/** mixParts in slices, yielding to the page between them (the notes keep moving while it mixes). */
+export async function mixPartsAsync(parts, levels, cancelled = () => false) {
+  const names = Object.keys(parts).filter((n) => levels[n] > 0);
+  const len = Math.max(0, ...names.map((n) => parts[n].length));
+  const acc = new Float32Array(len);
+  for (let i = 0; i < len; i += CHUNK) {
+    mixChunk(parts, names, levels, acc, i, Math.min(len, i + CHUNK));
+    await new Promise((r) => setTimeout(r, 0));
+    if (cancelled()) return null;
+  }
+  return clip(acc);
 }
 
 /** A compressed track (URL) -> mono 16-bit samples at RATE, through Web Audio. */
@@ -75,13 +99,25 @@ export class Backing {
     this.parts = null;        // decoded parts, once ready
     this.src = null;          // what the element plays: a mix (blob URL) or a track's URL
     this.status = '';         // '' | 'decoding' | 'mixing' (for the Mix button)
-    this.el = new Audio();
-    this.el.preload = 'auto';
-    this.el.preservesPitch = this.el.webkitPreservesPitch = this.el.mozPreservesPitch = true;
+    // Two elements: `el` plays, and a new mix loads into `spare` while `el` keeps going. Once the spare
+    // has buffered, it starts at the same spot and takes over, so a fader move doesn't leave a gap.
+    this.el = this.makeElement();
+    this.spare = this.makeElement();
+    this.pending = null;      // { url, target, since, started } while the spare gets ready
     this.starting = false;    // play() asked, audio not moving yet: hold the notes
     this.startAt = 0;
+    this.lastCT = -1; this.lastCTWall = 0;
     this.onchange = () => {};
-    this.el.addEventListener('error', () => {
+    this.mixing = null;       // promise of the re-mix in progress
+  }
+
+  makeElement() {
+    const el = new Audio();
+    el.preload = 'auto';
+    el.preservesPitch = el.webkitPreservesPitch = el.mozPreservesPitch = true;
+    el.addEventListener('error', () => {
+      if (el !== this.el && !(this.pending && el === this.spare)) return;
+      if (this.pending && el === this.spare) { this.pending = null; return; } // keep playing the old mix
       // a track that can't load (e.g. the server restarted and dropped the job) leaves the list
       const bad = Object.keys(this.urls).find((k) => this.urls[k] === this.src);
       if (!bad) return;
@@ -91,6 +127,7 @@ export class Backing {
       this.update(true);
       this.onchange();
     });
+    return el;
   }
 
   get tracks() { return Object.keys(this.urls); }
@@ -141,15 +178,15 @@ export class Backing {
     }
     this.parts = parts;
     this.status = '';
-    this.update(true);
+    await this.update(true);
     this.onchange();
   }
 
   clear() {
     this.gen = (this.gen || 0) + 1;
     clearTimeout(this.remixTimer);
-    this.el.pause();
-    this.el.removeAttribute('src');
+    this.pending = null;
+    for (const el of [this.el, this.spare]) { el.pause(); el.removeAttribute('src'); }
     for (const u of Object.values(this.urls)) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
     if (this.mixURL) URL.revokeObjectURL(this.mixURL);
     this.urls = {}; this.parts = null; this.src = null; this.mixURL = null; this.status = '';
@@ -165,20 +202,23 @@ export class Backing {
   }
 
   /** Mixer: a part's level (0..1) and mute. Re-mixes a moment later. */
-  setLevel(part, v) { this.levels[part] = Math.max(0, Math.min(1, +v)); this.update(); }
-  setMuted(part, m) { this.muted[part] = !!m; this.update(); }
+  setLevel(part, v) { this.levels[part] = Math.max(0, Math.min(1, +v)); return this.update(); }
+  setMuted(part, m) { this.muted[part] = !!m; return this.update(); }
   /** Only this part sounds (again to undo). */
   solo(part) {
     const others = this.rows.filter((p) => p !== part);
     const soloed = !this.muted[part] && others.every((p) => this.muted[p]);
     for (const p of others) this.muted[p] = !soloed;
     this.muted[part] = false;
-    this.update();
+    return this.update();
   }
-  reset() { this.levels = { ...DEFAULT_MIX }; this.muted = {}; this.update(); }
+  reset() { this.levels = { ...DEFAULT_MIX }; this.muted = {}; return this.update(); }
 
   set volume(v) { this.master = Math.max(0, Math.min(1, v)); this.applyGain(); }
-  applyGain() { if (this.gain) this.gain.gain.value = this.master; else this.el.volume = this.master; }
+  applyGain() {
+    if (this.gain) this.gain.gain.value = this.master;
+    else for (const el of [this.el, this.spare]) el.volume = this.master;
+  }
 
   /** Pick what the element should play: the mix (re-made after `remixDelay`, or now), a single track, or nothing. */
   update(now = false) {
@@ -187,33 +227,92 @@ export class Backing {
     let want = null;
     if (on.length && this.choice === 'mix' && this.canMix) {
       if (this.parts) {
-        if (now || !this.remixDelay) return this.remix();
         this.status = 'mixing';
-        this.remixTimer = setTimeout(() => { this.remix(); this.onchange(); }, this.remixDelay);
-        return;
+        if (now || !this.remixDelay) return this.remix();
+        this.remixTimer = setTimeout(() => { this.remix().then(() => this.onchange()); }, this.remixDelay);
+        return Promise.resolve();
       }
       want = this.urls.song || null; // parts still decoding: the whole recording meanwhile
     } else if (on.length) want = this.urls[on[0]];
+    this.mixGen = (this.mixGen || 0) + 1; // drop a re-mix in progress
+    this.status = this.status === 'mixing' ? '' : this.status;
     this.swap(want);
+    return Promise.resolve();
   }
 
   remix() {
+    const gen = this.mixGen = (this.mixGen || 0) + 1;
     const on = new Set(this.playing);
     const levels = Object.fromEntries(Object.keys(this.parts).map((p) => [p, on.has(p) ? this.levels[p] ?? 1 : 0]));
-    const old = this.mixURL;
-    this.mixURL = on.size ? URL.createObjectURL(wav(mixParts(this.parts, levels))) : null;
-    this.status = '';
-    this.swap(this.mixURL);
-    if (old) setTimeout(() => URL.revokeObjectURL(old), 5000);
+    const songGen = this.gen;
+    const stale = () => gen !== this.mixGen || songGen !== this.gen;
+    this.mixing = (async () => {
+      const samples = on.size ? await mixPartsAsync(this.parts, levels, stale) : null;
+      if (stale()) return;
+      const old = this.mixURL;
+      this.mixURL = samples ? URL.createObjectURL(wav(samples)) : null;
+      this.status = '';
+      this.swap(this.mixURL, true);
+      if (old) setTimeout(() => URL.revokeObjectURL(old), 10000);
+    })();
+    return this.mixing;
   }
 
-  /** Point the element at another source. follow() starts it at the notes' time on the next frame. */
-  swap(url) {
-    if (url === this.src) return;
-    this.el.pause();
+  /**
+   * Point the audio at another source. follow() starts it at the notes' time on the next frame.
+   * seamless: if audio is playing, load the new source into the spare element and hand over once it's ready.
+   */
+  swap(url, seamless = false) {
+    if (url === this.src) { this.pending = null; return; }
     this.src = url;
+    if (seamless && url && !this.el.paused && !this.starting && this.el.readyState >= 2) {
+      this.spare.pause();
+      this.spare.src = url;
+      this.spare.playbackRate = this.el.playbackRate;
+      this.pending = { url, target: null, since: performance.now(), started: false };
+      return;
+    }
+    this.pending = null;
+    this.el.pause();
     if (url) this.el.src = url; else this.el.removeAttribute('src');
     this.starting = false;
+  }
+
+  /** The spare is ready: it becomes the playing element. */
+  promote() {
+    const old = this.el;
+    this.el = this.spare; this.spare = old;
+    old.pause();
+    old.removeAttribute('src');
+    this.pending = null;
+    this.lastCT = -1;
+  }
+
+  /** Keep the hand-over going (from follow). Returns true while the old element should keep the clock. */
+  handOver(engine) {
+    const p = this.pending, sp = this.spare;
+    if (!p) return false;
+    if (!this.want || performance.now() - p.since > 4000) { // stopped, or the spare is too slow: swap the plain way
+      const url = p.url; this.pending = null; this.src = null; this.swap(url); return false;
+    }
+    if (p.started) return true;
+    if (p.target === null) {
+      if (sp.readyState < 1) return true;
+      // aim a little ahead so the seek and buffering finish before the old element gets there
+      p.target = Math.max(0, this.el.currentTime + 0.4 * this.el.playbackRate);
+      try { sp.currentTime = p.target; } catch {}
+      return true;
+    }
+    if (sp.seeking || sp.readyState < 3 && performance.now() - p.since < 2500) return true;
+    if (this.el.currentTime < p.target - 0.02) return true;
+    if (this.el.currentTime > p.target + 0.3) { p.target = null; return true; } // overshot: aim again
+    p.started = true;
+    sp.playbackRate = this.el.playbackRate;
+    const go = sp.play();
+    const done = () => { if (this.pending === p && p.started) this.promote(); };
+    if (go && go.then) go.then(done, () => { if (this.pending === p) { this.pending = null; this.src = null; this.swap(p.url); } });
+    else done();
+    return true;
   }
 
   /** Call from a tap or click: Safari only lets audio start that way the first time. */
@@ -221,8 +320,11 @@ export class Backing {
     const ctx = this.context();
     if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
     if (this.unlocked || !this.active) return;
-    const p = this.el.play();
-    if (p) p.then(() => { if (!this.want) this.el.pause(); }).catch(() => {});
+    for (const el of [this.el, this.spare]) {
+      if (!el.src && el !== this.el) continue;
+      const p = el.play();
+      if (p) p.then(() => { if (!this.want || el !== this.el) el.pause(); }).catch(() => {});
+    }
     this.unlocked = true;
   }
 
@@ -234,7 +336,8 @@ export class Backing {
       this.ctx = AC ? new AC() : null;
       if (this.ctx) {
         this.gain = this.ctx.createGain();
-        this.ctx.createMediaElementSource(this.el).connect(this.gain).connect(this.ctx.destination);
+        this.gain.connect(this.ctx.destination);
+        for (const el of [this.el, this.spare]) this.ctx.createMediaElementSource(el).connect(this.gain);
         this.applyGain();
       }
     } catch { this.ctx = null; this.gain = null; }
@@ -242,29 +345,46 @@ export class Backing {
   }
 
   /**
+   * Where the audio is now. Safari's currentTime moves in small steps, so between steps it's carried forward
+   * by the wall clock; that keeps the notes from shuddering when they're pulled toward it.
+   */
+  audioTime() {
+    const now = performance.now(), ct = this.el.currentTime;
+    if (ct !== this.lastCT) { this.lastCT = ct; this.lastCTWall = now; return ct; }
+    if (this.el.paused) return ct;
+    return ct + Math.min(0.25, (now - this.lastCTWall) / 1000) * this.el.playbackRate;
+  }
+
+  /**
    * Before engine.tick: the wall-clock seconds the notes should move this frame.
    * dt unchanged when no backing is playing; 0 while the audio is starting; otherwise dt plus
-   * a small pull toward the audio's position.
+   * a gentle pull toward the audio's position (none within 15 ms, and never more than half a frame).
    */
   clock(engine, dt) {
     if (!this.active || this.el.paused) return dt;
     if (this.starting) {
       // hold the notes until the audio moves (give up after 1.5 s, e.g. still buffering)
-      if (this.el.currentTime > this.startAt + 0.01 || performance.now() - this.startWall > 1500) this.starting = false;
+      if (this.el.currentTime > this.startAt + 0.01 || performance.now() - this.startWall > 1500) { this.starting = false; this.lastCT = -1; }
       else return 0;
     }
-    const err = this.el.currentTime - engine.time;
+    const err = this.audioTime() - engine.time;
     if (Math.abs(err) > 0.3) return dt;   // a jump: follow() re-seeks the audio
-    return Math.max(0, dt + (err * 0.2) / engine.speed);
+    if (Math.abs(err) < 0.015) return dt;
+    const pull = (err * 0.15) / engine.speed;
+    return Math.max(dt * 0.5, Math.min(dt * 1.5, dt + pull));
   }
 
   /** After engine.tick: start, stop or re-seek the audio to match the notes. */
   follow(engine) {
-    if (!this.active) { if (!this.el.paused) this.el.pause(); this.starting = false; return; }
+    if (!this.active) { if (!this.el.paused) this.el.pause(); this.starting = false; this.pending = null; return; }
     const dur = this.el.duration || Infinity;
     this.want = engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
     const rate = Math.max(0.25, Math.min(4, engine.speed));
     if (this.el.playbackRate !== rate) this.el.playbackRate = rate;
+    if (this.handOver(engine)) {
+      if (Math.abs(this.el.currentTime - engine.time) > 0.3) { this.pending = null; const u = this.src; this.src = null; this.swap(u); }
+      return;
+    }
     if (!this.want) {
       if (!this.el.paused) this.el.pause();
       this.starting = false;
@@ -280,9 +400,10 @@ export class Backing {
     this.startAt = t;
     this.startWall = performance.now();
     this.starting = true;
+    this.lastCT = -1;
     const p = this.el.play();
     if (p) p.catch((e) => { this.starting = false; if (e.name === 'NotAllowedError') this.unlocked = false; });
   }
 
-  stop() { this.el.pause(); this.starting = false; }
+  stop() { this.el.pause(); this.spare.pause(); this.pending = null; this.starting = false; }
 }

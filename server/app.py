@@ -112,6 +112,9 @@ def work(jid, url, arrange=None, trim=True):
         finally:
             for p in (JOBS_DIR / jid).glob("*.wav"):
                 p.unlink(missing_ok=True)
+            if job["status"] == "error":
+                shutil.rmtree(JOBS_DIR / jid, ignore_errors=True)
+            prune_jobs()
 
 
 def check_url(url):
@@ -232,9 +235,39 @@ def audio(jid, track):
     return send_file(path, mimetype="audio/mp4", conditional=True)
 
 
+KEEP_JOBS = int(os.environ.get("MIDI_MAKER_KEEP_JOBS", 30))
+
+
+def restore_jobs(keep=KEEP_JOBS):
+    """On start: finished songs from before a restart stay available (the iPad app may still be fetching their
+    audio); unfinished ones are removed, and only the newest `keep` are kept."""
+    JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    done = []
+    for d in JOBS_DIR.iterdir():
+        if d.is_dir() and JOB_ID.match(d.name) and (d / "output.mid").is_file():
+            done.append(d)
+        elif d.is_dir():
+            shutil.rmtree(d, ignore_errors=True)
+    done.sort(key=lambda d: (d / "output.mid").stat().st_mtime, reverse=True)
+    for d in done[keep:]:
+        shutil.rmtree(d, ignore_errors=True)
+    for d in done[:keep]:
+        for w in d.glob("*.wav"):
+            w.unlink(missing_ok=True)
+        JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid")}
+
+
+def prune_jobs(keep=KEEP_JOBS):
+    """Keep the newest `keep` finished songs on disk."""
+    done = [j for j, v in JOBS.items() if v.get("status") == "done"]
+    done.sort(key=lambda j: os.path.getmtime(JOBS[j]["file"]) if os.path.exists(JOBS[j]["file"]) else 0, reverse=True)
+    for j in done[keep:]:
+        JOBS.pop(j, None)
+        shutil.rmtree(JOBS_DIR / j, ignore_errors=True)
+
+
 if __name__ == "__main__":
-    shutil.rmtree(JOBS_DIR, ignore_errors=True)
-    JOBS_DIR.mkdir(parents=True)
+    restore_jobs()
     if os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and not os.environ.get("MIDI_MAKER_KEY"):
         raise SystemExit("Set MIDI_MAKER_KEY on the Lambda function")
     port = int(os.environ.get("PORT", 8000))
