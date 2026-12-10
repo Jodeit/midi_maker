@@ -1,4 +1,4 @@
-# Cover Keys (iPad app, formerly MIDI Maker Practice)
+# Undercover Keys (iPad app, formerly MIDI Maker Practice)
 
 A small native app around the web practice player (`docs/player.html`). It exists for one reason:
 Safari on iPad has no Web MIDI, so a MIDI keyboard can't reach the web page. The app gives the page
