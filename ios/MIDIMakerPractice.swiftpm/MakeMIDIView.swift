@@ -90,7 +90,7 @@ struct MakeMIDIView: View {
                         Button(running ? "Working..." : "Make MIDI") { startLink() }
                             .disabled(link.trimmingCharacters(in: .whitespaces).isEmpty || backend.isEmpty || running)
                     } footer: {
-                        Text("Your Mac does the work. It needs to be on, with Tailscale running.")
+                        Text("Your Mac does the work. It needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
                     }
                     Section {
                         if backend.isEmpty {
@@ -115,7 +115,7 @@ struct MakeMIDIView: View {
                         }
                     } header: { Text("Your Mac") } footer: {
                         if macStatus == false {
-                            Text("Check that your Mac is on and awake, and that Tailscale is on on both the Mac and this iPad.")
+                            Text("Check that your Mac is on and awake, and on the same Wi-Fi as this iPad (or that Tailscale is on on both).")
                         } else if backend.isEmpty {
                             Text("One time only: on your Mac run ./mac-service.sh install, copy the link it prints, then tap Paste setup link.")
                         }
@@ -136,7 +136,7 @@ struct MakeMIDIView: View {
                         Button("Practice it now") { onOpen(result); dismiss() }
                         ShareLink(item: result.midiURL) { Label("Save or share the MIDI file", systemImage: "square.and.arrow.up") }
                     } header: { Text("Done") } footer: {
-                        if !result.backing.isEmpty { Text("Pick Vocals, Band or Song next to Backing in the player to hear it along with the notes.") }
+                        if !result.backing.isEmpty { Text("The song plays along with the notes. Tap Mix in the player for the volume of each part.") }
                     }
                 }
                 if !report.isEmpty {

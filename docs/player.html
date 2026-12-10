@@ -9,7 +9,7 @@
  [hidden]{display:none!important}
  html,body{touch-action:manipulation;margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,sans-serif}
  body{display:flex;flex-direction:column;overscroll-behavior:none}
- header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+ header{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
  h1{font-size:15px;margin:0;font-weight:600;max-width:32ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .grp{display:flex;gap:6px;align-items:center}
  button,select,.btn{font:inherit;color:var(--text);background:#232836;border:1px solid var(--line);border-radius:8px;padding:7px 11px;cursor:pointer}
@@ -41,9 +41,17 @@
  #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
    background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
  #lyric[hidden],#lyric:empty{display:none}
- #mixer{position:absolute;top:60px;right:10px;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005}
- #mixer .mixhead{display:flex;align-items:center;gap:6px;margin-bottom:6px}
- #mixer .mixhead b{flex:1}
+ .pop{position:absolute;top:60px;right:10px;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
+ #opts{display:flex;flex-direction:column;gap:9px;min-width:280px;padding:8px 14px 14px}
+ #opts[hidden]{display:none}
+ #opts .mixhead,#mixer .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
+ #opts .mixhead b,#mixer .mixhead b{flex:1;font-size:15px}
+ #opts h3{margin:6px 0 0;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600}
+ #opts label{color:var(--text)}
+ #opts input[type=range]{flex:1}
+ #opts .acts.left{justify-content:flex-start}
+ #appSettings{margin-top:6px}
+ #mixer .mixrow.master{grid-template-columns:4.5em 1fr;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:3px}
  #mixer .mixrow{display:grid;grid-template-columns:4.5em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
  #mixer .mixrow button{padding:3px 0;font-size:12px}
  #mixer .mixrow button.on{background:#c0392b;color:#fff;border-color:#c0392b}
@@ -66,49 +74,30 @@
  .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
  #chordInfo{color:var(--dim);margin-right:auto;align-self:center}
  @media (max-width:700px){h1{max-width:100%;width:100%}}
- /* in the iPad app: the title opens Songs, and a gear (top right) opens the app's settings, keeping the keyboard clear */
- header{position:relative}
- body.app header{padding-right:56px}
+ /* in the iPad app: the title opens Songs; the gear (top right) opens practice settings, with App settings at the bottom */
  body.app h1{cursor:pointer}
  body.app h1::after{content:" ▾";color:var(--dim)}
  #ver{color:var(--dim);font-size:11px;white-space:nowrap;opacity:.8}
- #appGear{position:absolute;top:8px;right:10px;padding:6px 10px;font-size:16px}
+ #gear{margin-left:auto;padding:6px 10px;font-size:16px}
+ #gear.on{background:#3b3466;border-color:#7a6ff0}
 </style></head><body>
 <header>
   <h1 id="title" title="Songs">Practice</h1>
-  <button id="appGear" title="Settings" hidden>⚙︎</button>
-  <div class="grp">
-    <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
-    <button id="chordsBtn" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Chords</button>
-    <a class="btn" href="./" style="text-decoration:none">Make MIDI</a>
-  </div>
   <div class="grp">
     <button id="restart" title="Back to start (or loop start)">⏮</button>
     <button id="play" title="Play / pause (Space)">▶</button>
     <button id="loop" title="Press at the loop start, again at the end, again to clear (L)">Loop</button>
   </div>
-  <div class="grp">
-    <label id="partGrp" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden>Part <select id="part"></select></label>
-    <label><span class="rh">Right</span><select id="rh"><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select></label>
-    <label><span class="lh">Left</span><select id="lh"><option value="you">I play</option><option value="auto" selected>Computer</option><option value="hide">Hide</option></select></label>
-  </div>
-  <div class="grp">
-    <label title="Stop at each of your notes until you play it"><input id="wait" type="checkbox" checked> Wait for me</label>
-    <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
-    <label id="backingGrp" title="The song plays along with the notes. Mix: a level, mute and solo for each part (vocals, drums, bass, guitar, piano, other)" hidden>
-      <button id="mixBtn" type="button" title="Level, mute and solo for each part of the song">Mix</button>
-      <input id="backVol" type="range" min="0" max="100" value="80" style="width:70px" title="Backing volume"></label>
-    <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
-    <label>Speed <input id="speed" type="range" min="25" max="150" step="5" value="100"><span id="speedOut">100%</span></label>
-    <label title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only">Simplify <input id="simplify" type="range" min="0" max="100" step="5" value="0"><span id="simpOut">Off</span></label>
-  </div>
-  <div class="grp">
-    <label>Zoom <input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="width:80px;direction:rtl"></label>
-    <label><input id="labels" type="checkbox"> Note names</label>
-    <label><input id="theme" type="checkbox"> Light</label>
-    <button id="midiState">Connect keyboard</button>
-  </div>
+  <label id="partGrp" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden>Part <select id="part"></select></label>
+  <label title="Which hand you play. The computer plays (or hides) the other one: see the gear">Hands <select id="hands">
+    <option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select></label>
+  <span id="backingGrp" hidden><button id="mixBtn" type="button" title="The song plays along with the notes: volume, mute and solo for each part (vocals, drums, bass, guitar, piano, other)">Mix</button></span>
+  <label title="Playback speed">Speed <input id="speed" type="range" min="25" max="150" step="5" value="100" style="width:96px"><span id="speedOut">100%</span></label>
+  <button id="gear" title="Practice settings">⚙︎</button>
   <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span><span id="ver" title="Player version (and the iPad app build) - changes with every update"></span></div>
+  <!-- the hands as the engine sees them; set from Hands + "The other hand" -->
+  <select id="rh" hidden><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select>
+  <select id="lh" hidden><option value="you">I play</option><option value="auto" selected>Computer</option><option value="hide">Hide</option></select>
 </header>
 <main>
   <canvas id="stage"></canvas>
@@ -116,9 +105,31 @@
   <div id="editBar" hidden><span id="editWhat"></span><button id="editUndo" type="button">Undo</button><button id="editReset" type="button" title="Put back every note you removed or added in this part of this song">Undo all edits</button></div>
   <div id="waitNote" hidden>Waiting for you…</div>
   <div id="lyric"></div>
-  <div id="mixer" hidden>
-    <div class="mixhead"><b>Mixer</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
+  <div id="mixer" class="pop" hidden>
+    <div class="mixhead"><b>Mix</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
+    <div class="mixrow master"><span>Volume</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole song"></div>
     <div id="mixRows"></div>
+  </div>
+  <div id="opts" class="pop" hidden>
+    <div class="mixhead"><b>Practice</b><button id="optsClose" type="button" title="Close">✕</button></div>
+    <label title="Stop at each of your notes until you play it"><input id="wait" type="checkbox" checked> Wait for me</label>
+    <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
+    <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
+    <label title="The hand you're not playing">Other hand <select id="other"><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select></label>
+    <label title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only">Simplify <input id="simplify" type="range" min="0" max="100" step="5" value="0"><span id="simpOut">Off</span></label>
+    <h3>Screen</h3>
+    <label title="How far ahead you see the notes coming">Note speed <input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
+    <label><input id="labels" type="checkbox"> Note names</label>
+    <label><input id="theme" type="checkbox"> Light</label>
+    <h3>Keyboard</h3>
+    <button id="midiState" type="button">Connect keyboard</button>
+    <h3>Song</h3>
+    <div class="acts left">
+      <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open a file<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
+      <button id="chordsBtn" type="button" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Paste chords</button>
+      <a id="makeLink" class="btn" href="./" style="text-decoration:none">Make MIDI</a>
+    </div>
+    <button id="appSettings" type="button" hidden>App settings…</button>
   </div>
 </main>
 <dialog id="chordDlg">

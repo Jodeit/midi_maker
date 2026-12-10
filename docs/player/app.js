@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-2';
+export const PLAYER_VERSION = '2026.12.10-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -277,6 +277,7 @@ function demo() {
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0];
+  pop('opts', false);
   if (f) loadBytes(f.name, new Uint8Array(await f.arrayBuffer()));
   e.target.value = '';
 };
@@ -443,7 +444,7 @@ function makeFromChords() {
   localStorage['player.chordOpts'] = JSON.stringify(opts);
   return chordScore(text, pendingUG, opts);
 }
-$('chordsBtn').onclick = () => openChordDialog();
+$('chordsBtn').onclick = () => { pop('opts', false); openChordDialog(); };
 $('chHeard').onclick = () => {
   if (!song) return;
   localStorage.removeItem('player.sheetFor:' + song.title);
@@ -604,6 +605,32 @@ try {
 } catch {}
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
 
+// Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
+function handsFromRL() {
+  const r = $('rh').value, l = $('lh').value;
+  $('hands').value = r === 'you' && l === 'you' ? 'both' : r === 'you' ? 'right' : l === 'you' ? 'left' : 'listen';
+  const other = [r, l].find((v) => v !== 'you');
+  $('other').value = other === 'hide' ? 'hide' : 'auto';
+}
+function handsToRL() {
+  const h = $('hands').value, other = $('other').value;
+  $('rh').value = h === 'right' || h === 'both' ? 'you' : h === 'listen' ? 'auto' : other;
+  $('lh').value = h === 'left' || h === 'both' ? 'you' : h === 'listen' ? 'auto' : other;
+  applyControls();
+}
+handsFromRL();
+$('hands').onchange = handsToRL;
+$('other').onchange = handsToRL;
+
+// the gear: practice settings, in a panel over the notes (one panel open at a time)
+function pop(id, open) {
+  for (const k of ['opts', 'mixer']) $(k).hidden = k === id ? !open : true;
+  $('gear').classList.toggle('on', !$('opts').hidden);
+  $('mixBtn').classList.toggle('on', !$('mixer').hidden);
+}
+$('gear').onclick = () => pop('opts', $('opts').hidden);
+$('optsClose').onclick = () => pop('opts', false);
+
 // ---------- backing track (vocals etc., when the song came with them) ----------
 // The Mix button opens the mixer: each separated part (or, for older songs, the whole recording) with a level,
 // mute and solo. The older Backing menu (Vocals / Band / Whole song) is gone; muting everything is "off".
@@ -643,8 +670,8 @@ function mixerUI() {
   });
   $('mixRows').replaceChildren(...rows);
 }
-$('mixBtn').onclick = () => { $('mixer').hidden = !$('mixer').hidden; backing.unlock(); mixerUI(); };
-$('mixClose').onclick = () => { $('mixer').hidden = true; };
+$('mixBtn').onclick = () => { pop('mixer', $('mixer').hidden); backing.unlock(); mixerUI(); };
+$('mixClose').onclick = () => pop('mixer', false);
 $('mixReset').onclick = () => {
   backing.reset(); saveMix(); mixerUI();
 };
@@ -698,12 +725,14 @@ $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
 if (window.__nativeMIDI) {
-  // inside the iPad app: the song title opens the app's Songs list, the gear its settings
+  // inside the iPad app: the song title opens the app's Songs list (where Make MIDI and tabs live);
+  // the gear's panel ends with App settings
   document.body.classList.add('app');
-  $('appGear').hidden = false;
+  $('makeLink').hidden = true;
+  $('appSettings').hidden = false;
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
-  $('appGear').onclick = () => tell('settings');
+  $('appSettings').onclick = () => { pop('opts', false); tell('settings'); };
   tell('appUI'); // lets the app hide its own fallback buttons
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
   midi.onChange = (names) => {
