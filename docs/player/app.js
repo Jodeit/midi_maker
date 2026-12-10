@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-7';
+export const PLAYER_VERSION = '2026.12.10-8';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
