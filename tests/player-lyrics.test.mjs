@@ -29,11 +29,11 @@ const fixed = refineLyrics(late, env);
 assert.ok(Math.abs(fixed[0].parts[0].t - 2) < 0.04, 'shifted ' + fixed[0].parts[0].t);
 assert.ok(Math.abs(fixed[2].parts[1].t - 10.5) < 0.04);
 
-// chord-timed lines (no syllables): each starts on the phrase the singer starts, words spread over the singing
+// chord-timed lines (no syllables) keep their chords' times (snapping to phrases measured worse on real songs);
+// their words are spread over the singing. placeLines (phrase snapping) is kept and tested on its own.
 const env2 = vocalEnvelope(voice([[3.2, 5], [8.1, 9.5]]), RATE);
 const lines = refineLyrics([{ t: 2.5, text: 'first line here' }, { t: 7.5, text: 'second one' }], env2);
-assert.ok(Math.abs(lines[0].t - 3.2) < 0.03, 'line 1 at ' + lines[0].t);
-assert.ok(Math.abs(lines[1].t - 8.1) < 0.03, 'line 2 at ' + lines[1].t);
+assert.equal(lines[0].t, 2.5); assert.equal(lines[1].t, 7.5);
 assert.ok(lines[0].parts.length === 3 && lines[0].parts[2].t < 5);
 // a tab whose timing drifts: the whole-song shift fits most lines, and the late line moves on its own
 {
@@ -54,7 +54,7 @@ assert.ok(lines[0].parts.length === 3 && lines[0].parts[2].t < 5);
 // chord-timed line: words land on the syllables the singer starts
 {
   const envW = vocalEnvelope(voice([[3, 3.3], [3.5, 3.7], [4.4, 4.9]]), RATE);
-  const r = refineLyrics([{ t: 2.8, text: 'one two three' }, { t: 9, text: 'x' }], envW);
+  const r = refineLyrics([{ t: 3, text: 'one two three' }, { t: 9, text: 'x' }], envW);
   const ts = r[0].parts.map((p) => p.t);
   assert.ok(Math.abs(ts[0] - 3) < 0.03, 'word 1 ' + ts);
   assert.ok(Math.abs(ts[1] - 3.5) < 0.05, 'word 2 on its onset ' + ts);
@@ -83,11 +83,28 @@ console.log('lyric offset ok');
   const sung = [[10, 12.5], [13.5, 16.2], [18.2, 20.4], [21, 24], [26.3, 28.6], [29.4, 31.5]];
   const envS = vocalEnvelope(voice(sung, 34), RATE);
   const sheet = sung.map(([a], i) => ({ t: a - 4, text: 'line number ' + i }));
-  const r = refineLyrics(sheet, envS);
+  const { placeLines } = await import('../docs/player/lyrics.js');
+  const r = placeLines(sheet, envS);
   r.forEach((l, i) => assert.ok(Math.abs(l.t - sung[i][0]) < 0.05, `line ${i} at ${l.t}`));
   // an extra phrase the sheet doesn't have (an ad-lib) is skipped
   const envA = vocalEnvelope(voice([[10, 12.5], [13.2, 13.8], [16, 18], [20, 22]], 24), RATE);
-  const r2 = refineLyrics([{ t: 9.6, text: 'one two three' }, { t: 15.5, text: 'four five' }, { t: 19.7, text: 'six seven' }], envA);
+  const r2 = placeLines([{ t: 9.6, text: 'one two three' }, { t: 15.5, text: 'four five' }, { t: 19.7, text: 'six seven' }], envA);
   assert.deepEqual(r2.map((l) => Math.round(l.t * 10) / 10), [10, 16, 20]);
 }
 console.log('sheet lines ok');
+
+// lyrics matched to the words speech recognition heard
+{
+  const { alignToWords } = await import('../docs/player/lyrics.js');
+  const sheet = [{ t: 5, text: 'walking down the river road' }, { t: 9, text: 'nothing here but me' }, { t: 13, text: 'walking down the river road' }];
+  const heard = [['yeah', 6.1], ['walkin', 7.0], ['down', 7.4], ['the', 7.6], ['river', 7.9], ['road', 8.5],
+    ['nothing', 11.2], ['here', 11.6], ['me', 12.4], ['walking', 16], ['down', 16.3], ['the', 16.5], ['river', 16.8], ['road', 17.3]]
+    .map(([w, t]) => ({ w, t, end: t + 0.3 }));
+  const { lyrics: r, matched } = alignToWords(sheet, heard);
+  assert.equal(matched, 3);
+  assert.equal(r[0].t, 7.0); assert.equal(r[0].parts[4].t, 8.5);
+  assert.equal(r[1].t, 11.2); assert.ok(r[1].parts[2].t > 11.6 && r[1].parts[2].t < 12.4, 'unheard "but" in between');
+  assert.equal(r[2].t, 16, 'the repeat goes to the second time it is sung');
+  assert.deepEqual(alignToWords(sheet, []).lyrics, sheet);
+}
+console.log('heard words ok');

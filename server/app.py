@@ -191,6 +191,23 @@ def events():
     return jsonify(ok=True)
 
 
+@app.route("/api/words", methods=["POST", "OPTIONS"])
+def sung_words():
+    # body: a vocal track (WAV or m4a). Returns the words heard, with times, for lining lyrics up (server/words.py)
+    if request.method == "OPTIONS":
+        return "", 204
+    from words import words
+    audio = request.get_data()
+    if not audio:
+        return jsonify(error="no audio"), 400
+    try:
+        return jsonify(words=words(audio, JOBS_DIR / "_words", request.args.get("lang")))
+    except ImportError:
+        return jsonify(error="speech recognition not installed on the Mac (pip install faster-whisper)"), 501
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+
+
 @app.route("/api/ping")
 def ping():
     # the iPad app checks this to show whether your Mac is reachable (and the key is right)
@@ -281,7 +298,7 @@ def restore_jobs(keep=KEEP_JOBS):
     for d in JOBS_DIR.iterdir():
         if d.is_dir() and JOB_ID.match(d.name) and (d / "output.mid").is_file():
             done.append(d)
-        elif d.is_dir():
+        elif d.is_dir() and d.name != "_words":  # _words: cached sung-word times (server/words.py)
             shutil.rmtree(d, ignore_errors=True)
     done.sort(key=lambda d: (d / "output.mid").stat().st_mtime, reverse=True)
     for d in done[keep:]:

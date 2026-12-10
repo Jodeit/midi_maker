@@ -110,8 +110,9 @@ export function refineLyrics(lyrics, env) {
     if (best) out = out.map((l) => (l.parts?.length && !l.spread ? shiftLine(l, best) : l));
     return refineLines(out, onsetNear);
   }
-  // chord-timed lines: each line goes to a phrase the singer starts (see placeLines)
-  out = placeLines(out, env);
+  // chord-timed lines keep the times their chords give them: measured against the words speech recognition
+  // hears (Dec 10, two real songs), snapping them to phrase starts (placeLines) made them later, not better.
+  // The heard words (alignToWords) are what fixes them; placeLines stays for reference.
   // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
   // a syllable onset close by
   return out.map((l, i) => {
@@ -239,4 +240,98 @@ function refineLines(lyrics, onsetNear) {
     prevEnd = out.parts[out.parts.length - 1].t;
     return out;
   });
+}
+
+// ---------- lyrics matched to the words heard in the vocal track (speech recognition on the Mac) ----------
+
+const norm = (w) => w.toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '');
+
+/** How alike two normalized words are, 0..1 (1 = same). */
+function alike(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length > 3 && b.length > 3 && (a.startsWith(b) || b.startsWith(a))) return 0.8;
+  const n = a.length, m = b.length;
+  if (Math.abs(n - m) > 3) return 0;
+  let prev = Array.from({ length: m + 1 }, (_, j) => j);
+  for (let i = 1; i <= n; i++) {
+    const cur = [i];
+    for (let j = 1; j <= m; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return Math.max(0, 1 - prev[m] / Math.max(n, m));
+}
+
+/**
+ * Put each lyric word on the time it is heard: `heard` = [{ w, t, end }] from speech recognition. The sheet's
+ * words and the heard words are lined up in order (dynamic programming: matching words score, a word heard
+ * but not on the sheet or on the sheet but not heard costs a little, and a match far from where the chords put
+ * the line costs more, so a repeated chorus goes to the right repeat). Lines with enough matched words take
+ * those times (the words between them spaced evenly); other lines keep their times. Returns { lyrics, matched }.
+ */
+export function alignToWords(lyrics, heard) {
+  if (!lyrics?.length || !heard?.length) return { lyrics, matched: 0 };
+  const toks = [];
+  lyrics.forEach((l, li) => {
+    if (!l.text) return;
+    const ws = l.parts?.length ? l.parts.map((p) => ({ text: p.text })) : words(l.text);
+    ws.forEach((w, wi) => toks.push({ li, wi, text: w.text, n: norm(w.text), prior: l.t }));
+  });
+  const H = heard.map((h) => ({ ...h, n: norm(h.w) })).filter((h) => h.n);
+  const A = toks.filter((t) => t.n), n = A.length, m = H.length;
+  if (!n || !m) return { lyrics, matched: 0 };
+  const GAP_SHEET = -0.4, GAP_HEARD = -0.15;
+  // score matrix, row by row (n*m can be ~ 400*600)
+  const S = new Float32Array((n + 1) * (m + 1)), B = new Uint8Array((n + 1) * (m + 1)); // 1 diag, 2 up, 3 left
+  const at = (i, j) => i * (m + 1) + j;
+  for (let i = 1; i <= n; i++) { S[at(i, 0)] = i * GAP_SHEET; B[at(i, 0)] = 2; }
+  for (let j = 1; j <= m; j++) { S[at(0, j)] = 0; B[at(0, j)] = 3; } // heard words before the sheet starts are free
+  for (let i = 1; i <= n; i++) {
+    const a = A[i - 1];
+    for (let j = 1; j <= m; j++) {
+      const h = H[j - 1];
+      const sim = alike(a.n, h.n);
+      const far = a.prior == null ? 0 : Math.min(1.5, Math.max(0, Math.abs(h.t - a.prior) - 8) / 15);
+      const d = S[at(i - 1, j - 1)] + (sim >= 0.6 ? 2 * sim - far : -1);
+      const u = S[at(i - 1, j)] + GAP_SHEET;
+      const l = S[at(i, j - 1)] + (i === n ? 0 : GAP_HEARD); // heard words after the sheet ends are free
+      if (d >= u && d >= l) { S[at(i, j)] = d; B[at(i, j)] = 1; } else if (u >= l) { S[at(i, j)] = u; B[at(i, j)] = 2; } else { S[at(i, j)] = l; B[at(i, j)] = 3; }
+    }
+  }
+  const time = new Map(); // token -> heard time
+  for (let i = n, j = m; i > 0 && j > 0;) {
+    const b = B[at(i, j)];
+    if (b === 1) { if (alike(A[i - 1].n, H[j - 1].n) >= 0.6) time.set(A[i - 1], H[j - 1].t); i--; j--; } else if (b === 2) i--; else j--;
+  }
+  let matched = 0;
+  const out = lyrics.map((l, li) => {
+    const mine = A.filter((t) => t.li === li);
+    const hits = mine.filter((t) => time.has(t));
+    if (!mine.length || hits.length < Math.max(1, Math.ceil(mine.length / 3))) return l;
+    matched++;
+    const all = toks.filter((t) => t.li === li);
+    // times for every word: matched ones as heard, others between their neighbours
+    const ts = all.map((t) => time.get(t) ?? null);
+    const known = ts.map((t, k) => (t == null ? -1 : k)).filter((k) => k >= 0);
+    for (let k = 0; k < ts.length; k++) {
+      if (ts[k] != null) continue;
+      const a = known.filter((x) => x < k).pop(), b = known.find((x) => x > k);
+      if (a != null && b != null) ts[k] = ts[a] + ((ts[b] - ts[a]) * (k - a)) / (b - a);
+      else if (a != null) ts[k] = ts[a] + 0.3 * (k - a);
+      else ts[k] = ts[b] - 0.3 * (b - k);
+    }
+    for (let k = 1; k < ts.length; k++) ts[k] = Math.max(ts[k], ts[k - 1] + 0.05);
+    const parts = all.map((t, k) => ({ t: +ts[k].toFixed(3), text: t.text }));
+    return { ...l, t: parts[0].t, parts, heard: true, spread: false };
+  });
+  // keep lines in order: a line that didn't match stays between its neighbours
+  for (let i = 1; i < out.length; i++) {
+    const l = out[i];
+    if (!l.text || l.heard || l.t == null) continue;
+    const prev = out.slice(0, i).reverse().find((x) => x.text && x.t != null);
+    const next = out.slice(i + 1).find((x) => x.heard);
+    if (prev && l.t <= prev.t) out[i] = { ...l, t: prev.t + 0.5, parts: undefined };
+    if (next && out[i].t >= next.t) out[i] = { ...out[i], t: Math.max((prev?.t ?? 0) + 0.3, next.t - 1.5), parts: undefined };
+  }
+  return { lyrics: out, matched };
 }

@@ -12,12 +12,12 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
-import { Backing, TRACKS, PARTS, RATE } from './backing.js';
-import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
+import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
+import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-9';
+export const PLAYER_VERSION = '2026.12.10-10';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -56,7 +56,7 @@ const partKey = () => song && 'player.part:' + song.title;
 function show(score) {
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
-    song = score; layer = null;
+    song = score; layer = null; heard = loadHeard();
     const saved = localStorage['player.sheetFor:' + score.title];
     if (saved) try { const o = JSON.parse(saved); layer = makeLayer(o.text, o.ug ? ugSheet(o.ug) : null, o.opts); } catch (e) { console.warn(e); }
     // no chord sheet for this song: use the chords heard in the recording
@@ -547,9 +547,35 @@ let vocalEnv = null, lyricKey = null, tick = null;
 const prepCache = new WeakMap();
 function prepLyrics(L) {
   if (!L?.length) return null;
+  if (vocalEnv && !heard) requestHeard(); // once per song
   let c = prepCache.get(L);
-  if (!c || c.env !== vocalEnv) { c = { env: vocalEnv, out: spreadWords(vocalEnv ? refineLyrics(L, vocalEnv) : L) }; prepCache.set(L, c); }
+  if (!c || c.env !== vocalEnv || c.heard !== heard) {
+    let out = spreadWords(vocalEnv ? refineLyrics(L, vocalEnv) : L);
+    // the words heard in the vocal track (speech recognition on the Mac) put each word where it's sung
+    if (heard?.length) out = spreadWords(alignToWords(out, heard).lyrics);
+    c = { env: vocalEnv, heard, out }; prepCache.set(L, c);
+  }
   return c.out;
+}
+
+// ---------- sung words, from speech recognition on your Mac (through the iPad app), once per song ----------
+let heard = null, heardAsked = null;
+function loadHeard() { try { return JSON.parse(localStorage['player.heard:' + (song?.title || '')] || 'null'); } catch { return null; } }
+async function requestHeard() {
+  const v = backing.parts?.vocals;
+  const lyr = layer?.lyrics || song?.lyrics;
+  if (!song || heard || !v || !lyr?.length || !window.webkit?.messageHandlers?.midi || heardAsked === song.title) return;
+  heardAsked = song.title;
+  const half = new Int16Array(v.length >> 1); // 16 kHz is all speech recognition wants
+  for (let i = 0; i < half.length; i++) half[i] = (v[2 * i] + v[2 * i + 1]) >> 1;
+  const b64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(wav(half, RATE / 2)); });
+  const title = song.title;
+  window.__heardWords = (forTitle, result) => {
+    if (!result || result.error) { console.warn('sung words:', result?.error); return; }
+    try { localStorage['player.heard:' + forTitle] = JSON.stringify(result.words); } catch {}
+    if (song?.title === forTitle) { heard = result.words; lyricKey = null; }
+  };
+  window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
 }
 function showLyrics(score, t) {
   const L = prepLyrics(score.lyrics);
@@ -608,6 +634,7 @@ function useVocals() {
   const v = backing.parts?.vocals;
   vocalEnv = v ? vocalEnvelope(v, RATE) : null;
   lyricKey = null;
+  requestHeard();
 }
 
 // ---------- controls ----------
