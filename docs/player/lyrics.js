@@ -70,9 +70,29 @@ export function spreadWords(lyrics, end = Infinity) {
 const shiftLine = (l, d) => ({ ...l, t: l.t + d, parts: l.parts && l.parts.map((p) => ({ ...p, t: p.t + d })) });
 
 /**
+ * The one shift (s) that puts the most syllables on a vocal onset. Searched widely (±`range` s, the tab may be
+ * timed to a video with a different lead-in), coarse then fine; a far shift has to be clearly better than a
+ * near one, so a repeated chorus doesn't pull the words a whole section away.
+ */
+export function lyricOffset(sylT, onsetNear, range = 12) {
+  const score = (d) => sylT.reduce((s, t) => s + onsetNear(t + d), 0);
+  const fine = (c, w, step) => {
+    let b = c, bs = score(c);
+    for (let d = c - w; d <= c + w + 1e-9; d += step) { const s = score(d); if (s > bs) { b = d; bs = s; } }
+    return { d: b, s: bs };
+  };
+  const near = fine(0, 1, 0.01);
+  let far = { d: 0, s: -1 };
+  for (let d = -range; d <= range + 1e-9; d += 0.05) { const s = score(d); if (s > far.s) far = { d, s }; }
+  far = fine(far.d, 0.06, 0.01);
+  const pick = far.s > near.s * 1.1 ? far : near.s > score(0) * 1.05 ? near : { d: 0 };
+  return Math.round(pick.d * 1000) / 1000;
+}
+
+/**
  * Nudge lyrics onto the vocal track.
- * Lines with real syllable times (Official tabs) move together: the one shift within ±1 s that puts the most
- * syllables on a vocal onset. Lines timed only by their chords each start on the nearest phrase the singer
+ * Lines with real syllable times (Official tabs) move together: the one shift (see lyricOffset) that puts the
+ * most syllables on a vocal onset. Lines timed only by their chords each start on the nearest phrase the singer
  * starts (within ±1.5 s), and their words are spread over the singing.
  */
 export function refineLyrics(lyrics, env) {
@@ -86,10 +106,7 @@ export function refineLyrics(lyrics, env) {
   const timed = lyrics.filter((l) => l.parts?.length && !l.spread);
   let out = lyrics;
   if (timed.length >= 3) {
-    const sylT = timed.flatMap((l) => l.parts.map((p) => p.t));
-    const score = (d) => sylT.reduce((s, t) => s + onsetNear(t + d), 0);
-    let best = 0, bestScore = score(0);
-    for (let d = -1; d <= 1.0001; d += 0.01) { const s = score(d); if (s > bestScore * 1.05) { best = d; bestScore = s; } }
+    const best = lyricOffset(timed.flatMap((l) => l.parts.map((p) => p.t)), onsetNear);
     if (best) out = out.map((l) => (l.parts?.length && !l.spread ? shiftLine(l, best) : l));
     return refineLines(out, onsetNear);
   }
