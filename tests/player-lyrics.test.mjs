@@ -91,3 +91,19 @@ console.log('lyric offset ok');
   assert.deepEqual(r2.map((l) => Math.round(l.t * 10) / 10), [10, 16, 20]);
 }
 console.log('sheet lines ok');
+
+// lyrics matched to the words speech recognition heard
+{
+  const { alignToWords } = await import('../docs/player/lyrics.js');
+  const sheet = [{ t: 5, text: 'walking down the river road' }, { t: 9, text: 'nothing here but me' }, { t: 13, text: 'walking down the river road' }];
+  const heard = [['yeah', 6.1], ['walkin', 7.0], ['down', 7.4], ['the', 7.6], ['river', 7.9], ['road', 8.5],
+    ['nothing', 11.2], ['here', 11.6], ['me', 12.4], ['walking', 16], ['down', 16.3], ['the', 16.5], ['river', 16.8], ['road', 17.3]]
+    .map(([w, t]) => ({ w, t, end: t + 0.3 }));
+  const { lyrics: r, matched } = alignToWords(sheet, heard);
+  assert.equal(matched, 3);
+  assert.equal(r[0].t, 7.0); assert.equal(r[0].parts[4].t, 8.5);
+  assert.equal(r[1].t, 11.2); assert.ok(r[1].parts[2].t > 11.6 && r[1].parts[2].t < 12.4, 'unheard "but" in between');
+  assert.equal(r[2].t, 16, 'the repeat goes to the second time it is sung');
+  assert.deepEqual(alignToWords(sheet, []).lyrics, sheet);
+}
+console.log('heard words ok');

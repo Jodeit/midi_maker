@@ -15,7 +15,10 @@ const L = await import(process.env.LYRICS_JS ? new URL('file://' + process.env.L
 const { vocalEnvelope, refineLyrics } = L;
 const lyricOffset = L.lyricOffset || (() => null);
 
-const [midiPath, tabPath, vocPath] = process.argv.slice(2);
+const [midiPath, tabPath, vocPath, wordsPath] = process.argv.slice(2);
+// optional 4th argument: the words speech recognition heard ([{w,t,end}], e.g. from server/words.py); then the
+// output also says how far each method's line starts are from where the lines are actually heard
+const heardW = wordsPath ? JSON.parse(readFileSync(wordsPath, 'utf8')) : null;
 const { Midi } = createRequire(process.cwd() + '/')('@tonejs/midi');
 const m = new Midi(readFileSync(midiPath));
 const notes = m.tracks.flatMap((t) => t.notes.map((n) => ({ t: n.time, d: n.duration, p: n.midi, v: n.velocity })));
@@ -49,7 +52,14 @@ if (!ug?.timed || !ug.lyrics) {
       wordsWhereSinging: ws.length ? +(ws.filter(voicedAt).length / ws.length).toFixed(2) : null };
   };
   const refined = refineLyrics(lyr, env);
-  console.log(JSON.stringify({ kind: 'chord sheet', trimmed, firstLine: +(lyr.find((l) => l.text)?.t ?? NaN).toFixed(2),
+  let vsHeard = null;
+  if (heardW && L.alignToWords) {
+    const { lyrics: truth, matched } = L.alignToWords(refined, heardW);
+    const err = (ls) => { const d = ls.map((l, i) => (truth[i].heard && l.text ? Math.abs(l.t - truth[i].t) : null)).filter((x) => x != null).sort((a, b) => a - b);
+      return { lines: d.length, median: +(d[d.length >> 1] ?? NaN).toFixed(2), within300ms: +(d.filter((x) => x < 0.3).length / (d.length || 1)).toFixed(2), over2s: d.filter((x) => x > 2).length }; };
+    vsHeard = { heardWords: heardW.length, linesMatched: matched, of: truth.filter((l) => l.text).length, asLinedUp: err(lyr), refined: err(refined) };
+  }
+  console.log(JSON.stringify({ kind: 'chord sheet', vsHeard, trimmed, firstLine: +(lyr.find((l) => l.text)?.t ?? NaN).toFixed(2),
     asLinedUp: stat(lyr), refined: stat(refined), moved: lyr.map((l, i) => l.text ? +(refined[i].t - l.t).toFixed(2) : null).filter((x) => x != null) }));
   process.exit(0);
 }

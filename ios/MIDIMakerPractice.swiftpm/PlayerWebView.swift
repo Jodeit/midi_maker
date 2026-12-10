@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.10-9"
+let appBuild = "2026.12.10-10"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -164,6 +164,10 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let m = message.body as? [String: Any], m["type"] as? String == "words" {
+                sungWords(title: m["title"] as? String ?? "", wavBase64: m["wav"] as? String ?? "")
+                return
+            }
             switch message.body as? String {
             case "start": bridge.start()
             case "bluetooth": onBluetoothRequest()
@@ -172,6 +176,36 @@ struct PlayerWebView: UIViewRepresentable {
             case "appUI": pageHasUI = true; onPageUI(true)
             default: break
             }
+        }
+
+        /// The player sends the song's vocal track; the Mac's server hears the words (speech recognition) and the
+        /// player lines the lyrics up with them. Uses the same Mac address and key as Make MIDI's Link mode.
+        func sungWords(title: String, wavBase64: String) {
+            let d = UserDefaults.standard
+            let backend = (d.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let key = d.string(forKey: "backendKey") ?? ""
+            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
+            let reply: (String) -> Void = { [weak self] json in
+                DispatchQueue.main.async {
+                    self?.webView?.evaluateJavaScript("window.__heardWords && window.__heardWords(\(titleJS)[0], \(json))")
+                }
+            }
+            guard !backend.isEmpty, var comps = URLComponents(string: backend + "/api/words"),
+                  let audio = Data(base64Encoded: wavBase64) else {
+                reply("{\"error\":\"no Mac set up\"}"); return
+            }
+            comps.queryItems = [URLQueryItem(name: "key", value: key)]
+            var r = URLRequest(url: comps.url!, timeoutInterval: 900)
+            r.httpMethod = "POST"
+            r.setValue(key, forHTTPHeaderField: "X-Key")
+            r.setValue("audio/wav", forHTTPHeaderField: "Content-Type")
+            r.httpBody = audio
+            URLSession.shared.dataTask(with: r) { data, resp, err in
+                if let data, (resp as? HTTPURLResponse)?.statusCode == 200, let s = String(data: data, encoding: .utf8) { reply(s) }
+                else if let data, let s = String(data: data, encoding: .utf8), s.hasPrefix("{") { reply(s) }
+                else { reply("{\"error\":\"Mac not reachable\"}") }
+            }.resume()
         }
     }
 }
