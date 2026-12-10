@@ -35,4 +35,29 @@ const lines = refineLyrics([{ t: 2.5, text: 'first line here' }, { t: 7.5, text:
 assert.ok(Math.abs(lines[0].t - 3.2) < 0.03, 'line 1 at ' + lines[0].t);
 assert.ok(Math.abs(lines[1].t - 8.1) < 0.03, 'line 2 at ' + lines[1].t);
 assert.ok(lines[0].parts.length === 3 && lines[0].parts[2].t < 5);
+// a tab whose timing drifts: the whole-song shift fits most lines, and the late line moves on its own
+{
+  const sylD = [2, 2.5, 3, 6, 6.5, 7, 10.2, 10.7, 14, 14.5].map((t) => [t, t + 0.3]);
+  const envD = vocalEnvelope(voice(sylD), RATE);
+  const tab = [
+    { t: 2, text: 'a b c', parts: [{ t: 2, text: 'a ' }, { t: 2.5, text: 'b ' }, { t: 3, text: 'c' }] },
+    { t: 6, text: 'd e f', parts: [{ t: 6, text: 'd ' }, { t: 6.5, text: 'e ' }, { t: 7, text: 'f' }] },
+    { t: 10, text: 'g h', parts: [{ t: 10, text: 'g ' }, { t: 10.5, text: 'h' }] },
+    { t: 14, text: 'i j', parts: [{ t: 14, text: 'i ' }, { t: 14.5, text: 'j' }] },
+  ];
+  const r = refineLyrics(tab, envD);
+  assert.ok(Math.abs(r[0].parts[0].t - 2) < 0.03, 'line 1 stays ' + r[0].parts[0].t);
+  assert.ok(Math.abs(r[2].parts[0].t - 10.2) < 0.04, 'drifted line moves ' + r[2].parts[0].t);
+  assert.ok(Math.abs(r[3].parts[0].t - 14) < 0.03, 'line 4 stays ' + r[3].parts[0].t);
+}
+
+// chord-timed line: words land on the syllables the singer starts
+{
+  const envW = vocalEnvelope(voice([[3, 3.3], [3.5, 3.7], [4.4, 4.9]]), RATE);
+  const r = refineLyrics([{ t: 2.8, text: 'one two three' }, { t: 9, text: 'x' }], envW);
+  const ts = r[0].parts.map((p) => p.t);
+  assert.ok(Math.abs(ts[0] - 3) < 0.03, 'word 1 ' + ts);
+  assert.ok(Math.abs(ts[1] - 3.5) < 0.05, 'word 2 on its onset ' + ts);
+  assert.ok(Math.abs(ts[2] - 4.4) < 0.05, 'word 3 on its onset ' + ts);
+}
 console.log('lyrics tests passed');

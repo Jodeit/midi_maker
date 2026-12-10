@@ -78,11 +78,15 @@ async function decodeMono(url) {
   const n = b.length, out = new Int16Array(n), chans = [];
   for (let c = 0; c < b.numberOfChannels; c++) chans.push(b.getChannelData(c));
   const k = 32767 / chans.length;
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (const ch of chans) s += ch[i];
-    s *= k;
-    out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+  for (let a = 0; a < n; a += CHUNK) { // in slices, so the notes keep moving while the parts decode
+    const e = Math.min(n, a + CHUNK);
+    for (let i = a; i < e; i++) {
+      let s = 0;
+      for (const ch of chans) s += ch[i];
+      s *= k;
+      out[i] = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+    }
+    await new Promise((r) => setTimeout(r, 0));
   }
   return out;
 }

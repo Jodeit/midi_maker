@@ -42,7 +42,15 @@ function phraseStarts(env, rest = 0.25) {
 /** Words of a line, with a weight for how long each takes to sing (about its vowel groups). */
 function words(text) {
   return text.split(/(\s+)/).reduce((a, w) => { if (/^\s+$/.test(w) && a.length) a[a.length - 1] += w; else if (w) a.push(w); return a; }, [])
-    .map((w) => ({ text: w, weight: Math.max(1, (w.toLowerCase().match(/[aeiouy]+/g) || []).length) }));
+    .map((w) => ({ text: w, weight: syllables(w) }));
+}
+
+/** About how many syllables a word has: vowel groups, not counting a silent final e ("one", "time"). */
+function syllables(w) {
+  const s = w.toLowerCase().replace(/[^a-z]/g, '');
+  let n = (s.match(/[aeiouy]+/g) || []).length;
+  if (n > 1 && /[^aeiouy]e$/.test(s) && !/le$/.test(s)) n--;
+  return Math.max(1, n);
 }
 
 /** Lines without word times get them, spread over the time until the next line (at most ~0.45 s a syllable). */
@@ -83,7 +91,7 @@ export function refineLyrics(lyrics, env) {
     let best = 0, bestScore = score(0);
     for (let d = -1; d <= 1.0001; d += 0.01) { const s = score(d); if (s > bestScore * 1.05) { best = d; bestScore = s; } }
     if (best) out = out.map((l) => (l.parts?.length && !l.spread ? shiftLine(l, best) : l));
-    return out;
+    return refineLines(out, onsetNear);
   }
   // chord-timed lines: snap each line to a phrase start, keeping the order
   const starts = phraseStarts(env);
@@ -97,7 +105,8 @@ export function refineLyrics(lyrics, env) {
     const { parts, spread, ...rest } = l;
     return { ...rest, t, ...(spread || !parts ? {} : { parts }) };
   });
-  // words follow the singing: spread over the voiced frames until the next line
+  // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
+  // a syllable onset close by
   return out.map((l, i) => {
     if (!l.text || l.parts?.length) return l;
     const next = out.slice(i + 1).find((x) => x.text)?.t ?? l.t + 6;
@@ -108,7 +117,61 @@ export function refineLyrics(lyrics, env) {
     for (let f = f0; f <= f1; f++) if (voiced(env, f)) sung.push(f * env.hop);
     if (sung.length < 10) return spreadWords([l], next)[0];
     let acc = 0;
-    const parts = ws.map((w) => { const t = sung[Math.min(sung.length - 1, Math.floor((acc / syl) * sung.length))]; acc += w.weight; return { t: +t.toFixed(3), text: w.text }; });
+    const peaks = onsetPeaks(env, f0, f1);
+    let prevT = -Infinity;
+    const parts = ws.map((w, k) => {
+      let t = sung[Math.min(sung.length - 1, Math.floor((acc / syl) * sung.length))];
+      if (k === 0) t = l.t; // the line already starts on the phrase
+      else {
+        let pk = null;
+        for (const p of peaks) if (p > prevT + 0.08 && Math.abs(p - t) <= 0.25 && (pk == null || Math.abs(p - t) < Math.abs(pk - t))) pk = p;
+        if (pk != null) t = pk;
+      }
+      t = Math.max(t, prevT + 0.08);
+      prevT = t;
+      acc += w.weight;
+      return { t: +t.toFixed(3), text: w.text };
+    });
     return { ...l, parts, spread: true };
+  });
+}
+
+/** Clear syllable onsets between frames f0 and f1: local peaks of onset strength, as times. */
+function onsetPeaks(env, f0, f1) {
+  const out = [];
+  for (let f = Math.max(1, f0); f < Math.min(f1, env.onset.length - 1); f++) {
+    const o = env.onset[f];
+    if (o > 6 && o >= env.onset[f - 1] && o > env.onset[f + 1]) {
+      let peak = true;
+      for (let k = Math.max(0, f - 8); k <= Math.min(env.onset.length - 1, f + 8); k++) if (env.onset[k] > o) { peak = false; break; }
+      if (peak) out.push(f * env.hop);
+    }
+  }
+  return out;
+}
+
+/**
+ * After the whole-song shift, each timed line may move a little more on its own (within ±0.3 s), for tabs whose
+ * timing drifts against this recording. A line only moves when that clearly lands more of its syllables on
+ * onsets, and lines stay in order.
+ */
+function refineLines(lyrics, onsetNear) {
+  let prevEnd = -Infinity;
+  return lyrics.map((l, i) => {
+    if (!l.parts?.length || l.spread) return l;
+    const ts = l.parts.map((p) => p.t);
+    const nextStart = lyrics.slice(i + 1).find((x) => x.parts?.length && !x.spread)?.parts[0].t ?? Infinity;
+    const score = (d) => ts.reduce((s, t) => s + onsetNear(t + d), 0);
+    const base = score(0);
+    let best = 0, bestScore = base;
+    for (let d = -0.3; d <= 0.3001; d += 0.01) {
+      if (ts[0] + d <= prevEnd || ts[ts.length - 1] + d >= nextStart) continue;
+      const sc = score(d);
+      if (sc > bestScore + 1e-9) { best = d; bestScore = sc; }
+    }
+    const clear = base === 0 ? bestScore > 0 : bestScore > base * 1.25;
+    const out = best && clear ? shiftLine(l, +best.toFixed(3)) : l;
+    prevEnd = out.parts[out.parts.length - 1].t;
+    return out;
   });
 }

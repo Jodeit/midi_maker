@@ -133,6 +133,7 @@ def convert():
         return "", 204
     data = request.get_json(silent=True) or {}
     url, arrange = (data.get("url") or "").strip(), data.get("arrange")
+    trim = data.get("trim", True) not in (False, 0, "false", "0", "no")
     if not check_url(url):
         return jsonify(error="Enter a YouTube or Instagram link"), 400
     events = queue.Queue()
@@ -142,7 +143,7 @@ def convert():
         with LOCK:
             try:
                 path = make_midi(url, JOBS_DIR / jid, log=print,
-                                 progress=lambda s: events.put({"step": s}), arrange=arrange)
+                                 progress=lambda s: events.put({"step": s}), arrange=arrange, trim=trim)
                 events.put({"done": True, "midi": base64.b64encode(Path(path).read_bytes()).decode()})
             except Exception as e:
                 events.put({"error": str(e)})
