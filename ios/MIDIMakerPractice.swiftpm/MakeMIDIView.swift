@@ -27,6 +27,7 @@ struct MakeMIDIView: View {
     @State private var macStatus: Bool?  // nil while checking
     @State private var suggestions: [String] = []
     @State private var results: [YTResult] = []
+    @State private var preview: YTResult?
     @State private var resultsFor = ""
     @State private var searchingNow = false
     @State private var searchError: String?
@@ -175,11 +176,16 @@ struct MakeMIDIView: View {
                             if searchingNow { HStack { ProgressView(); Text("Searching YouTube…") } }
                             if let searchError { Text(searchError).foregroundStyle(.orange) }
                             ForEach(results) { v in
-                                Button { link = v.link; results = []; startLink() } label: { YTResultRow(video: v) }
-                                    .disabled(running)
+                                Button { preview = v } label: {
+                                    HStack {
+                                        YTResultRow(video: v)
+                                        Image(systemName: "play.circle").font(.title2).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .disabled(running)
                             }
                         } header: { Text(resultsFor.isEmpty ? "Results" : "Results for \u{201C}\(resultsFor)\u{201D}") } footer: {
-                            if !results.isEmpty { Text("Official music videos and the most watched come first. Tap one to make it a song.") }
+                            if !results.isEmpty { Text("Official music videos and the most watched come first. Tap one to preview it, then tap Make this song.") }
                         }
                     }
                     Section {
@@ -242,6 +248,9 @@ struct MakeMIDIView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon).disabled(running)
                 }
+            }
+            .sheet(item: $preview) { v in
+                YTPreviewSheet(video: v) { link = v.link; results = []; startLink() }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { r in
                 guard case .success(let url) = r else { return }
