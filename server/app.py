@@ -196,6 +196,26 @@ def ping():
     return jsonify(ok=True)
 
 
+@app.route("/api/suggest")
+def api_suggest():
+    # type-ahead in the app's YouTube search box
+    import search
+    try:
+        return jsonify(suggestions=search.suggest(request.args.get("q", "")[:200]))
+    except Exception as e:
+        return jsonify(suggestions=[], error=str(e)[:200])
+
+
+@app.route("/api/search")
+def api_search():
+    # YouTube results for the app, ranked toward the song's own music video
+    import search
+    try:
+        return jsonify(results=search.search(request.args.get("q", "")[:200]))
+    except Exception as e:
+        return jsonify(error=f"Search failed: {e}"[:300]), 502
+
+
 @app.route("/api/jobs/<jid>")
 def status(jid):
     if ON_LAMBDA:

@@ -25,7 +25,13 @@ struct MakeMIDIView: View {
     @State private var library: [Song] = []
     @State private var ugLibrary: [UGTab] = []
     @State private var macStatus: Bool?  // nil while checking
-    @State private var searching = false
+    @State private var suggestions: [String] = []
+    @State private var results: [YTResult] = []
+    @State private var resultsFor = ""
+    @State private var searchingNow = false
+    @State private var searchError: String?
+    @State private var suggestTask: Task<Void, Never>?
+    @State private var searchTask: Task<Void, Never>?
 
     /// What's typed is a link (make MIDI from it) rather than words to search YouTube for.
     private var isLink: Bool {
@@ -34,7 +40,44 @@ struct MakeMIDIView: View {
             || t.hasPrefix("youtube.com/") || t.hasPrefix("m.youtube.com/") || t.hasPrefix("music.youtube.com/")
     }
 
-    private func searchYouTube() { if !running { searching = true } }
+    /// Typing: fetch YouTube's suggestions after a short pause.
+    private func typed() {
+        suggestTask?.cancel()
+        let q = link.trimmingCharacters(in: .whitespaces)
+        if isLink || q.isEmpty || q == resultsFor || backend.isEmpty { suggestions = []; return }
+        let base = backend, key = backendKey
+        suggestTask = Task {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            if Task.isCancelled { return }
+            let s = await YouTubeSearchAPI.suggest(q, backend: base, key: key)
+            if Task.isCancelled { return }
+            await MainActor.run { if link.trimmingCharacters(in: .whitespaces) == q { suggestions = s } }
+        }
+    }
+
+    private func runSearch() {
+        let q = link.trimmingCharacters(in: .whitespaces)
+        guard !running, !q.isEmpty, !isLink, !backend.isEmpty else { return }
+        suggestTask?.cancel(); searchTask?.cancel()
+        suggestions = []; results = []; searchError = nil; resultsFor = q; searchingNow = true
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        let base = backend, key = backendKey
+        searchTask = Task {
+            do {
+                let r = try await YouTubeSearchAPI.search(q, backend: base, key: key)
+                await MainActor.run {
+                    guard resultsFor == q else { return }
+                    results = r; searchingNow = false
+                    if r.isEmpty { searchError = "No videos found." }
+                }
+            } catch {
+                await MainActor.run {
+                    guard resultsFor == q, !(error is CancellationError) else { return }
+                    searchingNow = false; searchError = error.localizedDescription
+                }
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -100,10 +143,12 @@ struct MakeMIDIView: View {
                             TextField("Search YouTube or paste a link", text: $link)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .submitLabel(isLink ? .go : .search)
-                                .onSubmit { isLink ? startLink() : searchYouTube() }
+                                .onSubmit { isLink ? startLink() : runSearch() }
                             if !link.isEmpty {
-                                Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                    .buttonStyle(.borderless)
+                                Button { link = ""; results = []; suggestions = []; searchError = nil } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.borderless)
                             }
                             Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
                                 .buttonStyle(.borderless)
@@ -112,18 +157,29 @@ struct MakeMIDIView: View {
                         if isLink {
                             Button(running ? "Working..." : "Make MIDI") { startLink() }
                                 .disabled(backend.isEmpty || running)
-                        } else {
-                            Button(link.trimmingCharacters(in: .whitespaces).isEmpty ? "Search YouTube" : "Search YouTube for \u{201C}\(link.trimmingCharacters(in: .whitespaces))\u{201D}") { searchYouTube() }
-                                .disabled(backend.isEmpty || running)
+                        } else if !suggestions.isEmpty {
+                            // YouTube's own type-ahead: what people search for most
+                            ForEach(suggestions, id: \.self) { s in
+                                Button { link = s; runSearch() } label: {
+                                    Label(s, systemImage: "magnifyingglass").foregroundStyle(.primary)
+                                }
+                                .disabled(running)
+                            }
                         }
                     } footer: {
-                        Text("Type a song name to search YouTube, then tap the video you want. Or paste a link. Your Mac does the work: it needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
+                        Text("Type a song name and pick it from the list, or paste a link. Your Mac does the work: it needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
                     }
-                    .sheet(isPresented: $searching) {
-                        YouTubePicker(query: link.trimmingCharacters(in: .whitespaces), title: "Tap a video to make it a song") { picked in
-                            link = picked
-                            // the sheet is still closing; start once it's gone
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { startLink() }
+                    .onChange(of: link) { typed() }
+                    if searchingNow || !results.isEmpty || searchError != nil {
+                        Section {
+                            if searchingNow { HStack { ProgressView(); Text("Searching YouTube…") } }
+                            if let searchError { Text(searchError).foregroundStyle(.orange) }
+                            ForEach(results) { v in
+                                Button { link = v.link; results = []; startLink() } label: { YTResultRow(video: v) }
+                                    .disabled(running)
+                            }
+                        } header: { Text(resultsFor.isEmpty ? "Results" : "Results for \u{201C}\(resultsFor)\u{201D}") } footer: {
+                            if !results.isEmpty { Text("Official music videos and the most watched come first. Tap one to make it a song.") }
                         }
                     }
                     Section {
