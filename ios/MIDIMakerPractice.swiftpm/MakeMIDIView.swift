@@ -28,6 +28,9 @@ struct MakeMIDIView: View {
     @State private var suggestions: [String] = []
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
+    @State private var renaming: Song?
+    @State private var newName = ""
+    @State private var renameError: String?
     @State private var resultsFor = ""
     @State private var searchingNow = false
     @State private var searchError: String?
@@ -101,8 +104,15 @@ struct MakeMIDIView: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .disabled(running)
+                                Button { renaming = song; newName = song.title; renameError = nil } label: { Image(systemName: "pencil") }
+                                    .buttonStyle(.borderless)
+                                    .disabled(running)
                                 ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
                                     .buttonStyle(.borderless)
+                            }
+                            .contextMenu {
+                                Button { renaming = song; newName = song.title; renameError = nil } label: { Label("Rename", systemImage: "pencil") }
+                                Button(role: .destructive) { SongLibrary.delete(song); library = SongLibrary.all() } label: { Label("Delete", systemImage: "trash") }
                             }
                         }
                         .onDelete { idx in
@@ -249,6 +259,13 @@ struct MakeMIDIView: View {
                     Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon).disabled(running)
                 }
             }
+            .alert("Rename song", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Song - Artist", text: $newName)
+                Button("Save") { rename() }
+                Button("Cancel", role: .cancel) { renaming = nil }
+            } message: {
+                if let renameError { Text(renameError) }
+            }
             .sheet(item: $preview) { v in
                 YTPreviewSheet(video: v) { link = v.link; results = []; startLink() }
             }
@@ -279,6 +296,22 @@ struct MakeMIDIView: View {
     }
 
     /// Asks the Mac's server for /api/ping, which also checks the key.
+    private func rename() {
+        guard let s = renaming else { return }
+        renaming = nil
+        let n = SongLibrary.safeName(newName)
+        guard n != s.title else { return }
+        if SongLibrary.rename(s, to: n) {
+            renameError = nil
+            library = SongLibrary.all()
+            if result?.midiURL == s.midiURL { result = Song(midiURL: SongLibrary.url(for: n + ".mid")) }
+        } else {
+            renameError = "There's already a song called \u{201C}\(n)\u{201D}."
+            newName = n
+            DispatchQueue.main.async { renaming = s }
+        }
+    }
+
     /// Songs made from a link before names were kept are called by their video id: ask the Mac for "Song - Artist".
     private func renameIDSongs() {
         let base = backend, key = backendKey

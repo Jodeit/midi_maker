@@ -32,7 +32,35 @@ struct UseTabSheet: View {
     @State private var stage = ""
     @State private var error: String?
     @State private var songs: [Song] = []
-    @State private var findingVideo = false
+    @State private var preview: YTResult?
+    @State private var found: [YTResult] = []
+    @State private var searching = false
+    @State private var searched = false
+    @State private var searchError: String?
+
+    /// UG's videos for this song, then any found by searching YouTube.
+    private var choices: [YTResult] {
+        let ug = picked.videos.map { YTResult(id: $0.id, title: $0.title, channel: "", views: nil, duration: nil, thumb: $0.thumb, official: false) }
+        return ug + found.filter { f in !ug.contains { $0.id == f.id } }
+    }
+
+    private func findOnYouTube() {
+        let q = [picked.artist, picked.title].filter { !$0.isEmpty }.joined(separator: " ")
+        searching = true; searchError = nil
+        let base = backend, key = backendKey
+        Task {
+            do {
+                let r = try await YouTubeSearchAPI.search(q, backend: base, key: key)
+                await MainActor.run {
+                    found = r; searching = false; searched = true
+                    if video.isEmpty { video = r.first?.id ?? "" }
+                    if r.isEmpty { searchError = "No videos found." }
+                }
+            } catch {
+                await MainActor.run { searching = false; searchError = error.localizedDescription }
+            }
+        }
+    }
     @AppStorage("trimIntro") private var trimIntro = true
 
     private var name: String {
@@ -48,38 +76,39 @@ struct UseTabSheet: View {
                         if !picked.artist.isEmpty { Text(picked.artist).foregroundStyle(.secondary) }
                     }
                 }
-                if !picked.videos.isEmpty {
-                    Section {
-                        Picker("Recording", selection: $video) {
-                            ForEach(picked.videos) { v in
+                Section {
+                    ForEach(choices) { v in
+                        HStack(spacing: 10) {
+                            Button { video = v.id } label: {
                                 HStack {
-                                    AsyncImage(url: URL(string: v.thumb)) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.2) }
-                                        .frame(width: 80, height: 45).clipShape(RoundedRectangle(cornerRadius: 4))
-                                    Text(v.title).font(.callout).lineLimit(2)
+                                    Image(systemName: video == v.id ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(video == v.id ? Color(red: 0.18, green: 0.9, blue: 0.77) : .secondary)
+                                    YTResultRow(video: v)
                                 }
-                                .tag(v.id)
                             }
+                            .buttonStyle(.borderless)
+                            Button { preview = v } label: { Image(systemName: "play.circle").font(.title2) }
+                                .buttonStyle(.borderless)
                         }
-                        .pickerStyle(.inline)
-                        .labelsHidden()
+                    }
+                    .disabled(running)
+                    if searching { HStack { ProgressView(); Text("Searching YouTube…") } }
+                    if let searchError { Text(searchError).foregroundStyle(.orange) }
+                    if !searched && !backend.isEmpty {
+                        Button(picked.videos.isEmpty ? "Find it on YouTube" : "More from YouTube") { findOnYouTube() }.disabled(running || searching)
+                    }
+                    TextField("Or paste a YouTube link", text: $pasted)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .disabled(running)
-                    } header: { Text("Recording") } footer: {
-                        Text("The videos Ultimate Guitar shows for this song. The first is usually the original recording.")
-                    }
-                }
-                if picked.videos.isEmpty {
-                    Section {
-                        TextField("Paste a YouTube link for this song", text: $pasted)
-                            .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        Button("Find it on YouTube") { findingVideo = true }.disabled(running)
-                    } header: { Text("Recording") } footer: {
-                        Text("No videos came with this page. Tap Find it on YouTube and tap the recording, or paste a link.")
-                    }
+                } header: { Text("Recording") } footer: {
+                    Text(picked.videos.isEmpty
+                         ? "Tap Find it on YouTube, then pick the recording. Tap ▶ to watch one first."
+                         : "The videos Ultimate Guitar shows for this song; the first is usually the original recording. Tap ▶ to watch one first.")
                 }
                 Section {
                     Toggle("Skip the video's intro", isOn: $trimIntro).disabled(running)
                     Button(running ? "Working…" : "Make the song from this video") { make() }
-                        .disabled((picked.videos.isEmpty ? !pasted.contains("http") : video.isEmpty) || backend.isEmpty || running)
+                        .disabled((pasted.contains("http") ? false : video.isEmpty) || backend.isEmpty || running)
                     if backend.isEmpty {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -111,10 +140,11 @@ struct UseTabSheet: View {
             .onAppear {
                 songs = SongLibrary.all()
                 if video.isEmpty { video = picked.videos.first?.id ?? "" }
+                if picked.videos.isEmpty && !backend.isEmpty && !searched && !searching { findOnYouTube() }
             }
             .interactiveDismissDisabled(running)
-            .sheet(isPresented: $findingVideo) {
-                YouTubePicker(query: [picked.artist, picked.title].filter { !$0.isEmpty }.joined(separator: " ")) { pasted = $0 }
+            .sheet(item: $preview) { v in
+                YTPreviewSheet(video: v, action: "Make the song from this video") { video = v.id; pasted = ""; make() }
             }
         }
     }
@@ -129,7 +159,7 @@ struct UseTabSheet: View {
         running = true; error = nil; stage = "Sending the video to your Mac"
         UIApplication.shared.isIdleTimerDisabled = true
         let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-        let link = picked.videos.isEmpty ? p : "https://www.youtube.com/watch?v=\(video)"
+        let link = p.contains("http") ? p : "https://www.youtube.com/watch?v=\(video)"
         let song = Song(midiURL: SongLibrary.url(for: name + ".mid"))
         let (base, key, data) = (backend, backendKey, picked.data)
         Task {
