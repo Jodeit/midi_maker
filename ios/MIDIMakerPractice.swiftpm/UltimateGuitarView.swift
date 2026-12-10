@@ -8,8 +8,10 @@ struct UGTab: Codable, Identifiable, Hashable {
     var url: String
     var type: String
     var tabID: Int
+    /// From a search: UG's votes (how many people rated it).
+    var votes: Int? = nil
     var id: String { url }
-    enum CodingKeys: String, CodingKey { case title, artist, url, type, tabID = "id" }
+    enum CodingKeys: String, CodingKey { case title, artist, url, type, tabID = "id", votes }
 }
 
 /// Your imported My Tabs list, kept in the app's Documents folder (ug-library.json). Only names and links:
@@ -60,6 +62,10 @@ struct UltimateGuitarView: View {
     @State private var note: String?
     @State private var picked: UGPicked?
     @State private var waited = false
+    /// Making a song: a card over the page while the tab is read (the page stays full size underneath, so it
+    /// loads as it would on screen).
+    @State private var cover = false
+    var name = ""
     @AppStorage("playerURL") private var playerURL = defaultPlayerURL
 
     var body: some View {
@@ -85,9 +91,23 @@ struct UltimateGuitarView: View {
                 // the first time the tab's page is in: wait for its chord data, then open Use this tab
                 guard autoUse, !waited, model.onTab, let web = model.web else { return }
                 waited = true
-                note = "Reading the tab…"
                 waitForTab(web, tries: 24)
             }
+            .overlay {
+                if cover {
+                    ZStack {
+                        Color(red: 0.043, green: 0.063, blue: 0.125).ignoresSafeArea()
+                        VStack(spacing: 14) {
+                            ProgressView().controlSize(.large).tint(Color(red: 0.18, green: 0.9, blue: 0.77))
+                            Text(name.isEmpty ? "Reading the tab…" : "Reading \(name)…").font(.title3).foregroundStyle(.white)
+                            Text("Getting its chords, lyrics and recording").font(.callout).foregroundStyle(.white.opacity(0.7))
+                            Button("Show the page") { cover = false }.buttonStyle(.bordered).tint(.white).padding(.top, 8)
+                        }
+                    }
+                }
+            }
+            .onAppear { if autoUse && !waited { cover = true } }
+            .onChange(of: picked?.id) { if picked == nil { cover = false } }
             .overlay(alignment: .bottom) {
                 if let note {
                     Text(note).padding(.horizontal, 14).padding(.vertical, 9)
@@ -123,6 +143,7 @@ struct UltimateGuitarView: View {
                 saveDebug(web)
                 guard let text = result as? String, let data = text.data(using: .utf8),
                       let r = try? JSONDecoder().decode(UGPicked.Read.self, from: data), !r.tab.isEmpty else {
+                    cover = false
                     note = "This page has no chords to use. Open a Chords or Official tab."; return
                 }
                 picked = UGPicked(data: r.tab, title: r.meta.title ?? "", artist: r.meta.artist ?? "", videos: r.videos,
@@ -165,7 +186,7 @@ struct UltimateGuitarView: View {
                 guard let r, !r.tabs.isEmpty else {
                     // the list can arrive a moment after the page: try again before giving up
                     if tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readLibrary(web, tries: tries - 1) }; return }
-                    if let r, !r.signedIn || r.reason == "signed-out" {
+                    if let r, r.signedIn == false || r.reason == "signed-out" {
                         note = "Sign in to Ultimate Guitar on this page first (top right), then tap Import My Tabs again."
                     } else if let r {
                         note = "Couldn't find your tabs on this page (\(r.reason), \(URL(string: r.url)?.path ?? r.url)). Tell Claude what the page shows."
@@ -184,27 +205,29 @@ struct UltimateGuitarView: View {
         }
     }
 
-    /// Puts window.__ugReader into the page: the newest copy from the player's site when it can be fetched
-    /// (so fixes don't need an app reinstall), else the copy built into the app.
-    private func withReader(_ web: WKWebView, then: @escaping () -> Void) {
-        let builtIn = { web.evaluateJavaScript(ugReaderJS + "\n;0") { _, _ in then() } }
-        // the site's copy wins only if it is at least as new as the one built into this app
-        let pickNewest = ugReaderJS + "\n;window.__ugBuiltIn = window.__ugReader;0"
-        let keepNewest = "if (!((window.__ugReader || {}).version >= (window.__ugBuiltIn || {}).version)) window.__ugReader = window.__ugBuiltIn;0"
-        guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
-        var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
-        URLSession.shared.dataTask(with: req) { data, resp, _ in
-            DispatchQueue.main.async {
-                guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
-                      js.contains("__ugReader") else { return builtIn() }
-                web.evaluateJavaScript(pickNewest) { _, _ in
-                    web.evaluateJavaScript(js + "\n;0") { _, err in
-                        if err != nil { builtIn() } else { web.evaluateJavaScript(keepNewest) { _, _ in then() } }
-                    }
+    private func withReader(_ web: WKWebView, then: @escaping () -> Void) { withUGReader(web, playerURL: playerURL, then: then) }
+}
+
+/// Puts window.__ugReader into the page: the newest copy from the player's site when it can be fetched
+/// (so fixes don't need an app reinstall), else the copy built into the app.
+func withUGReader(_ web: WKWebView, playerURL: String, then: @escaping () -> Void) {
+    let builtIn = { web.evaluateJavaScript(ugReaderJS + "\n;0") { _, _ in then() } }
+    // the site's copy wins only if it is at least as new as the one built into this app
+    let pickNewest = ugReaderJS + "\n;window.__ugBuiltIn = window.__ugReader;0"
+    let keepNewest = "if (!((window.__ugReader || {}).version >= (window.__ugBuiltIn || {}).version)) window.__ugReader = window.__ugBuiltIn;0"
+    guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
+    var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
+    URLSession.shared.dataTask(with: req) { data, resp, _ in
+        DispatchQueue.main.async {
+            guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
+                  js.contains("__ugReader") else { return builtIn() }
+            web.evaluateJavaScript(pickNewest) { _, _ in
+                web.evaluateJavaScript(js + "\n;0") { _, err in
+                    if err != nil { builtIn() } else { web.evaluateJavaScript(keepNewest) { _, _ in then() } }
                 }
             }
-        }.resume()
-    }
+        }
+    }.resume()
 }
 
 /// A tab opened from My Tabs: to make a song from it, or just to look at it.
@@ -228,12 +251,12 @@ struct UGLibraryRead: Decodable {
     var tabs: [UGTab]
     var reason: String
     var url: String
-    var signedIn: Bool
+    var signedIn: Bool?
 }
 
-/// Your imported tabs, searchable. A tap makes a song from the tab: the tab opens, the app reads it and offers
-/// Make this song (with the recording picked). A tab you've already made a song from opens that song; the
-/// eye button just shows the tab.
+/// Ultimate Guitar, the app's way: your My Tabs list and a search of all of Ultimate Guitar, as native lists.
+/// A tap on any tab makes a song from it (the tab opens behind a "Reading…" card, the app reads its chords and
+/// lyrics and offers Make this song). Tabs you've already made into songs have a check and open that song.
 struct UGLibraryView: View {
     var onUseTab: (String) -> Void
     var onOpenSong: (Song) -> Void = { _ in }
@@ -242,46 +265,106 @@ struct UGLibraryView: View {
     @State private var query = ""
     @State private var kind = "All"
     @State private var route: UGRoute?
+    @State private var searcher = UGSearcher()
+    @AppStorage("playerURL") private var playerURL = defaultPlayerURL
 
     var body: some View {
         let kinds = ["All"] + Array(Set(tabs.map(\.type))).sorted()
+        let q = query.trimmingCharacters(in: .whitespaces)
         let shown = tabs.filter { t in
             (kind == "All" || t.type == kind) &&
-            (query.isEmpty || t.title.localizedCaseInsensitiveContains(query) || t.artist.localizedCaseInsensitiveContains(query))
+            (q.isEmpty || t.title.localizedCaseInsensitiveContains(q) || t.artist.localizedCaseInsensitiveContains(q)
+             || "\(t.title) \(t.artist)".localizedCaseInsensitiveContains(q))
         }
         List {
-            if kinds.count > 2 {
-                Picker("Type", selection: $kind) { ForEach(kinds, id: \.self) { Text($0) } }.pickerStyle(.segmented)
-            }
-            Section {
-                ForEach(shown) { t in
-                    Button {
-                        if let s = made[t.url] { onOpenSong(s) } else { route = UGRoute(tab: t, make: true) }
-                    } label: { row(t, made: made[t.url] != nil) }
-                    .contextMenu {
-                        Button { route = UGRoute(tab: t, make: true) } label: {
-                            Label(made[t.url] == nil ? "Make a song" : "Make the song again", systemImage: "pianokeys")
+            if !q.isEmpty {
+                Section {
+                    if searcher.searching {
+                        HStack { ProgressView(); Text("Searching Ultimate Guitar…").foregroundStyle(.secondary) }
+                    } else if searcher.query == q {
+                        if let e = searcher.error { Text(e).foregroundStyle(.orange) }
+                        ForEach(searcher.results) { t in tabRow(t) }
+                    } else {
+                        Button { search() } label: {
+                            Label("Search all of Ultimate Guitar for \u{201C}\(q)\u{201D}", systemImage: "magnifyingglass")
                         }
-                        Button { route = UGRoute(tab: t, make: false) } label: { Label("Just show the tab", systemImage: "eye") }
+                    }
+                } header: { Text("Ultimate Guitar") } footer: {
+                    if searcher.query == q && !searcher.results.isEmpty {
+                        Text("Official and Chords tabs first, then by votes. Official tabs have lyrics timed to the recording.")
                     }
                 }
-            } footer: {
-                Text("Tap a tab to make it a song: it opens, the app reads its chords and lyrics, and your Mac makes the song from its recording. Songs you've made have a check and open straight away. Touch and hold a tab for more.")
+            }
+            if !tabs.isEmpty {
+                Section {
+                    if kinds.count > 2 && q.isEmpty {
+                        Picker("Type", selection: $kind) { ForEach(kinds, id: \.self) { Text($0) } }.pickerStyle(.segmented)
+                    }
+                    ForEach(shown) { t in tabRow(t) }
+                } header: { Text(q.isEmpty ? "My Tabs (\(tabs.count))" : "In My Tabs") } footer: {
+                    if q.isEmpty {
+                        Text("Tap a tab to make it a song: the app reads its chords and lyrics, and your Mac makes the song from its recording. Songs you've made have a check and open straight away. Touch and hold a tab for more.")
+                    }
+                }
+            } else if q.isEmpty {
+                Section {
+                    Text("Search above for any song, or bring in the tabs you saved on Ultimate Guitar.")
+                    Button("Import My Tabs") { route = UGRoute(tab: UGTab(title: "My Tabs", artist: "", url: ugMyTabs.absoluteString, type: "", tabID: 0), make: false) }
+                }
             }
         }
-        .searchable(text: $query, prompt: "Song or artist")
-        .navigationTitle("My Tabs (\(tabs.count))")
-        .navigationDestination(item: $route) { r in
-            UltimateGuitarView(start: URL(string: r.tab.url) ?? ugHome, onUseTab: onUseTab, onOpenSong: onOpenSong, autoUse: r.make)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search songs or artists")
+        .onSubmit(of: .search) { search() }
+        .navigationTitle("Ultimate Guitar")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { route = UGRoute(tab: UGTab(title: "Ultimate Guitar", artist: "", url: ugMyTabs.absoluteString, type: "", tabID: 0), make: false) } label: {
+                    Label("Website", systemImage: "safari")
+                }
+                .labelStyle(.titleAndIcon)
+            }
         }
-        .onAppear { tabs = UGLibrary.load(); made = UGLibrary.songsByTab(tabs) }
+        .navigationDestination(item: $route) { r in
+            UltimateGuitarView(start: URL(string: r.tab.url) ?? ugHome, onUseTab: onUseTab, onOpenSong: onOpenSong, autoUse: r.make,
+                               name: r.tab.title)
+        }
+        .background { UGHiddenWeb(web: searcher.web).frame(width: 2, height: 2).opacity(0.01).allowsHitTesting(false) }
+        .onAppear { tabs = UGLibrary.load(); made = UGLibrary.songsByTab(tabs + searcher.results) }
+        .onChange(of: searcher.results) { made = UGLibrary.songsByTab(tabs + searcher.results) }
+    }
+
+    private func search() {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searcher.search(q, playerURL: playerURL)
+    }
+
+    @ViewBuilder private func tabRow(_ t: UGTab) -> some View {
+        Button {
+            if let s = made[t.url] { onOpenSong(s) } else { route = UGRoute(tab: t, make: true) }
+        } label: { row(t, made: made[t.url] != nil) }
+        .contextMenu {
+            Button { route = UGRoute(tab: t, make: true) } label: {
+                Label(made[t.url] == nil ? "Make a song" : "Make the song again", systemImage: "pianokeys")
+            }
+            Button { route = UGRoute(tab: t, make: false) } label: { Label("Just show the tab", systemImage: "eye") }
+        }
     }
 
     private func row(_ t: UGTab, made: Bool) -> some View {
         HStack {
             VStack(alignment: .leading) {
                 Text(t.title).foregroundStyle(.primary)
-                Text("\(t.artist) · \(t.type)").font(.footnote).foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Text(t.artist)
+                    if !t.type.isEmpty {
+                        Text(t.type).font(.caption.weight(.semibold))
+                            .padding(.horizontal, 6).padding(.vertical, 1)
+                            .background((t.type == "Official" ? Color(red: 0.18, green: 0.9, blue: 0.77) : Color.secondary).opacity(0.18), in: Capsule())
+                    }
+                    if let v = t.votes, v > 0 { Text("\(v) votes") }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
             }
             Spacer()
             if made {
@@ -291,6 +374,77 @@ struct UGLibraryView: View {
         }
         .contentShape(Rectangle())
     }
+}
+
+/// Searches Ultimate Guitar for you: opens its search page in a web view you don't see (your own session, as if you
+/// had typed the search on the site) and reads the results it lists.
+@Observable final class UGSearcher: NSObject, WKNavigationDelegate, WKUIDelegate {
+    var results: [UGTab] = []
+    var searching = false
+    var query = ""
+    var error: String?
+    @ObservationIgnored lazy var web: WKWebView = makeUGWebView(delegate: self)
+    @ObservationIgnored private var playerURL = defaultPlayerURL
+    @ObservationIgnored private var tries = 0
+
+    func search(_ q: String, playerURL: String) {
+        query = q; results = []; error = nil; searching = true; tries = 3
+        self.playerURL = playerURL
+        var c = URLComponents(string: "https://www.ultimate-guitar.com/search.php")!
+        c.queryItems = [URLQueryItem(name: "search_type", value: "title"), URLQueryItem(name: "value", value: q)]
+        loadUG(web, c.url!)
+    }
+
+    func webView(_ web: WKWebView, didFinish navigation: WKNavigation!) {
+        guard searching, web.url?.path.hasPrefix("/search") == true else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.read() }
+    }
+
+    func webView(_ web: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
+    func webView(_ web: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { failed(error) }
+    func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(ugPolicy(action))
+    }
+
+    private func failed(_ e: Error) {
+        guard searching, (e as NSError).code != NSURLErrorCancelled else { return }
+        searching = false; error = "Couldn't reach Ultimate Guitar (\(e.localizedDescription))."
+    }
+
+    private func read() {
+        let q = query
+        withUGReader(web, playerURL: playerURL) { [weak self] in
+            guard let self else { return }
+            self.web.evaluateJavaScript("window.__ugReader.search ? window.__ugReader.search() : ''") { result, _ in
+                guard self.query == q, self.searching else { return }
+                let r = (result as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(UGLibraryRead.self, from: $0) }
+                if let r, !r.tabs.isEmpty {
+                    let rank = ["Official": 0, "Chords": 1, "Tabs": 2]
+                    self.results = r.tabs.enumerated().sorted { a, b in
+                        let ra = rank[a.element.type] ?? 3, rb = rank[b.element.type] ?? 3
+                        if ra != rb { return ra < rb }
+                        if (a.element.votes ?? 0) != (b.element.votes ?? 0) { return (a.element.votes ?? 0) > (b.element.votes ?? 0) }
+                        return a.offset < b.offset
+                    }.map(\.element)
+                    self.searching = false
+                } else if self.tries > 1 {
+                    // the list can arrive a moment after the page
+                    self.tries -= 1
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.read() }
+                } else {
+                    self.searching = false
+                    self.error = "No tabs found for \u{201C}\(q)\u{201D}."
+                }
+            }
+        }
+    }
+}
+
+/// Puts a web view in the window without showing it (pages load and run as they would on screen).
+struct UGHiddenWeb: UIViewRepresentable {
+    let web: WKWebView
+    func makeUIView(context: Context) -> UIView { let v = UIView(); v.addSubview(web); web.frame = CGRect(x: 0, y: 0, width: 1024, height: 768); v.clipsToBounds = true; return v }
+    func updateUIView(_ v: UIView, context: Context) {}
 }
 
 @Observable final class UGBrowserModel {
@@ -310,22 +464,15 @@ struct UGWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let config = WKWebViewConfiguration()
-        config.websiteDataStore = .default() // keeps your UG sign-in between visits, on this iPad only
-        config.defaultWebpagePreferences.preferredContentMode = .desktop // the full site, whose pages carry the tab data
-        config.userContentController.addUserScript(WKUserScript(source: ugCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.isInspectable = true
-        web.allowsBackForwardNavigationGestures = true
-        web.navigationDelegate = context.coordinator
+        let web = makeUGWebView(delegate: context.coordinator)
         model.web = web
-        web.load(URLRequest(url: start))
+        loadUG(web, start)
         return web
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {}
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let model: UGBrowserModel
         init(model: UGBrowserModel) { self.model = model }
 
@@ -336,8 +483,67 @@ struct UGWebView: UIViewRepresentable {
             model.loads += 1
             if let next = model.afterLoad { model.afterLoad = nil; DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: next) }
         }
+
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            decisionHandler(ugPolicy(action))
+        }
+
+        /// Links that open a new window (target=_blank) open here instead.
+        func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
+                     windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if let url = action.request.url, ugPolicy(action) != .cancel { web.load(URLRequest(url: url)) }
+            return nil
+        }
     }
 }
+
+/// A web view for Ultimate Guitar pages: your sign-in, the desktop page (which carries the tab data; the iPad
+/// version of an Official tab is only a picture of it), and the page capture below.
+func makeUGWebView(delegate: (WKNavigationDelegate & WKUIDelegate)?) -> WKWebView {
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .default() // keeps your UG sign-in between visits, on this iPad only
+    config.defaultWebpagePreferences.preferredContentMode = .desktop
+    config.userContentController.addUserScript(WKUserScript(source: ugDesktopJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+    config.userContentController.addUserScript(WKUserScript(source: ugCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    let web = WKWebView(frame: .zero, configuration: config)
+    web.isInspectable = true
+    web.allowsBackForwardNavigationGestures = true
+    web.navigationDelegate = delegate
+    web.uiDelegate = delegate
+    return web
+}
+
+/// Loads a UG page after dropping the cookie that makes UG serve its iPad pages (set by UG's own script when it
+/// sees a touch screen on a "Mac"): those show Official tabs only as a picture, with no chords or lyrics.
+func loadUG(_ web: WKWebView, _ url: URL) {
+    let store = web.configuration.websiteDataStore.httpCookieStore
+    store.getAllCookies { cookies in
+        let ipad = cookies.filter { $0.name.hasPrefix("_ug_force_ipad") }
+        let group = DispatchGroup()
+        for c in ipad { group.enter(); store.delete(c) { group.leave() } }
+        group.notify(queue: .main) { web.load(URLRequest(url: url)) }
+    }
+}
+
+/// Keeps every link inside the app: no jumping to the Ultimate Guitar app (universal links) or the App Store.
+func ugPolicy(_ action: WKNavigationAction) -> WKNavigationActionPolicy {
+    guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
+    if scheme == "about" || scheme == "data" || scheme == "blob" { return .allow }
+    guard scheme == "http" || scheme == "https" else { return .cancel } // ug://, itms-apps:// and the like
+    let host = url.host?.lowercased() ?? ""
+    if host.hasSuffix("apps.apple.com") || host.hasSuffix("itunes.apple.com") || host.hasPrefix("app.") && host.hasSuffix("ultimate-guitar.com") { return .cancel }
+    // WebKit's "allow without trying the app link" (rawValue 3): opens the page here instead of in UG's app
+    return WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.allow.rawValue + 2) ?? .allow
+}
+
+/// Runs first in every UG page: UG's pages switch to their iPad version when a "Mac" has a touch screen (that's
+/// how an iPad's desktop browser looks). Saying the platform isn't a Mac keeps the desktop page.
+let ugDesktopJS = """
+(() => {
+  try { Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Linux x86_64', configurable: true }); } catch (e) {}
+  try { document.cookie = '_ug_force_ipad_v2=; path=/; domain=.ultimate-guitar.com; expires=Thu, 01 Jan 1970 00:00:00 GMT'; } catch (e) {}
+})();
+"""
 
 /// Runs in the UG page before its own scripts. Official tabs load their chords and timed lyrics with a request to
 /// api-web…/v1/tab/pro/meta; this keeps a copy of that answer (the page's own request, nothing extra is fetched).
@@ -385,7 +591,7 @@ let ugCaptureJS = """
 let ugReaderJS = #"""
 // Runs inside Ultimate Guitar pages in the iPad app's UG browser (UltimateGuitarView.swift fetches this file from
 // the player's site, so fixes reach the app without reinstalling it; the app keeps a built-in copy as a fallback).
-// Defines window.__ugReader = { tab(), status(), meta(), videos(), library(), debug() }; each returns a JSON string.
+// Defines window.__ugReader = { tab(), status(), meta(), videos(), search(), library(), debug() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
     // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
@@ -400,7 +606,7 @@ window.__ugReader = (() => {
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
-    version: 4,
+    version: 5,
     /**
      * The open tab's data, as one JSON bundle for the player (docs/player/import-ug.js readUG):
      * { kind: 'ug-bundle', proMeta (an Official tab's timed JSON, captured as the page loaded, or null),
@@ -500,6 +706,44 @@ window.__ugReader = (() => {
           thumb: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg', plain: true });
       });
       return JSON.stringify(out.slice(0, 12));
+    },
+    /**
+     * A search results page (ultimate-guitar.com/search.php) -> { tabs: [{ title, artist, url, type, id, rating, votes }],
+     * reason, url }. Takes every tab listed in the page data (wherever it sits), else the tab links on the page.
+     */
+    search() {
+      const d = store();
+      const out = [], seen = new Set();
+      const walk = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 7) return;
+        if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
+        const url = o.tab_url || o.song_url;
+        if (typeof url === 'string' && /\/tab\//.test(url) && (o.song_name || o.name)) {
+          const u = url.split('?')[0];
+          if (!seen.has(u) && !/^(Pro|Power|Video|Drums|Bass|Ukulele)$/i.test(String(o.type || ''))) {
+            seen.add(u);
+            out.push({ title: String(o.song_name || o.name || ''), artist: String(o.artist_name || o.band_name || ''), url: u,
+              type: String(o.type || o.type_name || ''), id: Number(o.id || o.tab_id) || 0,
+              rating: Number(o.rating) || 0, votes: Number(o.votes) || 0 });
+          }
+          return;
+        }
+        for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, depth + 1);
+      };
+      walk(dig(d, ['store', 'page', 'data']), 0);
+      let reason = out.length ? 'ok' : d ? 'no-results' : 'no-store';
+      if (!out.length) {
+        for (const a of document.querySelectorAll('a[href*="tabs.ultimate-guitar.com/tab/"]')) {
+          const u = a.href.split('?')[0];
+          const m = /\/tab\/([^/]+)\/(.+)-(chords|tabs|official)-(\d+)$/.exec(u);
+          if (!m || seen.has(u)) continue;
+          seen.add(u);
+          const nice = (x) => x.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          out.push({ title: (a.textContent || '').trim() || nice(m[2]), artist: nice(m[1]), url: u, type: nice(m[3]), id: Number(m[4]), rating: 0, votes: 0 });
+        }
+        if (out.length) reason = 'links';
+      }
+      return JSON.stringify({ tabs: out, reason, url: location.href });
     },
     /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */
     library() {

@@ -1,6 +1,6 @@
 // Runs inside Ultimate Guitar pages in the iPad app's UG browser (UltimateGuitarView.swift fetches this file from
 // the player's site, so fixes reach the app without reinstalling it; the app keeps a built-in copy as a fallback).
-// Defines window.__ugReader = { tab(), status(), meta(), videos(), library(), debug() }; each returns a JSON string.
+// Defines window.__ugReader = { tab(), status(), meta(), videos(), search(), library(), debug() }; each returns a JSON string.
 window.__ugReader = (() => {
   const store = () => {
     // the page removes its .js-store once its scripts have read it; the app keeps a copy taken as the page loaded
@@ -15,7 +15,7 @@ window.__ugReader = (() => {
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
-    version: 4,
+    version: 5,
     /**
      * The open tab's data, as one JSON bundle for the player (docs/player/import-ug.js readUG):
      * { kind: 'ug-bundle', proMeta (an Official tab's timed JSON, captured as the page loaded, or null),
@@ -115,6 +115,44 @@ window.__ugReader = (() => {
           thumb: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg', plain: true });
       });
       return JSON.stringify(out.slice(0, 12));
+    },
+    /**
+     * A search results page (ultimate-guitar.com/search.php) -> { tabs: [{ title, artist, url, type, id, rating, votes }],
+     * reason, url }. Takes every tab listed in the page data (wherever it sits), else the tab links on the page.
+     */
+    search() {
+      const d = store();
+      const out = [], seen = new Set();
+      const walk = (o, depth) => {
+        if (!o || typeof o !== 'object' || depth > 7) return;
+        if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
+        const url = o.tab_url || o.song_url;
+        if (typeof url === 'string' && /\/tab\//.test(url) && (o.song_name || o.name)) {
+          const u = url.split('?')[0];
+          if (!seen.has(u) && !/^(Pro|Power|Video|Drums|Bass|Ukulele)$/i.test(String(o.type || ''))) {
+            seen.add(u);
+            out.push({ title: String(o.song_name || o.name || ''), artist: String(o.artist_name || o.band_name || ''), url: u,
+              type: String(o.type || o.type_name || ''), id: Number(o.id || o.tab_id) || 0,
+              rating: Number(o.rating) || 0, votes: Number(o.votes) || 0 });
+          }
+          return;
+        }
+        for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v, depth + 1);
+      };
+      walk(dig(d, ['store', 'page', 'data']), 0);
+      let reason = out.length ? 'ok' : d ? 'no-results' : 'no-store';
+      if (!out.length) {
+        for (const a of document.querySelectorAll('a[href*="tabs.ultimate-guitar.com/tab/"]')) {
+          const u = a.href.split('?')[0];
+          const m = /\/tab\/([^/]+)\/(.+)-(chords|tabs|official)-(\d+)$/.exec(u);
+          if (!m || seen.has(u)) continue;
+          seen.add(u);
+          const nice = (x) => x.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+          out.push({ title: (a.textContent || '').trim() || nice(m[2]), artist: nice(m[1]), url: u, type: nice(m[3]), id: Number(m[4]), rating: 0, votes: 0 });
+        }
+        if (out.length) reason = 'links';
+      }
+      return JSON.stringify({ tabs: out, reason, url: location.href });
     },
     /** My Tabs -> { tabs: [{ title, artist, url, type, id }], reason, url, signedIn } */
     library() {
