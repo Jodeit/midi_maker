@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-4';
+export const PLAYER_VERSION = '2026.12.10-5';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -48,7 +48,10 @@ export async function openFile(name, bytes) {
 
 let original = null; // the score as loaded, before Simplify
 // A song (transcribed MIDI etc.) can carry a chord layer made from a chord sheet: then `part` picks what to show.
-let song = null, layer = null, part = localStorage['player.part'] || 'chords';
+// Part starts on Full song (the transcription); Chords only when the song has no notes of its own. The choice
+// is kept per song.
+let song = null, layer = null, part = 'full';
+const partKey = () => song && 'player.part:' + song.title;
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
@@ -58,6 +61,7 @@ function show(score) {
     if (saved) try { const o = JSON.parse(saved); layer = makeLayer(o.text, o.ug ? ugSheet(o.ug) : null, o.opts); } catch (e) { console.warn(e); }
     // no chord sheet for this song: use the chords heard in the recording
     if (!layer) try { layer = heardLayer(chordOpts()); } catch (e) { console.warn(e); }
+    part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
   }
   partUI();
   return present(compose());
@@ -224,7 +228,7 @@ async function loadBytes(name, bytes) {
 }
 $('part').onchange = () => {
   part = $('part').value;
-  localStorage['player.part'] = part;
+  if (song) localStorage[partKey()] = part;
   refresh(compose());
 };
 for (const [k, label] of Object.entries(MODES)) $('part').add(new Option(label, k));
@@ -372,17 +376,42 @@ function makeLayer(text, ug, opts) {
     timed = a.chords.map((c, i) => ({ name: c.name, t: al[i].t, d: al[i].d }));
     lyrics = warp(a.lyrics, a.chords.map((c) => c.t), timed.map((c) => c.t));
   }
+  timed = snapToBeats(timed, beats);
   const arr = arrangeTimed(timed, { style: opts.style, transpose: shift ? opts.transpose : 0, useCapo: !!shift && opts.useCapo,
     capo: ug?.meta?.capo || 0, beatLen: () => beat0, fitBeats: true });
   const out = [];
   for (const tr of arr.tracks) for (const n of tr.notes) out.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
   return { notes: out, chords: arr.chords, lyrics };
 }
+/**
+ * Put each chord change on the song's nearest beat, so the chord part's pattern lands on the beats of the
+ * recording (the beat tracker's grid, which follows the real tempo). Chords squeezed to nothing are dropped.
+ */
+function snapToBeats(timed, beats) {
+  const bt = (beats || []).map((b) => b.t);
+  if (bt.length < 4 || !timed.length) return timed;
+  const near = (t) => {
+    let lo = 0, hi = bt.length - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bt[m] <= t) lo = m; else hi = m; }
+    const best = Math.abs(bt[lo] - t) <= Math.abs(bt[hi] - t) ? bt[lo] : bt[hi];
+    const gap = (bt[hi] - bt[lo]) || 0.5;
+    return Math.abs(best - t) <= gap * 0.6 ? best : t; // outside the grid (intro, outro): as it was
+  };
+  const out = [];
+  for (const c of timed) {
+    const a = near(c.t), b = near(c.t + c.d);
+    if (b - a < 0.05) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.t + prev.d > a) prev.d = Math.max(0.05, a - prev.t);
+    out.push({ ...c, t: a, d: b - a });
+  }
+  return out;
+}
 /** The chords heard in the song itself (detect.js), voiced in the chosen style. */
 function heardLayer(opts) {
-  const timed = detectChords(song.notes, song.beats);
-  if (timed.length < 2) return null;
   const beats = song.beats || [];
+  const timed = snapToBeats(detectChords(song.notes, song.beats), beats);
+  if (timed.length < 2) return null;
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
   const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true });
   const notes = [];
@@ -399,8 +428,7 @@ function setSheet(data, { keep = false } = {}) {
   const opts = chordOpts();
   layer = makeLayer(text, ug, opts);
   try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: ug?.meta || null, opts }); } catch {}
-  if (part === 'full') part = 'chords';
-  partUI();
+  partUI(); // the part you're on stays (Full song by default)
   refresh(compose());
   return { chords: layer.chords.length, timed: !!ug?.timed };
 }
@@ -463,7 +491,7 @@ $('chGo').onclick = () => {
       layer = makeLayer(text, pendingUG, opts);
       // remember it for this song, so it comes back the next time the song is opened
       try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: pendingUG?.meta || null, opts }); } catch {}
-      if (part === 'full') part = 'chords';
+      if (part === 'full') { part = 'chords'; localStorage[partKey()] = part; } // you pasted chords: show them
       partUI();
       refresh(compose());
       $('chordDlg').close();
