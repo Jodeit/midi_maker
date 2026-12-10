@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords } from './lyrics.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-5';
+export const PLAYER_VERSION = '2026.12.10-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -365,7 +365,9 @@ function makeLayer(text, ug, opts) {
     const prior = ut.map((c) => c.t + off.offset);
     const al = alignChords(ut.map((c) => c.name), notes, { shift, prior });
     timed = ut.map((c, i) => ({ ...c, ...(al ? al[i] : { t: prior[i] }) }));
-    lyrics = ul && warp(ul, ut.map((c) => c.t), timed.map((c) => c.t));
+    // the tab's syllable times are exact for its video: move them as one (the chords' overall offset), not
+    // chord by chord; refineLyrics then puts them on the singer once the vocal track is decoded
+    lyrics = ul && ul.map((l) => ({ ...l, t: l.t + off.offset, parts: l.parts && l.parts.map((p) => ({ ...p, t: p.t + off.offset })) }));
   } else {
     const sheet = parseSheet(text);
     if (!sheet.lines.length) throw new Error('No chords found in the sheet.');

@@ -61,3 +61,19 @@ assert.ok(lines[0].parts.length === 3 && lines[0].parts[2].t < 5);
   assert.ok(Math.abs(ts[2] - 4.4) < 0.05, 'word 3 on its onset ' + ts);
 }
 console.log('lyrics tests passed');
+
+// a tab timed to a video with a different lead-in: the words are found 5 s later, not just within ±1 s
+{
+  const { lyricOffset, refineLyrics } = await import('../docs/player/lyrics.js');
+  const syl = []; for (let i = 0; i < 40; i++) syl.push(10 + i * 0.7 + ((i * 7) % 5) * 0.09);
+  const frames = 9000, onset = new Float32Array(frames), db = new Float32Array(frames).fill(-60);
+  for (const t of syl) { const f = Math.round((t + 5) / 0.01); onset[f] = 10; for (let k = f; k < f + 30; k++) db[k] = -5; }
+  const near = (t) => { const f = Math.round(t / 0.01); let m = 0; for (let k = f - 2; k <= f + 2; k++) if (onset[k] > m) m = onset[k]; return m; };
+  assert.ok(Math.abs(lyricOffset(syl, near) - 5) < 0.02, 'found the 5 s shift');
+  const lines = [0, 10, 20, 30].map((i) => ({ t: syl[i], text: 'x', parts: syl.slice(i, i + 10).map((t) => ({ t, text: 'la ' })) }));
+  const out = refineLyrics(lines, { hop: 0.01, db, onset });
+  assert.ok(Math.abs(out[1].parts[3].t - (syl[13] + 5)) < 0.02);
+  // nothing to go on: left alone
+  assert.equal(lyricOffset(syl, () => 0), 0);
+}
+console.log('lyric offset ok');
