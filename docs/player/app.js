@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.10-11';
+export const PLAYER_VERSION = '2026.12.11-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -765,7 +765,7 @@ async function togglePlay() {
 }
 $('play').onclick = togglePlay;
 $('restart').onclick = () => { engine.seek(engine.loop ? engine.loop.a : engine.start); piano.stopAll(); };
-$('seek').oninput = () => { engine.seek(+$('seek').value); piano.stopAll(); };
+$('seek').oninput = () => { engine.seek(+$('seek').value); piano.stopAll(); lastSeek = ''; };
 $('loop').onclick = () => {
   if (!engine.loop && engine._a == null) { engine._a = Math.max(0, engine.time); }
   else if (!engine.loop) {
@@ -869,7 +869,9 @@ function resize() {
 }
 addEventListener('resize', resize);
 
-let last = performance.now();
+let last = performance.now(), lastSeek = '';
+const shown = new Map();
+const setText = (id, text) => { if (shown.get(id) !== text) { shown.set(id, text); $(id).textContent = text; } };
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (engine && lay) {
@@ -879,15 +881,20 @@ function frame(now) {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, waiting: engine.waiting, theme: THEMES[theme],
     });
-    $('play').textContent = engine.playing ? '❚❚' : '▶';
-    if (document.activeElement !== $('seek')) $('seek').value = Math.max(0, engine.time);
+    // only touch the page when something changed: rewriting text every frame costs layout time
+    // on the iPad, and a busy frame delays the next key press from your keyboard
+    setText('play', engine.playing ? '❚❚' : '▶');
+    const seekVal = String(Math.max(0, engine.time).toFixed(1));
+    if (document.activeElement !== $('seek') && seekVal !== lastSeek) { $('seek').value = seekVal; lastSeek = seekVal; }
     const bar = engine.score.bars?.length ? barAt(engine.score.bars, Math.max(0, engine.time)) : null;
-    $('clock').textContent = fmt(engine.time) + ' / ' + fmt(engine.score.duration) + (bar ? ' · bar ' + bar.n : '');
+    setText('clock', fmt(engine.time) + ' / ' + fmt(engine.score.duration) + (bar ? ' · bar ' + bar.n : ''));
     const s = engine.stats;
-    $('stats').textContent = s.acc == null ? '' : `${s.hit} right · ${s.miss} missed · ${s.acc}%`;
-    $('loop').classList.toggle('on', !!engine.loop || engine._a != null);
-    $('loop').textContent = engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop';
-    $('waitNote').hidden = !(engine.waiting && engine.playing);
+    setText('stats', s.acc == null ? '' : `${s.hit} right · ${s.miss} missed · ${s.acc}%`);
+    const loopOn = !!engine.loop || engine._a != null;
+    if ($('loop').classList.contains('on') !== loopOn) $('loop').classList.toggle('on', loopOn);
+    setText('loop', engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop');
+    const hideWait = !(engine.waiting && engine.playing);
+    if ($('waitNote').hidden !== hideWait) $('waitNote').hidden = hideWait;
     showLyrics(engine.score, engine.time);
   }
   requestAnimationFrame(frame);

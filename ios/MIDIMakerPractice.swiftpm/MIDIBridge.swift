@@ -5,7 +5,8 @@ import Foundation
 /// Callbacks arrive on the main thread.
 final class MIDIBridge {
     var onSources: (([[String: Any]]) -> Void)?
-    var onMessage: ((Int, [UInt8]) -> Void)?
+    /// All the messages from one CoreMIDI callback at once (source id, bytes), so a chord is one hop.
+    var onMessages: (([(Int, [UInt8])]) -> Void)?
 
     private var client = MIDIClientRef()
     private var port = MIDIPortRef()
@@ -27,9 +28,8 @@ final class MIDIBridge {
             let source = Int(bitPattern: sourceRef)
             let messages = MIDIBridge.messages(in: eventList)
             guard !messages.isEmpty else { return }
-            DispatchQueue.main.async {
-                for bytes in messages { self?.onMessage?(source, bytes) }
-            }
+            let batch = messages.map { (source, $0) }
+            DispatchQueue.main.async { self?.onMessages?(batch) }
         }
         connectAllSources()
     }

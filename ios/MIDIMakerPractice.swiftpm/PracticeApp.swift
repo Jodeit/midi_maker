@@ -10,6 +10,8 @@ struct PracticeApp: App {
     init() {
         // Play through the speaker even with the silent switch on, like any music app.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        // Small audio buffers: notes you play on a MIDI keyboard come out sooner (5 ms instead of ~23 ms).
+        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
         try? AVAudioSession.sharedInstance().setActive(true)
     }
 

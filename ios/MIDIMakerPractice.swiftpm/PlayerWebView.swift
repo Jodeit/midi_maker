@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.10-11"
+let appBuild = "2026.12.11-1"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -101,9 +101,12 @@ struct PlayerWebView: UIViewRepresentable {
                       let json = String(data: data, encoding: .utf8) else { return }
                 self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.sources(\(json))")
             }
-            bridge.onMessage = { [weak self] source, bytes in
-                let list = bytes.map(String.init).joined(separator: ",")
-                self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.receive(\(source),[\(list)])")
+            bridge.onMessages = { [weak self] batch in
+                // one JavaScript call per CoreMIDI callback (a chord arrives together), not one per note
+                let calls = batch.map { source, bytes in
+                    "m.receive(\(source),[\(bytes.map(String.init).joined(separator: ","))]);"
+                }.joined()
+                self?.webView?.evaluateJavaScript("(m=>{if(m){\(calls)}})(window.__nativeMIDI)", completionHandler: nil)
             }
         }
 
