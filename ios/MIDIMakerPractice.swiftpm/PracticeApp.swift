@@ -7,6 +7,8 @@ let defaultPlayerURL = "https://jodeit.github.io/midi_maker/player.html"
 
 @main
 struct PracticeApp: App {
+    // background downloads from the Mac, and taps on "song is ready" notifications
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() {
         // Play through the speaker even with the silent switch on, like any music app.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
@@ -33,6 +35,8 @@ struct ContentView: View {
     @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
     @State private var pageHasUI = true
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var center = JobCenter.shared
 
     var body: some View {
         PlayerWebView(url: URL(string: playerURL) ?? URL(string: defaultPlayerURL)!,
@@ -56,6 +60,22 @@ struct ContentView: View {
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(8)
                 }
+            }
+            // songs being made: a small pill under the player's toolbar, then "ready" with Play
+            .overlay(alignment: .top) {
+                JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
+                    .padding(.top, 62)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { center.sceneChanged(onScreen: true) }
+                else if phase == .background { center.sceneChanged(onScreen: false) }
+            }
+            .onChange(of: center.openRequest) { _, req in
+                guard let req else { return }
+                center.openRequest = nil
+                showMake = false; showSettings = false
+                song = (UUID(), req)
+                center.justFinished = nil
             }
             .sheet(isPresented: $showSettings) {
                 SettingsView(playerURL: $playerURL,

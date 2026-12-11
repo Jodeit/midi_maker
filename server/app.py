@@ -1,5 +1,5 @@
 """Tiny job server. Run: python server/app.py   (env: MIDI_MAKER_KEY to fix the access key, PORT)"""
-import base64, json, os, queue, re, secrets, shutil, threading, uuid
+import base64, itertools, json, os, queue, re, secrets, shutil, threading, time, uuid
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -18,6 +18,11 @@ BUCKET = os.environ.get("MIDI_MAKER_BUCKET")
 ON_LAMBDA = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and BUCKET)
 JOB_ID = re.compile(r"^[0-9a-f]{10}$")
 LOCK = threading.Lock()  # one heavy job at a time
+SEQ = itertools.count()  # job order, for "N songs ahead of this one"
+
+
+class Cancelled(Exception):
+    pass
 app = Flask(__name__)
 
 
@@ -92,7 +97,7 @@ def create():
             FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
             Payload=json.dumps({"job": jid, "url": url, "key": KEY, "arrange": arrange}).encode())
         return jsonify(id=jid)
-    JOBS[jid] = {"status": "queued", "step": "Queued", "error": None}
+    JOBS[jid] = {"status": "queued", "step": "Queued", "error": None, "seq": next(SEQ)}
     trim = data.get("trim", True) not in (False, 0, "false", "0", "no")  # skip a music video's talking/silent lead-in
     threading.Thread(target=work, args=(jid, url, arrange, trim), daemon=True).start()
     return jsonify(id=jid)
@@ -100,14 +105,27 @@ def create():
 
 def work(jid, url, arrange=None, trim=True):
     job = JOBS[jid]
+
+    def step(s):
+        if job.get("cancel"):
+            raise Cancelled()
+        job.update(step=s)
+
     with LOCK:
+        if job.get("cancel"):
+            job.update(status="error", error="Cancelled")
+            return
         try:
             job.update(status="running")
             info = {}
             path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=lambda s: job.update(step=s), arrange=arrange, trim=trim, info=info)
+                             progress=step, arrange=arrange, trim=trim, info=info)
             job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0),
                        name=info.get("name"))
+            # kept with the song so its name survives a server restart (restore_jobs)
+            (JOBS_DIR / jid / "job.json").write_text(json.dumps({"name": info.get("name")}))
+        except Cancelled:
+            job.update(status="error", error="Cancelled")
         except Exception as e:
             job.update(status="error", error=str(e))
         finally:
@@ -116,6 +134,19 @@ def work(jid, url, arrange=None, trim=True):
             if job["status"] == "error":
                 shutil.rmtree(JOBS_DIR / jid, ignore_errors=True)
             prune_jobs()
+
+
+def job_status(jid):
+    """What the app shows for a job: status, step (with the queue position while it waits), error, name."""
+    j = JOBS.get(jid)
+    if not j:
+        return None
+    step = j["step"]
+    if j["status"] == "queued":
+        ahead = sum(1 for v in list(JOBS.values())
+                    if v["status"] in ("queued", "running") and v.get("seq", -1) < j.get("seq", -1) and not v.get("cancel"))
+        step = "Waiting for the song ahead" if ahead == 1 else f"Waiting for {ahead} songs ahead" if ahead else "Starting"
+    return {"status": j["status"], "step": step, "error": j["error"], "name": j.get("name")}
 
 
 def check_url(url):
@@ -254,10 +285,55 @@ def status(jid):
         if not st:
             return jsonify(error="unknown job"), 404
         return jsonify(status=st["status"], step=st["step"], error=st["error"])
+    st = job_status(jid)
+    if not st:
+        return jsonify(error="unknown job"), 404
+    return jsonify(**st)
+
+
+@app.route("/api/jobs/<jid>", methods=["DELETE"])
+def cancel(jid):
+    """Stop a job: a queued one never starts, a running one stops at its next step. Finished songs stay."""
     j = JOBS.get(jid)
     if not j:
         return jsonify(error="unknown job"), 404
-    return jsonify(status=j["status"], step=j["step"], error=j["error"], name=j.get("name"))
+    if j["status"] in ("queued", "running"):
+        j["cancel"] = True
+    return jsonify(ok=True)
+
+
+@app.route("/api/jobs/<jid>/wait")
+def wait(jid):
+    """Holds the request open until the job ends, then sends its status as the last line.
+
+    The iPad app downloads this in a background URL session: iOS keeps the download going while the app is
+    closed or the iPad is locked, and wakes the app when it ends, so the app can fetch the song and say it's ready.
+    A space and newline every few seconds keeps the connection from timing out. Gives up after `max` seconds
+    (default 2 h) with status "waiting", so the app asks again.
+    """
+    if ON_LAMBDA:
+        return jsonify(error="not here"), 404
+    limit = min(float(request.args.get("max", 7200)), 7200)
+    every = float(request.args.get("every", 5))
+
+    def stream():
+        t0 = time.time()
+        while True:
+            st = job_status(jid)
+            if not st:
+                yield json.dumps({"status": "error", "error": "Your Mac doesn't have this song any more (it may have restarted). Try again."}) + "\n"
+                return
+            if st["status"] in ("done", "error"):
+                yield json.dumps(st) + "\n"
+                return
+            if time.time() - t0 > limit:
+                yield json.dumps(dict(st, status="waiting")) + "\n"
+                return
+            yield " \n"
+            time.sleep(every)
+
+    return Response(stream_with_context(stream()), mimetype="application/x-ndjson",
+                    headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 @app.route("/api/jobs/<jid>/midi")
@@ -306,7 +382,11 @@ def restore_jobs(keep=KEEP_JOBS):
     for d in done[:keep]:
         for w in d.glob("*.wav"):
             w.unlink(missing_ok=True)
-        JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid")}
+        try:
+            name = json.loads((d / "job.json").read_text()).get("name")
+        except Exception:
+            name = None
+        JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid"), "name": name}
 
 
 def prune_jobs(keep=KEEP_JOBS):

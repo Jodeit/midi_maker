@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Added to the app's Info.plist (Package.swift additionalInfoPlistContentFilePath).
+	     Songs made on the iPad keep going after you leave the app (BGContinuedProcessingTask, iPadOS 26+): JobCenter.swift -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.github.jodeit.midimaker.practice.make.*</string>
+	</array>
+</dict>
+</plist>

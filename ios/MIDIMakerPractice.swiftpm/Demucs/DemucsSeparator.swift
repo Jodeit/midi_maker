@@ -86,6 +86,7 @@ public final class DemucsSeparator {
 
         let offsets = Array(Swift.stride(from: 0, to: length, by: stride))
         for (ci, offset) in offsets.enumerated() {
+            try Task.checkCancellation()  // Cancel in Songs
             let chunkLen = min(seg, length - offset)
             // TensorChunk.padded: centre the chunk, take real context from neighbours, zeros past the ends.
             let delta = seg - chunkLen

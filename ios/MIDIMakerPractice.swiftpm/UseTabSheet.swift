@@ -43,8 +43,7 @@ struct UseTabSheet: View {
     @AppStorage("backendKey") private var backendKey = ""
     @State private var video = ""
     @State private var pasted = ""
-    @State private var running = false
-    @State private var stage = ""
+    @State private var added = false
     @State private var error: String?
     @State private var songs: [Song] = []
     @State private var preview: YTResult?
@@ -107,58 +106,54 @@ struct UseTabSheet: View {
                                 .buttonStyle(.borderless)
                         }
                     }
-                    .disabled(running)
                     if searching { HStack { ProgressView(); Text("Searching YouTube…") } }
                     if let searchError { Text(searchError).foregroundStyle(.orange) }
                     if !searched && !backend.isEmpty {
-                        Button(picked.videos.isEmpty ? "Find it on YouTube" : "More from YouTube") { findOnYouTube() }.disabled(running || searching)
+                        Button(picked.videos.isEmpty ? "Find it on YouTube" : "More from YouTube") { findOnYouTube() }.disabled(searching)
                     }
                     TextField("Or paste a YouTube link", text: $pasted)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .disabled(running)
                 } header: { Text("Recording") } footer: {
                     Text(picked.videos.isEmpty
                          ? "Tap Find it on YouTube, then pick the recording. Tap ▶ to watch one first."
                          : "The videos Ultimate Guitar shows for this song; the first is usually the original recording. Tap ▶ to watch one first.")
                 }
                 Section {
-                    Toggle("Skip the video's intro", isOn: $trimIntro).disabled(running)
-                    Button(running ? "Working…" : "Make this song") { make() }
-                        .disabled((pasted.contains("http") ? false : video.isEmpty) || backend.isEmpty || running)
+                    Toggle("Skip the video's intro", isOn: $trimIntro)
+                    if added {
+                        Label("Added. Your Mac is making it: keep browsing or go and play. It'll be in Songs, and you'll get a notice when it's ready.",
+                              systemImage: "checkmark.circle.fill")
+                            .foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
+                    } else {
+                        Button("Make this song") { make() }
+                            .disabled((pasted.contains("http") ? false : video.isEmpty) || backend.isEmpty)
+                    }
                     if backend.isEmpty {
                         Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
                     }
                 } footer: {
                     Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills. Skip the video's intro cuts talking or sound effects before the music starts; turn it off if a song's quiet opening gets cut.")
                 }
-                if running || !stage.isEmpty {
-                    Section("Progress") {
-                        Text(stage)
-                        if running { ProgressView() }
-                    }
-                }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section("Or") {
-                    Button("Use with the song that's open") { dismiss(); onUseTab(picked.data) }.disabled(running)
+                    Button("Use with the song that's open") { dismiss(); onUseTab(picked.data) }
                     if !songs.isEmpty {
                         Menu("Attach to one of my songs") {
                             ForEach(songs) { s in Button(s.title) { attach(s) } }
                         }
-                        .disabled(running)
                     }
                 }
             }
             .navigationTitle("Use this tab")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(running) }
+                ToolbarItem(placement: .cancellationAction) { Button(added ? "Done" : "Cancel") { dismiss() } }
             }
             .onAppear {
                 songs = SongLibrary.all()
                 if video.isEmpty { video = picked.videos.first?.id ?? "" }
                 if picked.videos.isEmpty && !backend.isEmpty && !searched && !searching { findOnYouTube() }
             }
-            .interactiveDismissDisabled(running)
             .sheet(item: $preview) { v in
                 YTPreviewSheet(video: v, action: "Make this song") { video = v.id; pasted = ""; make() }
             }
@@ -171,28 +166,17 @@ struct UseTabSheet: View {
         onOpenSong(s)
     }
 
+    /// Hands the video to your Mac and comes straight back; the song is made in the background (JobCenter).
     private func make() {
-        running = true; error = nil; stage = "Sending the video to your Mac"
-        UIApplication.shared.isIdleTimerDisabled = true
+        guard !added else { return }
+        error = nil
         let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
         let link = p.contains("http") ? p : "https://www.youtube.com/watch?v=\(video)"
-        let song = Song(midiURL: SongLibrary.url(for: name + ".mid"))
-        let (base, key, data) = (backend, backendKey, picked.data)
+        JobCenter.shared.makeOnMac(link: link, title: name, trim: trimIntro, tab: picked.data, backend: backend, key: backendKey)
+        added = true
         Task {
-            let r = await MacBackend.convert(link: link, backend: base, key: key, into: song, trim: trimIntro) { s in Task { @MainActor in stage = s } }
-            await MainActor.run {
-                running = false
-                UIApplication.shared.isIdleTimerDisabled = false
-                switch r {
-                case .success(let s):
-                    SongLibrary.saveTab(data, for: s)
-                    stage = "Done."
-                    dismiss()
-                    onOpenSong(s)
-                case .failure(let e):
-                    error = e.localizedDescription; stage = ""
-                }
-            }
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            dismiss()
         }
     }
 }

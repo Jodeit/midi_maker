@@ -32,13 +32,16 @@ let package = Package(
             ],
             capabilities: [
                 .bluetoothAlways(purposeString: "Bluetooth lets you connect a wireless MIDI keyboard.")
-            ]
+            ],
+            // lets songs made on the iPad keep going in the background (JobCenter.swift)
+            additionalInfoPlistContentFilePath: "BackgroundTasks.plist"
         )
     ],
     targets: [
         .executableTarget(
             name: "AppModule",
             path: ".",
+            exclude: ["BackgroundTasks.plist"],
             // Core ML models for the on-device stem split test (not in git: see Models/README.md).
             resources: [.copy("Models")]
         )
