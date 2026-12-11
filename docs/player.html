@@ -139,6 +139,8 @@
     <label><input id="theme" type="checkbox"> Light</label>
     <h3>Keyboard</h3>
     <button id="midiState" type="button">Connect keyboard</button>
+    <label id="soundRow" hidden title="Where the song's piano notes play">Song sound <select id="soundOut"><option value="ipad">iPad</option><option value="keyboard">Keyboard</option><option value="both">Both</option></select></label>
+    <label id="soundPortRow" hidden>Send to <select id="soundPort"></select></label>
     <h3>Song</h3>
     <div class="acts left">
       <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open a file<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
