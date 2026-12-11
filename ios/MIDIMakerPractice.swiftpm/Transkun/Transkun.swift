@@ -73,6 +73,7 @@ public final class Transkun {
         var pitchOrder: [Int] = []
         let starts = Array(stride(from: 0, to: nSample, by: stepSize))
         for (si, i) in starts.enumerated() {
+            try Task.checkCancellation()  // Cancel in Songs
             // slice [i, i+segmentSize) of the zero-padded signal
             var seg = [[Float]](repeating: [Float](repeating: 0, count: segmentSize), count: 2)
             let lo = max(i, padN), hi = min(i + segmentSize, padN + n)

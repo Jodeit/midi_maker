@@ -16,12 +16,10 @@ struct MakeMIDIView: View {
     @State private var link = ""
     @State private var song: URL?
     @State private var showImporter = false
-    @State private var running = false
-    @State private var stage = ""
-    @State private var progress = 0.0
-    @State private var report = ""
-    @State private var result: Song?
     @State private var error: String?
+    @State private var added: String?
+    @ObservedObject private var center = JobCenter.shared
+    @AppStorage("lastReport") private var report = ""
     @State private var library: [Song] = []
     @State private var ugLibrary: [UGTab] = []
     @State private var macStatus: Bool?  // nil while checking
@@ -61,7 +59,7 @@ struct MakeMIDIView: View {
 
     private func runSearch() {
         let q = link.trimmingCharacters(in: .whitespaces)
-        guard !running, !q.isEmpty, !isLink, !backend.isEmpty else { return }
+        guard !q.isEmpty, !isLink, !backend.isEmpty else { return }
         suggestTask?.cancel(); searchTask?.cancel()
         suggestions = []; results = []; searchError = nil; resultsFor = q; searchingNow = true
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -86,6 +84,7 @@ struct MakeMIDIView: View {
     var body: some View {
         NavigationStack {
             Form {
+                JobsSection()
                 if !library.isEmpty {
                     // each song opens with its backing tracks (vocals, band, song) when it has them
                     Section("Your songs") {
@@ -103,10 +102,8 @@ struct MakeMIDIView: View {
                                     .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.borderless)
-                                .disabled(running)
                                 Button { renaming = song; newName = song.title; renameError = nil } label: { Image(systemName: "pencil") }
                                     .buttonStyle(.borderless)
-                                    .disabled(running)
                                 ShareLink(item: song.midiURL) { Image(systemName: "square.and.arrow.up") }
                                     .buttonStyle(.borderless)
                             }
@@ -136,20 +133,20 @@ struct MakeMIDIView: View {
                         Text("YouTube (via your Mac)").tag("link")
                     }
                     .pickerStyle(.segmented)
-                    .disabled(running)
                 }
                 if source == "file" {
                     Section {
                         Button(song == nil ? "Pick a song from Files" : song!.lastPathComponent) { showImporter = true }
-                            .disabled(running)
-                        Toggle("Faster, rougher models (Neural Engine, fp16)", isOn: $fastModels).disabled(running)
-                        Button(running ? "Working..." : "Make MIDI") { start() }
-                            .disabled(song == nil || running)
+                        Toggle("Faster, rougher models (Neural Engine, fp16)", isOn: $fastModels)
+                        Button("Make MIDI") { start() }
+                            .disabled(song == nil)
+                        if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                     } footer: {
-                        Text("Everything runs on this iPad. A 4 minute song takes a few minutes; keep the app open.")
+                        Text("Everything runs on this iPad, a few minutes for a 4 minute song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
                     }
                 } else {
                     Section {
+                        if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                         HStack {
                             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                             TextField("Search YouTube or paste a link", text: $link)
@@ -165,17 +162,15 @@ struct MakeMIDIView: View {
                             Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
                                 .buttonStyle(.borderless)
                         }
-                        .disabled(running)
                         if isLink {
-                            Button(running ? "Working..." : "Make MIDI") { startLink() }
-                                .disabled(backend.isEmpty || running)
+                            Button("Make MIDI") { startLink() }
+                                .disabled(backend.isEmpty)
                         } else if !suggestions.isEmpty {
                             // YouTube's own type-ahead: what people search for most
                             ForEach(suggestions, id: \.self) { s in
                                 Button { link = s; runSearch() } label: {
                                     Label(s, systemImage: "magnifyingglass").foregroundStyle(.primary)
                                 }
-                                .disabled(running)
                             }
                         }
                     } footer: {
@@ -193,7 +188,6 @@ struct MakeMIDIView: View {
                                         Image(systemName: "play.circle").font(.title2).foregroundStyle(.secondary)
                                     }
                                 }
-                                .disabled(running)
                             }
                         } header: { Text(resultsFor.isEmpty ? "Results" : "Results for \u{201C}\(resultsFor)\u{201D}") } footer: {
                             if !results.isEmpty { Text("Official music videos and the most watched come first. Tap one to preview it, then tap Make this song.") }
@@ -231,33 +225,23 @@ struct MakeMIDIView: View {
                     .onChange(of: backend) { checkMac() }
                     .onChange(of: backendKey) { checkMac() }
                 }
-                if running || !stage.isEmpty {
-                    Section("Progress") {
-                        Text(stage)
-                        if running { ProgressView(value: progress) }
-                    }
-                }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
-                if let result {
-                    Section {
-                        Button("Practice it now") { onOpen(result); dismiss() }
-                        ShareLink(item: result.midiURL) { Label("Save or share the MIDI file", systemImage: "square.and.arrow.up") }
-                    } header: { Text("Done") } footer: {
-                        if !result.backing.isEmpty { Text("The song plays along with the notes. Tap Mix in the player for the volume of each part.") }
-                    }
-                }
                 if !report.isEmpty {
-                    Section("Details") {
-                        Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                        Button("Copy details") { UIPasteboard.general.string = report }
+                    Section {
+                        DisclosureGroup("Timings of the last song made on this iPad") {
+                            Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                            Button("Copy details") { UIPasteboard.general.string = report }
+                        }
                     }
                 }
             }
             .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs() }
+            // a song that just got made shows up in the list
+            .onChange(of: center.justFinished?.id) { library = SongLibrary.all() }
             .navigationTitle("Songs")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon).disabled(running)
+                    Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon)
                 }
             }
             .alert("Rename song", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
@@ -276,11 +260,10 @@ struct MakeMIDIView: View {
                 defer { if ok { url.stopAccessingSecurityScopedResource() } }
                 let dst = FileManager.default.temporaryDirectory.appendingPathComponent(url.lastPathComponent)
                 try? FileManager.default.removeItem(at: dst)
-                do { try FileManager.default.copyItem(at: url, to: dst); song = dst; result = nil; error = nil }
+                do { try FileManager.default.copyItem(at: url, to: dst); song = dst; error = nil; added = nil }
                 catch { self.error = "Couldn't open that file: \(error.localizedDescription)" }
             }
         }
-        .interactiveDismissDisabled(running)
     }
 
     private func openSong(_ s: Song) { onOpen(s); dismiss() }
@@ -305,7 +288,6 @@ struct MakeMIDIView: View {
         if SongLibrary.rename(s, to: n) {
             renameError = nil
             library = SongLibrary.all()
-            if result?.midiURL == s.midiURL { result = Song(midiURL: SongLibrary.url(for: n + ".mid")) }
         } else {
             renameError = "There's already a song called \u{201C}\(n)\u{201D}."
             newName = n
@@ -322,7 +304,7 @@ struct MakeMIDIView: View {
             var changed = false
             for s in old {
                 guard let n = await MacBackend.name(for: "https://www.youtube.com/watch?v=\(s.title)", backend: base, key: key) else { continue }
-                if await MainActor.run(body: { running }) { break }  // don't move files under a running job
+                if await MainActor.run(body: { !JobCenter.shared.active.isEmpty }) { break }  // don't move files under a running job
                 if SongLibrary.rename(s, to: SongLibrary.safeName(n)) { changed = true }
             }
             if changed { await MainActor.run { library = SongLibrary.all() } }
@@ -339,67 +321,60 @@ struct MakeMIDIView: View {
         }
     }
 
+    /// Hands the link to your Mac and comes straight back: the song shows under Making now until it's ready.
     private func startLink() {
-        guard !running, isLink else { return }
-        running = true; result = nil; error = nil; report = ""; progress = 0; stage = "Sending the link to your Mac"
+        guard isLink else { return }
         var url = link.trimmingCharacters(in: .whitespaces)
         if !url.lowercased().hasPrefix("http") { url = "https://" + url }
-        let base = backend, key = backendKey
-        Task.detached(priority: .userInitiated) {
-            let song = Song(midiURL: SongLibrary.url(for: MacBackend.fileName(for: url)))
-            let r = await MacBackend.convert(link: url, backend: base, key: key, into: song, nameFromMac: true) { s in Task { @MainActor in stage = s } }
-            await MainActor.run {
-                running = false
-                switch r {
-                case .success(let song): result = song; stage = "Done."; library = SongLibrary.all()
-                case .failure(let e): error = e.localizedDescription; stage = ""
-                }
-            }
-        }
+        let title = (MacBackend.fileName(for: url) as NSString).deletingPathExtension
+        center.makeOnMac(link: url, title: title, nameFromMac: true, backend: backend, key: backendKey)
+        link = ""; results = []; suggestions = []; error = nil
+        added = "Added. Your Mac is making it (see Making now at the top). Search for another, or go and play."
     }
 
     private func start() {
         guard let song else { return }
-        running = true; result = nil; error = nil; report = ""; progress = 0
-        UIApplication.shared.isIdleTimerDisabled = true
-        let fast = fastModels
-        Task.detached(priority: .userInitiated) {
-            let set: (String, Double) -> Void = { s, p in Task { @MainActor in stage = s; progress = p } }
-            let r = await Pipeline.run(song: song, fast: fast, update: set)
-            await MainActor.run {
-                running = false
-                UIApplication.shared.isIdleTimerDisabled = false
-                switch r {
-                case .success(let out): result = out.song; report = out.report; stage = "Done."; library = SongLibrary.all()
-                case .failure(let e): error = e.localizedDescription; stage = ""
-                }
-            }
-        }
+        center.makeOnDevice(file: song, fast: fastModels)
+        self.song = nil; error = nil
+        added = "Added. It's being made under Making now at the top. Pick another song, or go and play."
     }
 }
 
 enum Pipeline {
     struct Output { var song: Song; var report: String }
 
-    static func run(song file: URL, fast: Bool, update: @escaping (String, Double) -> Void) async -> Result<Output, Error> {
+    /// Makes the song in `workDir` (its audio is the file named input.*) and saves it in Songs as `title`.
+    /// After the split into parts it saves a checkpoint (mix.f32 and the backing tracks), so a run that gets cut
+    /// short (the app left the screen, or iPadOS stopped it) starts again at the notes, not from the top.
+    static func run(workDir dir: URL, title: String, fast: Bool, update: @escaping (String, Double) -> Void) async -> Result<Output, Error> {
         let peak = PeakMemory()
         let sampler = Task.detached { while !Task.isCancelled { peak.sample(); try? await Task.sleep(nanoseconds: 200_000_000) } }
         defer { sampler.cancel() }
         do {
+            let fm = FileManager.default
             let t0 = CFAbsoluteTimeGetCurrent()
-            update("Reading the song", 0)
-            let (l, r) = try AudioIO.load(file)
-            let songSec = Double(l.count) / 44_100
-
-            let song = Song(midiURL: SongLibrary.url(for: file.deletingPathExtension().lastPathComponent + ".mid"))
-
-            // 1. Demucs. Transkun hears bass, other, guitar, piano (server/pipeline.py KEEP_STEMS);
-            //    the player gets the vocals alone and the band without the piano as backing tracks.
-            update("Splitting the song into parts", 0)
-            var t = CFAbsoluteTimeGetCurrent()
+            // the finished files are put together here, then moved into Songs in one go
+            let staged = Song(midiURL: dir.appendingPathComponent("out.mid"))
+            let mixURL = dir.appendingPathComponent("mix.f32")
             let mixL: [Float], mixR: [Float]
-            let demucsTiming: DemucsSeparator.Timing
-            do {
+            var demucsSec = 0.0
+            var demucsLine = "Demucs: done before the app was closed (carried on from there)"
+
+            if let saved = readMix(mixURL), Song.tracks.prefix(3).allSatisfy({ fm.fileExists(atPath: staged.backingURL($0).path) }) {
+                (mixL, mixR) = saved
+                update("Splitting the song into parts", 1)
+            } else {
+                guard let file = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
+                    .first(where: { $0.lastPathComponent.hasPrefix("input.") }) else {
+                    throw NSError(domain: "Pipeline", code: 3, userInfo: [NSLocalizedDescriptionKey: "The song's file is gone. Pick it again."])
+                }
+                update("Reading the song", 0)
+                let (l, r) = try AudioIO.load(file)
+
+                // 1. Demucs. Transkun hears bass, other, guitar, piano (server/pipeline.py KEEP_STEMS);
+                //    the player gets the vocals alone and the band without the piano as backing tracks.
+                update("Splitting the song into parts", 0)
+                let t = CFAbsoluteTimeGetCurrent()
                 let model = try await ModelStore.load(fast ? "HTDemucs6s_fp16" : "HTDemucs6s_fp32", units: fast ? .all : .cpuAndGPU)
                 // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
                 let (out, timing) = try DemucsSeparator(model: model).separate(
@@ -408,17 +383,21 @@ enum Pipeline {
                 }
                 mixL = out[0][0]
                 mixR = out[0][1]
-                demucsTiming = timing
                 update("Saving vocals and backing tracks", 1)
-                try AudioIO.writeM4A(song.backingURL("vocals"), left: out[1][0], right: out[1][1])
-                try AudioIO.writeM4A(song.backingURL("band"), left: out[2][0], right: out[2][1])
-                try AudioIO.writeM4A(song.backingURL("song"), left: l, right: r)
+                try AudioIO.writeM4A(staged.backingURL("vocals"), left: out[1][0], right: out[1][1])
+                try AudioIO.writeM4A(staged.backingURL("band"), left: out[2][0], right: out[2][1])
+                try AudioIO.writeM4A(staged.backingURL("song"), left: l, right: r)
+                try writeMix(mixURL, mixL, mixR)
+                demucsSec = CFAbsoluteTimeGetCurrent() - t
+                let f = { (x: Double) in String(format: "%.1f", x) }
+                demucsLine = "Demucs + backing tracks \(f(demucsSec)) s (network \(f(timing.modelSeconds)), STFT \(f(timing.dspSeconds)))"
             }
-            let demucsSec = CFAbsoluteTimeGetCurrent() - t
+            let songSec = Double(mixL.count) / 44_100
+            try Task.checkCancellation()
 
             // 2. Transkun
             update("Writing down the notes", 0)
-            t = CFAbsoluteTimeGetCurrent()
+            let t = CFAbsoluteTimeGetCurrent()
             // fp32 Transkun on the GPU trips an MPSGraph compiler assertion (macOS 27.2), so it runs on the CPU
             let tkModel = try await ModelStore.load(fast ? "Transkun_fp16" : "Transkun_fp32", units: fast ? .all : .cpuOnly)
             guard let aux = Bundle.main.url(forResource: "Transkun_aux", withExtension: "f32", subdirectory: "Models") else {
@@ -428,11 +407,21 @@ enum Pipeline {
                 update("Writing down the notes", $0)
             }
             let tkSec = CFAbsoluteTimeGetCurrent() - t
+            try Task.checkCancellation()
 
             // 3. Hands + MIDI
             update("Splitting hands", 1)
             let (rh, lh) = Hands.split(notes.filter { $0.pitch > 0 })
-            try MIDIFile.write(right: rh, left: lh).write(to: song.midiURL)
+            try MIDIFile.write(right: rh, left: lh).write(to: staged.midiURL)
+
+            // into Songs (replacing a song of the same name)
+            let song = Song(midiURL: SongLibrary.url(for: title + ".mid"))
+            for track in Song.tracks {
+                try? fm.removeItem(at: song.backingURL(track))
+                if fm.fileExists(atPath: staged.backingURL(track).path) { try fm.moveItem(at: staged.backingURL(track), to: song.backingURL(track)) }
+            }
+            try? fm.removeItem(at: song.midiURL)
+            try fm.moveItem(at: staged.midiURL, to: song.midiURL)
 
             let total = CFAbsoluteTimeGetCurrent() - t0
             let f = { (x: Double) in String(format: "%.1f", x) }
@@ -440,7 +429,7 @@ enum Pipeline {
             \(fast ? "Neural Engine fp16" : "fp32 (Demucs GPU, Transkun CPU)") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
             Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes
             Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)
-            Demucs + backing tracks \(f(demucsSec)) s (network \(f(demucsTiming.modelSeconds)), STFT \(f(demucsTiming.dspSeconds)))
+            \(demucsLine)
             Transkun \(f(tkSec)) s (front end \(f(tkTiming.frontEnd)), network \(f(tkTiming.model)), decode \(f(tkTiming.decode)), \(tkTiming.segments) segments)
             Peak memory \(Int(peak.value)) MB
             """
@@ -448,6 +437,20 @@ enum Pipeline {
         } catch {
             return .failure(error)
         }
+    }
+
+    /// The checkpoint: the mix Transkun hears, left then right, as raw floats.
+    private static func writeMix(_ url: URL, _ l: [Float], _ r: [Float]) throws {
+        var d = Data(capacity: (l.count + r.count) * 4)
+        l.withUnsafeBufferPointer { d.append(Data(buffer: $0)) }
+        r.withUnsafeBufferPointer { d.append(Data(buffer: $0)) }
+        try d.write(to: url, options: .atomic)
+    }
+    private static func readMix(_ url: URL) -> ([Float], [Float])? {
+        guard let d = try? Data(contentsOf: url), d.count >= 8, d.count % 8 == 0 else { return nil }
+        let all: [Float] = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let n = all.count / 2
+        return (Array(all[..<n]), Array(all[n...]))
     }
 }
 
@@ -477,7 +480,7 @@ enum ModelStore {
 
 /// Client for the Mac server's job API (server/app.py): POST /api/jobs, poll, then fetch the MIDI.
 enum MacBackend {
-    struct Failure: LocalizedError { var errorDescription: String? }
+    struct Failure: LocalizedError { var errorDescription: String?; var unknownJob = false }
 
     static func fileName(for link: String) -> String {
         let comps = URLComponents(string: link)
@@ -511,61 +514,88 @@ enum MacBackend {
         return (resp as? HTTPURLResponse)?.statusCode == 200
     }
 
-    /// Writes the MIDI to `song.midiURL` and, from servers that keep them, the backing tracks next to it.
-    /// trim: let the Mac cut a music video's lead-in (talking, sound effects) before the music starts.
-    /// nameFromMac: save it as "Song - Artist" from the video's details when the Mac sends them (else as `song`).
-    static func convert(link: String, backend: String, key: String, into song: Song, trim: Bool = true, nameFromMac: Bool = false,
-                        update: @escaping (String) -> Void) async -> Result<Song, Error> {
-        var song = song
+    struct JobStatus { var status: String; var step: String; var error: String?; var name: String? }
+
+    private static func request(_ path: String, backend: String, key: String, method: String = "GET",
+                                body: [String: String]? = nil, timeout: TimeInterval = 30) throws -> URLRequest {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        func request(_ path: String, body: [String: String]? = nil) throws -> URLRequest {
-            guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
-            comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "key", value: key)]
-            var r = URLRequest(url: comps.url!)
-            r.setValue(key, forHTTPHeaderField: "X-Key")
-            if let body {
-                r.httpMethod = "POST"
-                r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                r.httpBody = try JSONSerialization.data(withJSONObject: body)
-            }
-            return r
+        guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
+        comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "key", value: key)]
+        guard let url = comps.url else { throw Failure(errorDescription: "The backend address isn't valid.") }
+        var r = URLRequest(url: url, timeoutInterval: timeout)
+        r.httpMethod = method
+        r.setValue(key, forHTTPHeaderField: "X-Key")
+        if let body {
+            r.httpMethod = "POST"
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+        return r
+    }
+    private static func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+    private static let unreachable = Failure(errorDescription: "Mac not reachable. Check that it's on and awake, and on the same Wi-Fi as this iPad.")
+
+    /// Hands the link to the Mac; returns its job id. The Mac works on it whatever the iPad does next.
+    /// trim: let the Mac cut a music video's lead-in (talking, sound effects) before the music starts.
+    static func submit(link: String, trim: Bool, backend: String, key: String) async throws -> String {
+        let d: Data, resp: URLResponse
         do {
-            let (d, resp) = try await URLSession.shared.data(for: request("/api/jobs", body: ["url": link, "trim": trim ? "true" : "false"]))
+            (d, resp) = try await URLSession.shared.data(for: request("/api/jobs", backend: backend, key: key,
+                                                                      body: ["url": link, "trim": trim ? "true" : "false"]))
+        } catch is URLError { throw unreachable }
+        let j = json(d)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200, let id = j["id"] as? String else {
+            throw Failure(errorDescription: (j["error"] as? String) ?? "Your Mac didn't accept the job. Check the access key under Connection details.")
+        }
+        return id
+    }
+
+    static func status(_ id: String, backend: String, key: String) async -> Result<JobStatus, Error> {
+        do {
+            let (d, resp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)", backend: backend, key: key, timeout: 10))
             let j = json(d)
-            guard (resp as? HTTPURLResponse)?.statusCode == 200, let id = j["id"] as? String else {
-                throw Failure(errorDescription: (j["error"] as? String) ?? "Your Mac didn't accept the job. Check the access key under Connection details.")
-            }
-            while true {
-                try await Task.sleep(nanoseconds: 2_500_000_000)
-                let (sd, _) = try await URLSession.shared.data(for: request("/api/jobs/\(id)"))
-                let st = json(sd)
-                if st["status"] as? String == "error" { throw Failure(errorDescription: (st["error"] as? String) ?? "The conversion failed.") }
-                if st["status"] as? String == "done" {
-                    if nameFromMac, let n = st["name"] as? String, !n.trimmingCharacters(in: .whitespaces).isEmpty {
-                        song = Song(midiURL: SongLibrary.url(for: SongLibrary.safeName(n) + ".mid"))
-                    }
-                    break
-                }
-                update(((st["step"] as? String) ?? "Working") + " on your Mac (a few minutes)")
-            }
-            let (midi, mresp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)/midi"))
+            if (resp as? HTTPURLResponse)?.statusCode == 404 { return .failure(Failure(errorDescription: "Unknown job", unknownJob: true)) }
+            guard let st = j["status"] as? String else { return .failure(Failure(errorDescription: (j["error"] as? String) ?? "No answer from your Mac.")) }
+            var step = (j["step"] as? String) ?? "Working"
+            if st == "running" { step += " on your Mac" }
+            return .success(JobStatus(status: st, step: step, error: j["error"] as? String, name: j["name"] as? String))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    static func cancel(_ id: String, backend: String, key: String) async {
+        _ = try? await URLSession.shared.data(for: request("/api/jobs/\(id)", backend: backend, key: key, method: "DELETE", timeout: 10))
+    }
+
+    /// Fetches a finished job: the MIDI into `song.midiURL` and, from servers that keep them, the backing tracks next to it.
+    static func fetch(_ id: String, into song: Song, backend: String, key: String, update: @escaping (String) -> Void) async -> Result<Song, Error> {
+        do {
+            let (midi, mresp) = try await URLSession.shared.data(for: request("/api/jobs/\(id)/midi", backend: backend, key: key))
             guard (mresp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure(errorDescription: "Couldn't fetch the MIDI from your Mac.") }
-            try midi.write(to: song.midiURL)
-            // older servers don't keep the stems: then the song just has no backing tracks
+            // tracks first into a side folder, so a song you're playing isn't changed under you half way
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("fetch-\(id)")
+            try? FileManager.default.removeItem(at: tmp)
+            try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            var got: [String: URL] = [:]
             for track in Song.tracks {
                 update("Fetching the \(track) track")
-                try? FileManager.default.removeItem(at: song.backingURL(track))
-                guard let got = try? await URLSession.shared.data(for: request("/api/jobs/\(id)/audio/\(track)")),
-                      (got.1 as? HTTPURLResponse)?.statusCode == 200 else { continue }
-                try? got.0.write(to: song.backingURL(track))
+                // older servers don't keep the stems: then the song just has no backing tracks
+                guard let (d, r) = try? await URLSession.shared.data(for: request("/api/jobs/\(id)/audio/\(track)", backend: backend, key: key, timeout: 60)),
+                      (r as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                let u = tmp.appendingPathComponent(track + ".m4a")
+                try d.write(to: u)
+                got[track] = u
             }
+            for track in Song.tracks {
+                try? FileManager.default.removeItem(at: song.backingURL(track))
+                if let u = got[track] { try FileManager.default.moveItem(at: u, to: song.backingURL(track)) }
+            }
+            try midi.write(to: song.midiURL)
             return .success(song)
         } catch {
-            if (error as? URLError) != nil {
-                return .failure(Failure(errorDescription: "Mac not reachable. Check that it's on and awake, and that Tailscale is on on both devices."))
-            }
+            if (error as? URLError) != nil { return .failure(unreachable) }
             return .failure(error)
         }
     }

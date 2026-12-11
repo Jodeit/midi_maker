@@ -9,6 +9,7 @@ sys.modules["models"] = types.ModuleType("models")
 import app
 for i, name in enumerate(["aaaaaaaaaa", "bbbbbbbbbb", "cccccccccc"]):
     d = Path(tmp) / name; d.mkdir(); (d / "output.mid").write_bytes(b"x"); (d / "song.m4a").write_bytes(b"y"); (d / "audio.wav").write_bytes(b"z")
+    if name == "cccccccccc": (d / "job.json").write_text('{"name": "Song - Artist"}')
     os.utime(d / "output.mid", (time.time() - 100 + i, time.time() - 100 + i))
 (Path(tmp) / "dddddddddd").mkdir()  # unfinished
 app.restore_jobs(keep=2)
@@ -18,5 +19,31 @@ assert not (Path(tmp) / "cccccccccc" / "audio.wav").exists()
 c = app.app.test_client()
 r = c.get("/api/jobs/cccccccccc/audio/song", headers={"X-Key": app.KEY}); assert r.status_code == 200, r.status_code
 r = c.get("/api/jobs/cccccccccc", headers={"X-Key": app.KEY}); assert r.json["status"] == "done"
+assert r.json["name"] == "Song - Artist", r.json  # name kept across the restart
 app.prune_jobs(keep=1); assert list(app.JOBS) == ["cccccccccc"]
 print("jobs restore ok")
+
+# queue position, cancel, and the background-download /wait stream
+import threading
+H = {"X-Key": app.KEY}
+gate = threading.Event()
+def fake_make_midi(url, workdir, log, progress, arrange, trim, info):
+    progress("Downloading"); gate.wait(5); progress("Writing down the notes")
+    workdir.mkdir(parents=True, exist_ok=True); (workdir / "output.mid").write_bytes(b"m"); info["name"] = "Fake - Song"
+    return workdir / "output.mid"
+app.make_midi = fake_make_midi
+ids = [c.post("/api/jobs", json={"url": "https://youtu.be/x"}, headers=H).json["id"] for _ in range(3)]
+time.sleep(0.3)
+assert c.get(f"/api/jobs/{ids[0]}", headers=H).json["status"] == "running"
+assert c.get(f"/api/jobs/{ids[1]}", headers=H).json["step"] == "Waiting for the song ahead"
+assert c.get(f"/api/jobs/{ids[2]}", headers=H).json["step"] == "Waiting for 2 songs ahead"
+assert c.delete(f"/api/jobs/{ids[1]}", headers=H).status_code == 200
+assert c.get(f"/api/jobs/{ids[2]}", headers=H).json["step"] == "Waiting for the song ahead"
+r = c.get(f"/api/jobs/{ids[0]}/wait?every=0.05&max=0.2", headers=H)
+assert r.data.decode().splitlines()[-1].startswith('{"status": "waiting"'), r.data[-80:]
+gate.set()
+lines = c.get(f"/api/jobs/{ids[2]}/wait?every=0.05", headers=H).data.decode().splitlines()
+assert lines[0] == " " and '"done"' in lines[-1] and "Fake - Song" in lines[-1], lines[-1]
+assert c.get(f"/api/jobs/{ids[1]}", headers=H).json["error"] == "Cancelled"
+assert '"error"' in c.get("/api/jobs/eeeeeeeeee/wait", headers=H).data.decode()
+print("queue, cancel and wait ok")
