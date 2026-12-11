@@ -9,6 +9,9 @@ export class Piano {
   constructor() {
     const Tone = window.Tone;
     this.Tone = Tone;
+    // Tone.js schedules everything 0.1 s ahead by default (lookAhead), which made every key you play
+    // sound a tenth of a second late. Live playing needs "now", so drop the look-ahead.
+    try { Tone.getContext().lookAhead = 0; } catch {}
     this.out = new Tone.Volume(-4).toDestination();
     this.synth = new Tone.PolySynth(Tone.Synth, {
       oscillator: { type: 'triangle' }, envelope: { attack: 0.005, decay: 0.6, sustain: 0.15, release: 0.8 },
@@ -24,16 +27,18 @@ export class Piano {
       oscillator: { type: 'square' }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 }, volume: -14,
     }).toDestination();
   }
-  click(down) { try { this.tick.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.Tone.now()); } catch {} }
+  /** The audio clock right now (no look-ahead). */
+  now() { return this.Tone.immediate ? this.Tone.immediate() : this.Tone.now(); }
+  click(down) { try { this.tick.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.now()); } catch {} }
   async start() { await this.Tone.start(); }
   get voice() { return this.ready ? this.sampler : this.synth; }
   /** Play a note for a fixed time (computer-played notes). */
   play(p, dur, vel = 0.7) {
-    try { this.voice.triggerAttackRelease(freq(p), Math.max(0.05, dur), this.Tone.now(), vel); } catch {}
+    try { this.voice.triggerAttackRelease(freq(p), Math.max(0.05, dur), this.now(), vel); } catch {}
   }
   /** Key down/up from the player's own keyboard. */
-  down(p, vel = 0.7) { try { this.voice.triggerAttack(freq(p), this.Tone.now(), vel); this.held.set(p, this.voice); } catch {} }
-  up(p) { try { (this.held.get(p) || this.voice).triggerRelease(freq(p), this.Tone.now()); this.held.delete(p); } catch {} }
+  down(p, vel = 0.7) { try { this.voice.triggerAttack(freq(p), this.now(), vel); this.held.set(p, this.voice); } catch {} }
+  up(p) { try { (this.held.get(p) || this.voice).triggerRelease(freq(p), this.now()); this.held.delete(p); } catch {} }
   stopAll() { try { this.sampler.releaseAll(); this.synth.releaseAll(); } catch {} this.held.clear(); }
   set volume(db) { this.out.volume.value = db; }
 }
