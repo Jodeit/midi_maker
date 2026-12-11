@@ -17,7 +17,7 @@ import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.11-1';
+export const PLAYER_VERSION = '2026.12.11-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -788,17 +788,46 @@ const QWERTY = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 
 let octave = 60;
 
 // ---------- playing keys (MIDI keyboard, touch, mouse, computer keys) ----------
-function keyDown(p, vel) {
-  piano.down(p, vel);
+function keyDown(p, vel, fromKeyboard = false) {
+  piano.down(p, vel, fromKeyboard);
   const r = engine ? engine.press(p) : 'free';
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
 }
 function keyUp(p) { piano.up(p); pressed.delete(p); }
 
+// a keyboard that echoes what it's sent (MIDI thru) would look like you playing the song's notes: skip those
+const echoed = new Set();
 const midi = new MidiInput({
-  onDown: keyDown, onUp: keyUp,
-  onChange: (names) => { $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'No MIDI keyboard'; },
+  onDown: (p, vel) => {
+    if (piano.toKeyboard && piano.isEcho(p)) { echoed.add(p); return; }
+    keyDown(p, vel, true);
+  },
+  onUp: (p) => { if (echoed.delete(p)) return; keyUp(p); },
+  onChange: (names, outs) => { $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'No MIDI keyboard'; outputsUI(outs); },
 });
+
+// ---------- Song sound: iPad speaker, the keyboard's own sound (MIDI out), or both ----------
+let outs = [];
+function outputsUI(list = outs) {
+  outs = list || [];
+  $('soundRow').hidden = !outs.length;
+  $('soundPortRow').hidden = outs.length < 2;
+  const want = localStorage['player.soundPort'] || '';
+  $('soundPort').replaceChildren(...outs.map((o) => new Option(o.name, o.name)));
+  if (outs.some((o) => o.name === want)) $('soundPort').value = want;
+  applySound();
+}
+function applySound() {
+  const port = outs.find((o) => o.name === $('soundPort').value) || outs[0] || null;
+  const route = $('soundOut').value;
+  piano.setOutput(port, route);
+  $('soundOut').title = route === 'ipad' ? 'The song and the keys you touch play on the iPad'
+    : 'The song plays on ' + (port?.name || 'the keyboard') + "'s own sound" + (route === 'both' ? ', and on the iPad' : '')
+      + '. Backing tracks still play on the iPad.';
+}
+$('soundOut').value = localStorage['player.soundOut'] || 'ipad';
+$('soundOut').onchange = () => { localStorage['player.soundOut'] = $('soundOut').value; applySound(); };
+$('soundPort').onchange = () => { localStorage['player.soundPort'] = $('soundPort').value; applySound(); };
 $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI in this browser';
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
@@ -814,8 +843,9 @@ if (window.__nativeMIDI) {
   $('appSettings').onclick = () => { pop('opts', false); tell('settings'); };
   tell('appUI'); // lets the app hide its own fallback buttons
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
-  midi.onChange = (names) => {
+  midi.onChange = (names, list) => {
     $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'Pair Bluetooth keyboard';
+    outputsUI(list);
   };
   midi.connect();
   $('midiState').onclick = () => window.__nativeMIDI.pairBluetooth();

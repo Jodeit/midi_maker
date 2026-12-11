@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.11-2"
+let appBuild = "2026.12.11-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -101,6 +101,11 @@ struct PlayerWebView: UIViewRepresentable {
                       let json = String(data: data, encoding: .utf8) else { return }
                 self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.sources(\(json))")
             }
+            bridge.onDestinations = { [weak self] list in
+                guard let data = try? JSONSerialization.data(withJSONObject: list),
+                      let json = String(data: data, encoding: .utf8) else { return }
+                self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.destinations && window.__nativeMIDI.destinations(\(json))")
+            }
             bridge.onMessages = { [weak self] batch in
                 // one JavaScript call per CoreMIDI callback (a chord arrives together), not one per note
                 let calls = batch.map { source, bytes in
@@ -167,6 +172,15 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let m = message.body as? [String: Any], m["type"] as? String == "out" {
+                // [[destination id, [bytes…]], …] gathered by the page in one go (a chord is one hop)
+                for item in m["batch"] as? [[Any]] ?? [] {
+                    guard item.count == 2, let id = (item[0] as? NSNumber)?.intValue,
+                          let bytes = (item[1] as? [NSNumber])?.map({ UInt8(truncatingIfNeeded: $0.intValue) }) else { continue }
+                    bridge.send(to: id, bytes: bytes)
+                }
+                return
+            }
             if let m = message.body as? [String: Any], m["type"] as? String == "words" {
                 sungWords(title: m["title"] as? String ?? "", wavBase64: m["wav"] as? String ?? "")
                 return
@@ -229,7 +243,30 @@ let webMIDIShim = """
     open() { return Promise.resolve(this); }
     close() { return Promise.resolve(this); }
   }
+  const outputs = new Map();
+  let pending = null;
+  class NativeOutput {
+    constructor(id, name) {
+      Object.assign(this, { id, name, manufacturer: '', type: 'output', state: 'connected', connection: 'open' });
+    }
+    // timestamps are ignored: everything goes out now (the player times note-offs itself)
+    send(data) {
+      if (!pending) {
+        pending = [];
+        queueMicrotask(() => { const batch = pending; pending = null; window.webkit.messageHandlers.midi.postMessage({ type: 'out', batch }); });
+      }
+      pending.push([Number(this.id), Array.from(data)]);
+    }
+    clear() {}
+    open() { return Promise.resolve(this); }
+    close() { return Promise.resolve(this); }
+  }
   window.__nativeMIDI = {
+    destinations(list) {
+      const ids = new Set(list.map((s) => String(s.id)));
+      for (const id of [...outputs.keys()]) if (!ids.has(id)) outputs.delete(id);
+      for (const s of list) if (!outputs.has(String(s.id))) outputs.set(String(s.id), new NativeOutput(String(s.id), s.name));
+    },
     sources(list) {
       const ids = new Set(list.map((s) => String(s.id)));
       for (const id of [...inputs.keys()]) if (!ids.has(id)) inputs.delete(id);
@@ -246,7 +283,7 @@ let webMIDIShim = """
     pairBluetooth() { window.webkit.messageHandlers.midi.postMessage('bluetooth'); },
   };
   navigator.requestMIDIAccess = () => {
-    access = access || { inputs, outputs: new Map(), sysexEnabled: false, onstatechange: null,
+    access = access || { inputs, outputs, sysexEnabled: false, onstatechange: null,
       addEventListener() {}, removeEventListener() {} };
     window.webkit.messageHandlers.midi.postMessage('start');
     return Promise.resolve(access);
