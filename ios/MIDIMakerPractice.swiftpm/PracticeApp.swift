@@ -77,6 +77,9 @@ struct ContentView: View {
                 song = (UUID(), req)
                 center.justFinished = nil
             }
+            // an audio file opened in the app (the "Undercover Keys YouTube" shortcut, Files, or "Open in"):
+            // make the song on this iPad straight away, and show it under Making now
+            .onOpenURL { url in openedFile(url) }
             .sheet(isPresented: $showSettings) {
                 SettingsView(playerURL: $playerURL,
                              onBluetooth: { showSettings = false; showBluetooth = true },
@@ -93,6 +96,41 @@ struct ContentView: View {
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()
             }
+    }
+}
+
+extension ContentView {
+    @MainActor func openedFile(_ url: URL) {
+        guard url.isFileURL else { return }
+        let fm = FileManager.default
+        let ok = url.startAccessingSecurityScopedResource()
+        defer { if ok { url.stopAccessingSecurityScopedResource() } }
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent(url.lastPathComponent)
+        do { try fm.copyItem(at: url, to: dst) } catch { return }
+        // iOS puts files it hands over in Documents/Inbox: don't keep a second copy there
+        if url.path.contains("/Documents/Inbox/") { try? fm.removeItem(at: url) }
+        showSettings = false
+        showMake = true
+        Task { @MainActor in
+            var file = dst
+            // the shortcut's file is always song.m4a: its title tag holds "Song - Artist" (ios/ashell/ukget.py)
+            if let title = await Self.titleTag(dst) {
+                let named = dir.appendingPathComponent(SongLibrary.safeName(title) + "." + dst.pathExtension)
+                if (try? FileManager.default.moveItem(at: dst, to: named)) != nil { file = named }
+            }
+            center.makeOnDevice(file: file, fast: UserDefaults.standard.bool(forKey: "fastModels"))
+        }
+    }
+
+    static func titleTag(_ url: URL) async -> String? {
+        let asset = AVURLAsset(url: url)
+        guard let items = try? await asset.load(.commonMetadata),
+              let item = AVMetadataItem.metadataItems(from: items, filteredByIdentifier: .commonIdentifierTitle).first,
+              let title = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return title
     }
 }
 

@@ -16,6 +16,7 @@ struct MakeMIDIView: View {
     @State private var link = ""
     @State private var song: URL?
     @State private var showImporter = false
+    @State private var showPicker = false
     @State private var error: String?
     @State private var added: String?
     @ObservedObject private var center = JobCenter.shared
@@ -130,7 +131,8 @@ struct MakeMIDIView: View {
                 Section("Make a new one") {
                     Picker("From", selection: $source) {
                         Text("Song file").tag("file")
-                        Text("YouTube (via your Mac)").tag("link")
+                        Text("YouTube").tag("ipad")
+                        Text("YouTube via Mac").tag("link")
                     }
                     .pickerStyle(.segmented)
                 }
@@ -143,6 +145,49 @@ struct MakeMIDIView: View {
                         if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                     } footer: {
                         Text("Everything runs on this iPad, a few minutes for a 4 minute song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
+                    }
+                } else if source == "ipad" {
+                    Section {
+                        if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                        HStack {
+                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                            TextField("Search YouTube or paste a link", text: $link)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                .submitLabel(isLink ? .go : .search)
+                                .onSubmit { isLink ? runShortcut() : (showPicker = true) }
+                            if !link.isEmpty {
+                                Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                    .buttonStyle(.borderless)
+                            }
+                            Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
+                                .buttonStyle(.borderless)
+                        }
+                        if isLink {
+                            Button("Make this song") { runShortcut() }
+                        } else {
+                            Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
+                        }
+                    } footer: {
+                        Text("No Mac needed. a-Shell gets the song's audio, then it comes back here and is made on this iPad (a few minutes; it pauses if you leave the app). You can also share a video from the YouTube app to the Undercover Keys YouTube shortcut.")
+                    }
+                    Section {
+                        DisclosureGroup("Set up once") {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("1. Get the free a-Shell app from the App Store.")
+                                Link("Open a-Shell in the App Store", destination: URL(string: "https://apps.apple.com/app/a-shell/id1473805438")!)
+                                Text("2. Copy the setup lines, open a-Shell, paste them and press return. It takes a minute.")
+                                Button("Copy setup lines") { UIPasteboard.general.string = Self.aShellSetup; error = nil; added = "Setup lines copied. Paste them in a-Shell." }
+                                    .buttonStyle(.borderless)
+                                Text("3. In the Shortcuts app, make a new shortcut called \u{201C}\(Self.shortcutName)\u{201D} with these actions:")
+                                Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py '[Shortcut Input]' && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Undercover Keys")
+                                    .font(.system(.footnote, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Text("If YouTube songs stop downloading one day, YouTube changed something: copy the setup lines again and run them in a-Shell to update.")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.footnote)
+                            .padding(.vertical, 4)
+                        }
                     }
                 } else {
                     Section {
@@ -251,6 +296,13 @@ struct MakeMIDIView: View {
             } message: {
                 if let renameError { Text(renameError) }
             }
+            .sheet(isPresented: $showPicker) {
+                YouTubePicker(query: isLink ? "" : link.trimmingCharacters(in: .whitespaces), title: "Tap the song") { picked in
+                    link = picked
+                    // let the YouTube sheet close before switching apps
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { runShortcut() }
+                }
+            }
             .sheet(item: $preview) { v in
                 YTPreviewSheet(video: v) { link = v.link; results = []; startLink() }
             }
@@ -330,6 +382,27 @@ struct MakeMIDIView: View {
         center.makeOnMac(link: url, title: title, nameFromMac: true, backend: backend, key: backendKey)
         link = ""; results = []; suggestions = []; error = nil
         added = "Added. Your Mac is making it (see Making now at the top). Search for another, or go and play."
+    }
+
+    static let shortcutName = "Undercover Keys YouTube"
+    /// Pasted into a-Shell once (and again to update yt-dlp when YouTube changes): the helper script and yt-dlp.
+    static let aShellSetup = """
+    mkdir -p ~/Documents/undercover-keys && curl -sL https://raw.githubusercontent.com/jodeit/midi_maker/main/ios/ashell/ukget.py -o ~/Documents/undercover-keys/ukget.py && pip install --no-deps --upgrade yt-dlp mutagen && echo Undercover Keys is set up
+    """
+
+    /// Runs the "Undercover Keys YouTube" shortcut with the link: a-Shell downloads the audio with yt-dlp, and the
+    /// shortcut opens the file in this app, which starts making it (PracticeApp.swift openedFile).
+    private func runShortcut() {
+        guard isLink else { return }
+        var url = link.trimmingCharacters(in: .whitespaces)
+        if !url.lowercased().hasPrefix("http") { url = "https://" + url }
+        let enc = { (v: String) in v.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? v }
+        guard let run = URL(string: "shortcuts://run-shortcut?name=\(enc(Self.shortcutName))&input=text&text=\(enc(url))") else { return }
+        UIApplication.shared.open(run) { ok in
+            if !ok { error = "Couldn't open Shortcuts." }
+        }
+        link = ""; error = nil
+        added = "Getting it with a-Shell. You'll be brought back here, and it shows under Making now."
     }
 
     private func start() {
