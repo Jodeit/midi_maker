@@ -6,6 +6,7 @@ import { ugSheet } from './import-ug.js';
 import { alignChords, bestOffset } from './align.js';
 import { layerNotes, MODES } from './layers.js';
 import { detectChords, rephase } from './detect.js';
+import { analyzeGroove, onsetEnvelopeAsync } from './comp.js';
 import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
@@ -17,7 +18,7 @@ import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.11-2';
+export const PLAYER_VERSION = '2026.12.12-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -56,15 +57,43 @@ const partKey = () => song && 'player.part:' + song.title;
 function show(score) {
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
-    song = score; layer = null; heard = loadHeard();
-    const saved = localStorage['player.sheetFor:' + score.title];
-    if (saved) try { const o = JSON.parse(saved); layer = makeLayer(o.text, o.ug ? ugSheet(o.ug) : null, o.opts); } catch (e) { console.warn(e); }
-    // no chord sheet for this song: use the chords heard in the recording
-    if (!layer) try { layer = heardLayer(chordOpts()); } catch (e) { console.warn(e); }
+    song = score; layer = null; heard = loadHeard(); songOnsets = null;
+    restoreLayer();
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
   }
   partUI();
   return present(compose());
+}
+/** The song's chord layer: the chord sheet last lined up with it, else the chords heard in the recording. */
+function restoreLayer() {
+  layer = null;
+  const saved = localStorage['player.sheetFor:' + song.title];
+  // the chord style is one setting for every song (a sheet saved with an older style follows the current one)
+  if (saved) try { const o = JSON.parse(saved); layer = makeLayer(o.text, o.ug ? ugSheet(o.ug) : null, { ...o.opts, style: chordOpts().style }); } catch (e) { console.warn(e); }
+  if (!layer) try { layer = heardLayer(chordOpts()); } catch (e) { console.warn(e); }
+}
+// "Follow the song" plays where the recording plays (comp.js). It reads the rhythm from the transcription at
+// first, and from the separated parts (guitar, piano, other; bass) once the mixer has decoded them.
+let songOnsets = null;
+function grooveFor(timed, style) {
+  if (style !== 'song' || !song) return null;
+  const g = rephase(song.beats, timed, 4);
+  return analyzeGroove(song.notes, g ? g.beats : song.beats || [], songOnsets);
+}
+async function useParts() {
+  const parts = backing.parts;
+  if (!parts || useParts.parts === parts) return;
+  useParts.parts = parts;
+  const band = ['guitar', 'piano', 'other'].map((k) => parts[k]).filter(Boolean);
+  if (!band.length) return;
+  const len = Math.max(...band.map((x) => x.length)), mix = new Int16Array(len);
+  for (const x of band) for (let i = 0; i < x.length; i++) { const v = mix[i] + x[i]; mix[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+  const gone = () => backing.parts !== parts;
+  const comp = await onsetEnvelopeAsync(mix, RATE, gone);
+  const bass = parts.bass ? await onsetEnvelopeAsync(parts.bass, RATE, gone) : null;
+  if (!comp || gone() || !song) return;
+  songOnsets = { comp, bass };
+  if (layer && chordOpts().style === 'song') { restoreLayer(); refresh(compose()); }
 }
 /** The score to play: the song, the chord part, or both layered (see layers.js). */
 function compose() {
@@ -303,7 +332,9 @@ function chordOpts() {
 }
 try {
   const o = JSON.parse(localStorage['player.chordOpts'] || '{}');
-  if (o.style) $('chStyle').value = o.style; else $('chStyle').value = 'pop';
+  // Dec 12: "Follow the song" became the default; everyone moves to it once (the older patterns stay in the list)
+  if (!localStorage['player.chordStyle2']) { o.style = 'song'; localStorage['player.chordStyle2'] = '1'; localStorage['player.chordOpts'] = JSON.stringify(o); }
+  $('chStyle').value = STYLES[o.style] ? o.style : 'song';
   if (o.tempo) $('chTempo').value = o.tempo;
   if (o.beatsPerBar) $('chBpb').value = o.beatsPerBar;
   if (o.barsPerChord) $('chLen').value = o.barsPerChord;
@@ -394,7 +425,7 @@ function makeLayer(text, ug, opts) {
   }
   timed = snapToBeats(timed, beats);
   const arr = arrangeTimed(timed, { style: opts.style, transpose: shift ? opts.transpose : 0, useCapo: !!shift && opts.useCapo,
-    capo: ug?.meta?.capo || 0, beatLen: () => beat0, fitBeats: true });
+    capo: ug?.meta?.capo || 0, beatLen: () => beat0, fitBeats: true, groove: grooveFor(timed, opts.style) });
   const out = [];
   for (const tr of arr.tracks) for (const n of tr.notes) out.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
   return { notes: out, chords: arr.chords, lyrics };
@@ -429,7 +460,7 @@ function heardLayer(opts) {
   const timed = snapToBeats(detectChords(song.notes, song.beats), beats);
   if (timed.length < 2) return null;
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
-  const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true });
+  const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true, groove: grooveFor(timed, opts.style) });
   const notes = [];
   for (const tr of arr.tracks) for (const n of tr.notes) notes.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
   return { notes, chords: arr.chords, lyrics: null, heard: true };
@@ -715,6 +746,7 @@ $('optsClose').onclick = () => pop('opts', false);
 // mute and solo. The older Backing menu (Vocals / Band / Whole song) is gone; muting everything is "off".
 backing.onchange = () => {
   useVocals();
+  useParts();
   $('backingGrp').hidden = !backing.rows.length;
   $('mixBtn').textContent = backing.status === 'decoding' ? 'Mix (loading…)' : 'Mix';
   if (backing.choice !== 'mix') backing.select('mix');
