@@ -154,7 +154,7 @@ struct MakeMIDIView: View {
                             TextField("Search YouTube or paste a link", text: $link)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .submitLabel(isLink ? .go : .search)
-                                .onSubmit { isLink ? runShortcut() : (showPicker = true) }
+                                .onSubmit { isLink ? makeHere() : (showPicker = true) }
                             if !link.isEmpty {
                                 Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                                     .buttonStyle(.borderless)
@@ -163,16 +163,17 @@ struct MakeMIDIView: View {
                                 .buttonStyle(.borderless)
                         }
                         if isLink {
-                            Button("Make this song") { runShortcut() }
+                            Button("Make this song") { makeHere() }
                         } else {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
                         }
                     } footer: {
-                        Text("No Mac needed. a-Shell gets the song's audio, then it comes back here and is made on this iPad (a few minutes; it pauses if you leave the app). You can also share a video from the YouTube app to the Undercover Keys YouTube shortcut.")
+                        Text("No Mac needed: the song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here.")
                     }
                     Section {
-                        DisclosureGroup("Set up once") {
+                        DisclosureGroup("Backup way, if YouTube stops working: a-Shell") {
                             VStack(alignment: .leading, spacing: 8) {
+                                Text("If downloads fail one day, YouTube changed something. It's usually fixed online within a day or two, without updating the app. Until then, the free a-Shell app can get the audio instead:")
                                 Text("1. Get the free a-Shell app from the App Store.")
                                 Link("Open a-Shell in the App Store", destination: URL(string: "https://apps.apple.com/app/a-shell/id1473805438")!)
                                 Text("2. Copy the setup lines, open a-Shell, paste them and press return. It takes a minute.")
@@ -182,8 +183,10 @@ struct MakeMIDIView: View {
                                 Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py '[Shortcut Input]' && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Undercover Keys")
                                     .font(.system(.footnote, design: .monospaced))
                                     .textSelection(.enabled)
-                                Text("If YouTube songs stop downloading one day, YouTube changed something: copy the setup lines again and run them in a-Shell to update.")
-                                    .foregroundStyle(.secondary)
+                                Text("4. Paste the link above, then tap Use a-Shell. To update a-Shell's downloader later, run the setup lines again.")
+                                Button("Use a-Shell for this link") { runShortcut() }
+                                    .buttonStyle(.borderless)
+                                    .disabled(!isLink)
                             }
                             .font(.footnote)
                             .padding(.vertical, 4)
@@ -299,8 +302,7 @@ struct MakeMIDIView: View {
             .sheet(isPresented: $showPicker) {
                 YouTubePicker(query: isLink ? "" : link.trimmingCharacters(in: .whitespaces), title: "Tap the song") { picked in
                     link = picked
-                    // let the YouTube sheet close before switching apps
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { runShortcut() }
+                    makeHere()
                 }
             }
             .sheet(item: $preview) { v in
@@ -403,6 +405,15 @@ struct MakeMIDIView: View {
         }
         link = ""; error = nil
         added = "Getting it with a-Shell. You'll be brought back here, and it shows under Making now."
+    }
+
+    /// Downloads the video's audio on this iPad (YouTubeDirect) and makes the song, under Making now.
+    private func makeHere() {
+        guard isLink else { return }
+        guard YouTubeDirect.videoID(link) != nil else { error = "That doesn't look like a YouTube video link."; return }
+        center.makeOnDevice(youtube: link.trimmingCharacters(in: .whitespacesAndNewlines), fast: fastModels)
+        link = ""; error = nil
+        added = "Added. It's being downloaded and made under Making now at the top. Pick another, or go and play."
     }
 
     private func start() {

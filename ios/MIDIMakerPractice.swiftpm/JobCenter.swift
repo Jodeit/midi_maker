@@ -118,6 +118,18 @@ final class JobCenter: ObservableObject {
         runNextDevice()
     }
 
+    /// A YouTube video, got and made on this iPad (YouTubeDirect gets the audio first, then the usual steps).
+    func makeOnDevice(youtube link: String, fast: Bool) {
+        var job = SongJob(kind: .device, title: "YouTube song")
+        job.fast = fast
+        job.link = link
+        job.stage = "Waiting to start"
+        jobs.append(job)
+        save()
+        askToNotify()
+        runNextDevice()
+    }
+
     /// `tab`: an Ultimate Guitar tab's page data, saved with the song when it's done.
     func makeOnMac(link: String, title: String, trim: Bool = true, nameFromMac: Bool = false, tab: String? = nil,
                    backend: String, key: String) {
@@ -308,9 +320,30 @@ final class JobCenter: ObservableObject {
         save()
         UIApplication.shared.isIdleTimerDisabled = true  // don't let the screen lock while it works
         startContinuedProcessing(title: j.title)
-        let dir = Self.folder(id), title = j.title, fast = j.fast
+        let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title
         deviceTask = Task.detached(priority: .userInitiated) {
+            var title = jobTitle
             var last = CFAbsoluteTimeGetCurrent()
+            // a YouTube song made on this iPad: get its audio first (once; a resumed run already has it)
+            let hasInput = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).contains { $0.hasPrefix("input.") }
+            if let link, !hasInput {
+                do {
+                    Task { @MainActor in JobCenter.shared.deviceProgress(id, stage: "Getting the song from YouTube", progress: 0) }
+                    let file = try await YouTubeDirect.download(link: link, to: dir) { p in
+                        let now = CFAbsoluteTimeGetCurrent()
+                        if p < 1 && now - last < 0.25 { return }
+                        last = now
+                        Task { @MainActor in JobCenter.shared.deviceProgress(id, stage: "Getting the song from YouTube", progress: p) }
+                    }
+                    title = file.deletingPathExtension().lastPathComponent
+                    try FileManager.default.moveItem(at: file, to: dir.appendingPathComponent("input.m4a"))
+                    let named = title
+                    await MainActor.run { JobCenter.shared.update(id) { $0.title = named }; JobCenter.shared.save() }
+                } catch {
+                    await MainActor.run { JobCenter.shared.deviceEnded(id, .failure(error)) }
+                    return
+                }
+            }
             let r = await Pipeline.run(workDir: dir, title: title, fast: fast) { s, p in
                 // at most a few updates a second
                 let now = CFAbsoluteTimeGetCurrent()
