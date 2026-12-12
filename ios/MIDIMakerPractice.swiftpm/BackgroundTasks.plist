@@ -8,5 +8,27 @@
 	<array>
 		<string>io.github.jodeit.midimaker.practice.make.*</string>
 	</array>
+	<!-- Audio files can be opened in the app ("Open in", Files, the "Undercover Keys YouTube" shortcut):
+	     the song starts being made on the iPad right away (PracticeApp.swift openedFile) -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Audio</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.audio</string>
+				<string>public.mpeg-4-audio</string>
+				<string>public.mp3</string>
+				<string>com.microsoft.waveform-audio</string>
+			</array>
+		</dict>
+	</array>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 </dict>
 </plist>

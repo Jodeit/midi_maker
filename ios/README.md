@@ -22,6 +22,26 @@ On a Mac you can open the same folder in Xcode and run it on the iPad over USB i
 A free Apple ID works for your own iPad. With a paid developer account you can send it through
 TestFlight or the App Store from Playgrounds.
 
+## YouTube songs without the Mac (a-Shell)
+
+Songs > Make a new one > **YouTube** gets a video's audio on the iPad with the free
+[a-Shell](https://apps.apple.com/app/a-shell/id1473805438) app (which runs yt-dlp), then makes the song on the iPad.
+
+1. In a-Shell, paste and run once (and again whenever YouTube downloads stop working, to update yt-dlp):
+   ```
+   mkdir -p ~/Documents/undercover-keys && curl -sL https://raw.githubusercontent.com/jodeit/midi_maker/main/ios/ashell/ukget.py -o ~/Documents/undercover-keys/ukget.py && pip install --no-deps --upgrade yt-dlp mutagen
+   ```
+2. In Shortcuts, make a shortcut named **Undercover Keys YouTube** (turn on Show in Share Sheet):
+   - Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard
+   - a-Shell **Execute Command**: `cd ~/Documents/undercover-keys && python3 ukget.py '`*Shortcut Input*`' && open shortcuts://`
+   - **Wait to Return**
+   - a-Shell **Get File**: `undercover-keys/song.m4a`
+   - **Open File** in Undercover Keys
+
+The app runs the shortcut with the link (`shortcuts://run-shortcut`), or share a video from the YouTube app to it.
+[ashell/ukget.py](ashell/ukget.py) saves `song.m4a` with "Song - Artist" in its title tag; any audio file opened
+in the app (Files, Open in, the shortcut) starts being made right away, named from that tag or the file name.
+
 ## Keyboards
 
 - **USB:** plug the keyboard in (USB-C, or a camera adapter on Lightning iPads). It appears right away.
