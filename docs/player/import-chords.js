@@ -4,6 +4,7 @@
 // left hand plays the bass (root, or the slash bass), right hand plays the chord near middle C,
 // moving to the nearest inversion so it doesn't jump around.
 import { buildScore, gridFromTempo } from './score.js';
+import { compPattern } from './comp.js';
 
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const NOTE_RE = '([A-G])([#♯b♭]?)';
@@ -234,6 +235,7 @@ export function bassNote(ch, prev = 43) {
 }
 
 export const STYLES = {
+  song: 'Follow the song (its rhythm)',
   block: 'Held chords',
   pulse: 'Chords on every beat',
   pop: 'Pop: bass on 1 and 3, off-beat chords',
@@ -249,7 +251,7 @@ export function arrange(sheet, opts = {}) {
   const tempo = opts.tempo || sheet.tempo || 90;
   const bpb = opts.beatsPerBar || sheet.beatsPerBar || 4;
   const chordBeats = (opts.barsPerChord || 1) * bpb;
-  const style = STYLES[opts.style] ? opts.style : 'pop';
+  const style = STYLES[opts.style] && opts.style !== 'song' ? opts.style : 'pop'; // no recording to follow here
   const shift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : sheet.capo || 0);
   const beat = 60 / tempo;
   const R = [], L = [], lyrics = [], chords = [];
@@ -288,7 +290,9 @@ export function arrange(sheet, opts = {}) {
  * opts: { style, transpose, useCapo, capo, beatLen(t) -> seconds per beat near t, beatsPerBar, fitBeats }
  */
 export function arrangeTimed(timed, opts = {}) {
-  const style = STYLES[opts.style] ? opts.style : 'pop';
+  // "song" follows the recording's rhythm (comp.js) and needs its groove; without one, the pop pattern
+  let style = STYLES[opts.style] ? opts.style : 'pop';
+  if (style === 'song' && !opts.groove) style = 'pop';
   const shift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : opts.capo || 0);
   const bpb = opts.beatsPerBar || 4;
   const R = [], L = [], chords = [];
@@ -302,6 +306,7 @@ export function arrangeTimed(timed, opts = {}) {
     prevR = rv; prevB = b;
     const pcs = new Set(x.tones.map((t) => (x.root + t) % 12)).add(x.bass);
     chords.push({ t: c.t, d: c.d, name: nameOf(x, ch.name, shift), pcs });
+    if (style === 'song') { compPattern({ R, L, rv, b, c: x, t0: c.t, t1: c.t + c.d, groove: opts.groove }); continue; }
     let beat = opts.beatLen ? opts.beatLen(c.t) : 0.5;
     // fitBeats: stretch the beat a little so the pattern fills the chord exactly (chords timed off a recording)
     if (opts.fitBeats) beat = c.d / Math.max(1, Math.round(c.d / beat));
