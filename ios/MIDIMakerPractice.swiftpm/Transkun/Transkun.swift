@@ -87,7 +87,8 @@ public final class Transkun {
                 }
             }
             let beginTime = Double(i) / Self.fs - padBegin
-            let (events, lastP) = try transcribeSegment(seg, forcedStart: startPos, lastFrameIdx: lastFrameIdx, timing: &timing)
+            // drain Core ML's autoreleased outputs every segment (see DemucsSeparator)
+            let (events, lastP) = try autoreleasepool { try transcribeSegment(seg, forcedStart: startPos, lastFrameIdx: lastFrameIdx, timing: &timing) }
             startPos = lastP.map { max($0 - stepSize / Self.hop, 0) }
 
             for var e in events {

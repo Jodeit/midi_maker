@@ -100,7 +100,9 @@ public final class DemucsSeparator {
                     }
                 }
             }
-            let res = try runChunk(chunk, keep: keep, timing: &timing)
+            // each prediction hands back ~100 MB of autoreleased Core ML arrays: drain them every chunk, or a
+            // 5-minute song piles up gigabytes and iPadOS kills the app
+            let res = try autoreleasepool { try runChunk(chunk, keep: keep, timing: &timing) }
             // center_trim back to chunkLen, then weighted overlap-add.
             let trim = delta / 2
             for (g, group) in groups.enumerated() {
