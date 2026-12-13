@@ -41,7 +41,7 @@
  canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
  #msg{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--btn);padding:8px 14px;border-radius:10px;pointer-events:none;box-shadow:0 4px 18px #0006}
  #msg:empty{display:none}#msg.err{background:#4a1f26;color:#ffd5d9}
- #waitNote{position:absolute;right:12px;top:12px;background:#3d3412;color:#f5d04f;padding:6px 10px;border-radius:8px;font-size:13px}
+ #waitNote{position:absolute;right:12px;top:12px;background:#3d3412;color:#ffc94d;border:1px solid #ffc94d;padding:6px 10px;border-radius:8px;font-size:13px}
  body.drop main::after{content:"Drop to open";position:absolute;inset:10px;border:2px dashed var(--accent);border-radius:12px;display:grid;place-items:center;font-size:20px;background:#0b1020cc}
  a{color:var(--accent)}
  body.light{color-scheme:light;--bg:#f5f7fb;--panel:#ffffff;--line:#dfe4ee;--text:#16203a;--dim:#6b7590;--accent:#10b394;--coral:#f0643c;--btn:#eef1f7;--btnh:#e3e8f2}
@@ -50,6 +50,18 @@
  body.light #play{color:#fff;box-shadow:none}
   #editBar{position:absolute;bottom:calc(min(150px,24%) + 12px);left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;box-shadow:0 4px 18px #0005}
  #editBar[hidden]{display:none}
+ #editBar{flex-wrap:wrap;justify-content:center;max-width:calc(100% - 24px);border-color:#fff6}
+ #editWhat{font-size:14px;max-width:340px}
+ body.editing #stage{box-shadow:inset 0 0 0 3px #ffffff40}
+ #editBtn.on{background:#ffffff22;border-color:#fff;color:#fff}
+ body.light #editBtn.on{background:#0b10201a;border-color:#0b1020;color:#0b1020}
+ #score{position:absolute;top:12px;right:14px;z-index:5;display:flex;flex-direction:column;align-items:flex-end;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;pointer-events:none;min-width:84px;opacity:.92}
+ #score[hidden]{display:none}
+ #scorePct{font-size:28px;line-height:1;color:var(--accent)}
+ #scoreStreak{font-size:13px;opacity:.75}
+ #scoreTiming{font-size:14px;font-weight:700;min-height:17px}
+ #scoreTiming.good{color:var(--accent)} #scoreTiming.off{color:#ffc94d}
+ #notesRow select,#notesRow button{margin-left:6px}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
  #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
@@ -144,10 +156,13 @@
   <label id="partGrp" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden>Part <select id="part"></select></label>
   <label title="Which hand you play. The computer plays (or hides) the other one: see the gear">Hands <select id="hands">
     <option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select></label>
+  <label title="Wait for me: the song stops at each of your notes until you play it. Play along: the song keeps going and you get a score"><select id="mode" aria-label="Mode">
+    <option value="wait">Wait for me</option><option value="along">Play along</option></select></label>
   <span id="backingGrp" hidden><button id="mixBtn" type="button" title="The song plays along with the notes: volume, mute and solo for each part (vocals, drums, bass, guitar, piano, other)">Mix</button></span>
   <span class="grp step" title="Playback speed: tap − or +, tap the number for 100%">Speed
     <button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" title="Back to 100%">100%</button><button id="faster" type="button" aria-label="Faster">+</button>
     <input id="speed" type="range" min="25" max="150" step="5" value="100" hidden></span>
+  <button id="editBtn" type="button" title="Edit the notes: add, remove, or move a note to the other hand. The original is kept" aria-label="Edit notes">✎</button>
   <button id="gear" title="Practice settings">⚙︎</button>
   <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span><span id="ver" title="Player version (and the iPad app build) - changes with every update"></span></div>
   <div id="map" hidden><button id="aboutBtn" type="button" title="Key, counting and how to practise this song">ⓘ Song</button><div id="strip" role="group" aria-label="Song map: tap a part to loop and learn it"></div></div>
@@ -158,7 +173,12 @@
 <main>
   <canvas id="stage"></canvas>
   <div id="msg"></div>
-  <div id="editBar" hidden><span id="editWhat"></span><button id="editUndo" type="button">Undo</button><button id="editReset" type="button" title="Put back every note you removed or added in this part of this song">Undo all edits</button></div>
+  <div id="editBar" hidden><span id="editWhat"></span>
+    <button id="editRemove" type="button" hidden>Remove</button><button id="editHand" type="button" hidden></button>
+    <button id="editUndo" type="button">Undo</button>
+    <button id="editCancel" type="button" title="Throw away the changes made since you pressed Edit">Cancel</button>
+    <button id="editSave" type="button" class="on">Save</button></div>
+  <div id="score" hidden><b id="scorePct"></b><span id="scoreStreak"></span><span id="scoreTiming"></span></div>
   <div id="waitNote" hidden>Waiting for you…</div>
   <div id="lyric"></div>
   <div id="now" aria-live="polite"></div>
@@ -180,7 +200,8 @@
   </div>
   <div id="opts" class="pop" hidden>
     <div class="mixhead"><b>Practice</b><button id="optsClose" type="button" title="Close">✕</button></div>
-    <label title="Stop at each of your notes until you play it"><input id="wait" type="checkbox" checked> Wait for me</label>
+    <label title="Stop at each of your notes until you play it. Off = Play along: the song keeps going and you get a score"><input id="wait" type="checkbox" checked> Wait for me</label>
+    <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></label>
     <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
     <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
     <label title="The hand you're not playing">Other hand <select id="other"><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select></label>

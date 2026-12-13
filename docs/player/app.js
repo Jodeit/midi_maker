@@ -19,7 +19,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.13-3';
+export const PLAYER_VERSION = '2026.12.13-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -63,6 +63,7 @@ function show(score) {
     restoreLayer();
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
   }
+  if (editing) { editing = null; editUI(); }
   partUI();
   return present(compose());
 }
@@ -114,22 +115,32 @@ function composeRaw() {
   sc.duration = Math.max(song.duration, ...notes.map((n) => n.t + n.d));
   return sc;
 }
-// ---------- note edits: long-press a falling note to remove it, or an empty spot to add one ----------
-// Kept per song and per Part (removing a note from the chord part leaves the full song alone), in localStorage.
+// ---------- note edits: Edit mode ----------
+// Edit (in the toolbar) pauses the song; tap a note to select it (then Remove, or move it to the other hand), tap an
+// empty spot to add a note there. Save keeps the changes, Cancel puts back what you had when you started.
+// Edits are kept per song and per Part (in localStorage) on top of the original, which is never changed:
+// Notes: Original in the gear switches back to it (and My edits to the edited version) at any time.
 const noteKey = (n) => n.p + '@' + n.t.toFixed(3);
 const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? part : 'full');
 function loadEdits() {
-  try { const o = JSON.parse(localStorage[editsKey()] || '{}'); return { del: o.del || [], add: o.add || [] }; } catch { return { del: [], add: [] }; }
+  try {
+    const o = JSON.parse(localStorage[editsKey()] || '{}');
+    return { del: o.del || [], add: o.add || [], hand: o.hand || {}, off: !!o.off };
+  } catch { return { del: [], add: [], hand: {}, off: false }; }
 }
+const hasEdits = (e) => e.del.length || e.add.length || Object.keys(e.hand).length;
 function saveEdits(e) {
   const k = editsKey(); if (!k) return;
-  if (!e.del.length && !e.add.length) delete localStorage[k]; else localStorage[k] = JSON.stringify(e);
+  if (!hasEdits(e)) delete localStorage[k]; else localStorage[k] = JSON.stringify(e);
+  notesUI();
 }
 function withEdits(sc) {
   const e = song ? loadEdits() : null;
-  if (!e || (!e.del.length && !e.add.length)) return sc;
+  if (!e || e.off || !hasEdits(e)) return sc;
   const del = new Set(e.del);
-  const notes = sc.notes.filter((n) => !del.has(noteKey(n))).concat(e.add.map((n) => ({ ...n, added: true })));
+  const notes = sc.notes.filter((n) => !del.has(noteKey(n)))
+    .map((n) => (e.hand[noteKey(n)] ? { ...n, hand: e.hand[noteKey(n)] } : n))
+    .concat(e.add.map((n) => ({ ...n, added: true })));
   notes.sort((a, b) => a.t - b.t || a.p - b.p);
   const out = { ...sc, notes };
   if (notes.length) {
@@ -162,58 +173,121 @@ function laneAt(x) {
   }
   return white;
 }
-let lastEdit = null;
-function editAt(x, y) {
-  if (!song || !engine) { say('Open a song to edit its notes.'); setTimeout(() => say(''), 2500); return; }
+let editing = null; // { start: edits when Edit was pressed, undo: [earlier edits], sel: key of the selected note }
+const HANDS = { R: 'right hand', L: 'left hand' };
+function startEdit() {
+  if (!song || !engine) { toast('Open a song to edit its notes.'); return; }
+  engine.playing = false; piano.stopAll();
   const e = loadEdits();
-  const n = noteAtPoint(x, y);
-  if (n) {
-    if (n.added) e.add = e.add.filter((a) => noteKey(a) !== noteKey(n));
-    else e.del.push(noteKey(n));
-    lastEdit = { what: 'Removed ' + noteName(n.p), undo: n.added ? { add: n } : { del: noteKey(n) } };
-  } else {
-    const p = laneAt(x);
-    if (p == null) return;
-    const rollH = H - keyH, pps = rollH / lookahead;
-    let t = engine.time + (rollH - y) / pps;
-    // snap to the nearest half beat when the song has beats, and last one beat
-    const beats = (engine.score.beats || []).map((b) => b.t);
-    let d = 0.5;
-    if (beats.length > 2) {
-      let i = beats.findIndex((b) => b > t); if (i < 1) i = 1;
-      const len = beats[i] - beats[i - 1] || 0.5;
-      const half = Math.round((t - beats[i - 1]) / (len / 2));
-      t = beats[i - 1] + half * (len / 2);
-      d = len;
-    }
-    t = Math.max(0, +t.toFixed(3));
-    const a = { t, d, p, v: 0.7, hand: p >= 60 ? 'R' : 'L' };
-    e.add.push(a);
-    lastEdit = { what: 'Added ' + noteName(p), undo: { added: noteKey(a) } };
-  }
+  if (e.off) { e.off = false; saveEdits(e); refresh(compose()); } // editing works on your version
+  editing = { start: JSON.stringify(e), undo: [], sel: null };
+  pop('opts', false);
+  editUI();
+}
+function endEdit(keep) {
+  if (!editing) return;
+  if (!keep) { const e = JSON.parse(editing.start); saveEdits(e); refresh(compose()); }
+  editing = null;
+  editUI();
+  toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
+}
+function change(fn, sel = editing.sel) {
+  const e = loadEdits();
+  editing.undo.push(JSON.stringify(e));
+  fn(e);
   saveEdits(e);
+  editing.sel = sel;
   refresh(compose());
-  showUndo();
+  editUI();
 }
-function showUndo() {
-  $('editBar').hidden = false;
-  $('editWhat').textContent = lastEdit.what;
-  clearTimeout(showUndo.timer);
-  showUndo.timer = setTimeout(() => { $('editBar').hidden = true; }, 6000);
+const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
+function editTap(x, y) {
+  const n = noteAtPoint(x, y);
+  if (n) { editing.sel = editing.sel === noteKey(n) ? null : noteKey(n); editUI(); return; }
+  if (editing.sel) { editing.sel = null; editUI(); return; } // a tap off the selected note just lets go of it
+  const p = laneAt(x);
+  if (p == null) return;
+  const rollH = H - keyH, pps = rollH / lookahead;
+  let t = engine.time + (rollH - y) / pps;
+  // snap to the nearest half beat when the song has beats, and last one beat
+  const beats = (engine.score.beats || []).map((b) => b.t);
+  let d = 0.5;
+  if (beats.length > 2) {
+    let i = beats.findIndex((b) => b > t); if (i < 1) i = 1;
+    const len = beats[i] - beats[i - 1] || 0.5;
+    const half = Math.round((t - beats[i - 1]) / (len / 2));
+    t = beats[i - 1] + half * (len / 2);
+    d = len;
+  }
+  t = Math.max(0, +t.toFixed(3));
+  const a = { t, d, p, v: 0.7, hand: p >= 60 ? 'R' : 'L' };
+  change((e) => e.add.push(a), noteKey(a));
+  piano.play(p, 0.4, 0.7);
 }
+$('editRemove').onclick = () => {
+  const n = selected(); if (!n) return;
+  const k = noteKey(n);
+  change((e) => {
+    if (n.added) e.add = e.add.filter((a) => noteKey(a) !== k);
+    else { e.del.push(k); delete e.hand[k]; }
+  }, null);
+};
+$('editHand').onclick = () => {
+  const n = selected(); if (!n) return;
+  const k = noteKey(n), to = n.hand === 'R' ? 'L' : 'R';
+  change((e) => {
+    if (n.added) { const a = e.add.find((x) => noteKey(x) === k); if (a) a.hand = to; }
+    else {
+      const orig = composeRaw().notes.find((x) => noteKey(x) === k);
+      if (orig && orig.hand === to) delete e.hand[k]; else e.hand[k] = to;
+    }
+  });
+};
 $('editUndo').onclick = () => {
-  if (!lastEdit) return;
-  const e = loadEdits(), u = lastEdit.undo;
-  if (u.del) e.del = e.del.filter((k) => k !== u.del);
-  if (u.add) e.add.push(u.add);
-  if (u.added) e.add = e.add.filter((a) => noteKey(a) !== u.added);
-  saveEdits(e); lastEdit = null; $('editBar').hidden = true;
+  if (!editing?.undo.length) return;
+  saveEdits(JSON.parse(editing.undo.pop()));
+  editing.sel = null;
+  refresh(compose()); editUI();
+};
+$('editSave').onclick = () => endEdit(true);
+$('editCancel').onclick = () => endEdit(false);
+$('editBtn').onclick = () => (editing ? endEdit(true) : startEdit());
+function editUI() {
+  $('editBar').hidden = !editing;
+  $('editBtn').classList.toggle('on', !!editing);
+  document.body.classList.toggle('editing', !!editing);
+  if (!editing) return;
+  const n = selected();
+  $('editWhat').textContent = n
+    ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : ''}`
+    : 'Tap a note to change it, or an empty spot to add one. Drag to move through the song.';
+  $('editRemove').hidden = !n;
+  $('editHand').hidden = !n;
+  if (n) $('editHand').textContent = 'Move to ' + HANDS[n.hand === 'R' ? 'L' : 'R'];
+  $('editUndo').disabled = !editing.undo.length;
+}
+// Notes (in the gear): your edited version or the original, for songs you've changed
+function notesUI() {
+  const e = song ? loadEdits() : null;
+  $('notesRow').hidden = !e || !hasEdits(e);
+  if (e) $('notesSel').value = e.off ? 'orig' : 'mine';
+}
+$('notesSel').onchange = () => {
+  const e = loadEdits(); e.off = $('notesSel').value === 'orig';
+  localStorage[editsKey()] = JSON.stringify(e);
   refresh(compose());
 };
-$('editReset').onclick = () => {
-  saveEdits({ del: [], add: [] }); lastEdit = null; $('editBar').hidden = true;
+$('notesReset').onclick = () => {
+  if (!confirmReset()) return;
+  saveEdits({ del: [], add: [], hand: {}, off: false });
   refresh(compose());
 };
+function confirmReset() {
+  if (confirmReset.armed) { confirmReset.armed = false; $('notesReset').textContent = 'Delete my edits'; return true; }
+  confirmReset.armed = true; $('notesReset').textContent = 'Tap again to delete';
+  setTimeout(() => { confirmReset.armed = false; $('notesReset').textContent = 'Delete my edits'; }, 3000);
+  return false;
+}
 
 function partUI() {
   $('partGrp').hidden = !(song && layer);
@@ -253,7 +327,9 @@ function present(score) {
   document.title = score.title + ' · Keys';
   $('seek').max = score.duration.toFixed(2);
   lyricKey = null;
-  engine.onLoop = coachPass;
+  engine.onLoop = (p) => { coachPass(p); alongResult(p, 'Loop'); };
+  engine.onEnd = (p) => alongResult(p, 'Song');
+  notesUI();
   buildMap(false);
   resize();
   say('');
@@ -687,6 +763,8 @@ $('simplify').oninput = () => {
 };
 if (localStorage['player.simplify']) $('simplify').value = localStorage['player.simplify'];
 function applyControls() {
+  $('mode').value = $('wait').checked ? 'wait' : 'along';
+  document.body.classList.toggle('along', !$('wait').checked);
   if (!engine) return;
   engine.hands.R = $('rh').value;
   engine.hands.L = $('lh').value;
@@ -722,7 +800,7 @@ const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); app
 $('slower').onclick = () => setSpeed(+$('speed').value - 5);
 $('faster').onclick = () => setSpeed(+$('speed').value + 5);
 $('speedOut').onclick = () => setSpeed(100);
-// long press on the notes is the note editor, never the iOS menu
+// no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn']) $(id).oninput = applyControls;
@@ -904,9 +982,7 @@ canvas.addEventListener('pointerdown', (e) => {
     if (!engine || drag) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { id: e.pointerId, y0: e.offsetY, t0: engine.time, playing: engine.playing };
-    // hold still for half a second: edit (remove the note there, or add one)
-    const d = drag, x = e.offsetX, y = e.offsetY;
-    d.hold = setTimeout(() => { if (drag === d && !d.moved) { d.edited = true; editAt(x, y); } }, 500);
+    drag.x = e.offsetX; // in Edit mode a tap (no drag) selects or adds a note
     return;
   }
   piano.start(); canvas.setPointerCapture(e.pointerId);
@@ -916,13 +992,12 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dy = e.offsetY - drag.y0;
   if (!drag.moved && Math.abs(dy) < 6) return;
-  if (drag.edited) return;
-  if (!drag.moved) { clearTimeout(drag.hold); drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
+  if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
 const lift = (e) => {
   if (drag && e.pointerId === drag.id) {
-    clearTimeout(drag.hold);
+    if (!drag.moved && editing && e.type === 'pointerup') editTap(drag.x, drag.y0);
     if (drag.moved && drag.playing) engine.playing = true;
     drag = null;
     return;
@@ -1026,6 +1101,32 @@ function closeCoach(restore) {
 }
 const toast = (t) => { say(t); clearTimeout(toast.t); toast.t = setTimeout(() => { if ($('msg').textContent === t) say(''); }, 3500); };
 /** The loop went round: count a clean pass (9 in 10 of your notes right, wrong keys count against you). */
+// ---------- Play along: the song doesn't wait, you get a score ----------
+// Mode (in the toolbar) = Wait for me / Play along; it is the same setting as Wait for me in the gear.
+$('mode').onchange = () => { $('wait').checked = $('mode').value === 'wait'; applyControls(); };
+const pct = (p) => Math.round((100 * p.hit) / Math.max(1, p.total + p.wrong));
+function alongResult(p, what) {
+  if (engine.wait || !p.total || (coach && sel >= 0)) return;
+  const n = pct(p);
+  const cheer = n >= 95 ? 'Brilliant!' : n >= 85 ? 'Great!' : n >= 70 ? 'Good.' : 'Keep going.';
+  toast(`${what}: ${n}% · ${p.hit} of ${p.total} notes${p.wrong ? ` · ${p.wrong} wrong keys` : ''} · best streak ${engine.best}. ${cheer}`);
+}
+let lastHitSeen = null, timingUntil = 0;
+function scoreFrame(s) {
+  const mine = engine.hands.R === 'you' || engine.hands.L === 'you';
+  const on = !engine.wait && mine && !editing && (engine.playing || s.acc != null);
+  if ($('score').hidden === on) $('score').hidden = !on;
+  if (!on) return;
+  const p = engine.pass(engine.runFrom, Math.max(engine.runFrom, engine.time - engine.window * engine.speed));
+  const h = engine.lastHit;
+  if (h && h !== lastHitSeen) { lastHitSeen = h; timingUntil = performance.now() + 700; }
+  const off = h?.off ?? 0, tol = 0.07 * engine.speed;
+  const timing = performance.now() < timingUntil ? (Math.abs(off) <= tol ? 'On time' : off < 0 ? 'Early' : 'Late') : '';
+  setText('scorePct', p.total ? pct(p) + '%' : '–');
+  setText('scoreStreak', engine.streak > 1 ? `${engine.streak} in a row` : engine.best > 1 ? `best ${engine.best} in a row` : '');
+  setText('scoreTiming', timing);
+  $('scoreTiming').className = timing === 'On time' ? 'good' : timing ? 'off' : '';
+}
 function coachPass(p) {
   if (!coach || sel < 0 || !p.total || !p.hit) return;
   const acc = p.hit / (p.total + p.wrong);
@@ -1163,6 +1264,8 @@ function frame(now) {
     draw(g, W, H, {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, fingers, waiting: engine.waiting, theme: THEMES[theme],
+      waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
+      sel: editing?.sel, editing: !!editing,
     });
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
@@ -1173,6 +1276,7 @@ function frame(now) {
     setText('clock', fmt(engine.time) + ' / ' + fmt(engine.score.duration) + (bar ? ' · bar ' + bar.n : ''));
     const s = engine.stats;
     setText('stats', s.acc == null ? '' : `${s.hit} right · ${s.miss} missed · ${s.acc}%`);
+    scoreFrame(s);
     const loopOn = !!engine.loop || engine._a != null;
     if ($('loop').classList.contains('on') !== loopOn) $('loop').classList.toggle('on', loopOn);
     setText('loop', engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop');
