@@ -15,7 +15,11 @@ export class Engine {
                                // so a press that's just a little late doesn't pause (and stutter) the song
     this.loop = null;          // { a, b } in song seconds
     this.onLoop = null;        // ({ total, hit, miss, wrong }) -> called each time the loop goes round
+    this.onEnd = null;         // ({ total, hit, miss, wrong }) -> called when the song plays to its end
     this.wrong = 0;            // keys pressed that weren't in the song, since the last seek or loop
+    this.streak = 0;           // your notes played in a row (a miss or a wrong key ends it)
+    this.best = 0;             // longest streak since the song was loaded
+    this.waitAt = null;        // wait mode: the time of the chord the song is holding for, else null
     this.load(score);
   }
   load(score) {
@@ -28,11 +32,14 @@ export class Engine {
     this.time = this.start;
     this.playing = false;
     this.waiting = false;
+    this.waitAt = null;
+    this.streak = 0; this.best = 0;
+    this.runFrom = this.time;  // where this run started (the start, or the last seek)
     this.reset();
   }
   get start() { return this.countIn ? -this.barLen : -0.3; }
   reset(from = -Infinity) {
-    for (const n of this.score.notes) if (n.t >= from - 1e-6) { n.hit = false; n.miss = false; n.sounded = false; }
+    for (const n of this.score.notes) if (n.t >= from - 1e-6) { n.hit = false; n.miss = false; n.sounded = false; n.off = null; }
     this.next = this.score.notes.findIndex((n) => n.t >= Math.max(from, this.time) - 1e-6);
     if (this.next < 0) this.next = this.score.notes.length;
     this.beats = [...this.countBeats, ...(this.score.beats || [])];
@@ -48,7 +55,10 @@ export class Engine {
   seek(t) {
     this.time = Math.max(this.start, Math.min(t, this.score.duration));
     this.waiting = false;
+    this.waitAt = null;
     this.wrong = 0;
+    this.streak = 0;
+    this.runFrom = this.time;
     this.reset(this.time);
   }
   /** How the pass through [a, b) went for your notes. */
@@ -76,7 +86,8 @@ export class Engine {
       if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t + grace <= target)) {
         target = Math.max(this.time, due.t + grace);
         this.waiting = true;
-      } else this.waiting = false;
+        this.waitAt = due.t;
+      } else { this.waiting = false; this.waitAt = null; }
     }
 
     // sound computer-played notes the clock passes
@@ -87,7 +98,7 @@ export class Engine {
     // without wait mode, your notes that went by unplayed count as misses
     if (!this.wait) for (const n of notes) {
       if (n.t > target - win) break;
-      if (this.mine(n) && !n.hit && !n.miss) n.miss = true;
+      if (this.mine(n) && !n.hit && !n.miss) { n.miss = true; this.streak = 0; }
     }
     // metronome (always during the count-in)
     while (this.bi < this.beats.length && this.beats[this.bi].t <= target) {
@@ -101,7 +112,10 @@ export class Engine {
       this.seek(this.loop.a); this.time = this.loop.a;
       this.onLoop?.(p);
     }
-    else if (this.time >= this.score.duration + 0.5) { this.playing = false; this.waiting = false; }
+    else if (this.time >= this.score.duration + 0.5) {
+      this.playing = false; this.waiting = false; this.waitAt = null;
+      this.onEnd?.(this.pass(this.runFrom, Infinity));
+    }
   }
 
   /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
@@ -113,8 +127,14 @@ export class Engine {
       if (n.p !== p || !this.mine(n) || n.hit || n.miss || n.t < this.time - win) continue;
       if (!best || Math.abs(n.t - this.time) < Math.abs(best.t - this.time)) best = n;
     }
-    if (best) { best.hit = true; return 'hit'; }
-    if (this.hands.R === 'you' || this.hands.L === 'you') this.wrong++;
+    if (best) {
+      best.hit = true;
+      best.off = this.time - best.t; // how early (<0) or late (>0) you were, in song seconds
+      this.lastHit = best;
+      this.best = Math.max(this.best, ++this.streak);
+      return 'hit';
+    }
+    if (this.hands.R === 'you' || this.hands.L === 'you') { this.wrong++; this.streak = 0; }
     return 'miss';
   }
 

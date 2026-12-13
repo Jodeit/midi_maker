@@ -11,6 +11,8 @@ function blend(a, b, f) {
 }
 
 export const HAND_COLOR = { R: '#2ee6c5', L: '#ff7a59' };
+// wait mode: the notes the song is holding for, and their keys, glow amber
+export const WAIT_COLOR = '#ffc94d';
 
 // Colors match the app icon: navy night, teal right hand, coral left hand.
 export const THEMES = {
@@ -44,7 +46,9 @@ export function layout(lo, hi, width) {
 /**
  * Draw one frame.
  * view = { score, time, lookahead, lay, keyH, hands, pressed: Map(p -> 'hit'|'miss'|'free'),
- *          active: Map(p -> hand), loop, labels, fingers, waiting }
+ *          active: Map(p -> hand), loop, labels, fingers, waiting,
+ *          waitAt: time of the chord the song is waiting for (or null), pulse: 0..1 (animates the wait glow),
+ *          sel: key ('p@t') of the note selected in Edit mode }
  */
 export function draw(g, W, H, v) {
   const { lay, keyH } = v;
@@ -102,8 +106,11 @@ export function draw(g, W, H, v) {
       if (bot <= top) continue;
       const pad = k.black ? 1 : 2;
       const col = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
-      // once a note reaches the keys it fades, so the ones still coming (the new ones) stand out
-      g.globalAlpha = n.t > v.time ? 1 : Math.max(OLD_ALPHA, 1 - (v.time - n.t) / FADE_SEC * (1 - OLD_ALPHA));
+      const held = v.waitAt != null && mode === 'you' && !n.hit && Math.abs(n.t - v.waitAt) < 0.03;
+      // once a note reaches the keys it fades, so the ones still coming (the new ones) stand out;
+      // a note you played dims right away, one the song is waiting for stays bright
+      g.globalAlpha = held ? 1 : n.hit ? 0.3
+        : n.t > v.time ? 1 : Math.max(OLD_ALPHA, 1 - (v.time - n.t) / FADE_SEC * (1 - OLD_ALPHA));
       roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(8, k.w / 2.6));
       if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
         const a = g.globalAlpha;
@@ -114,7 +121,17 @@ export function draw(g, W, H, v) {
         gr.addColorStop(0, col + '80'); gr.addColorStop(Math.min(1, 40 / Math.max(1, bot - top)), col); gr.addColorStop(1, col);
         g.fillStyle = gr; g.fill();
       }
-      if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
+      if (held) { // the chord the song is waiting for: thick amber outline that pulses
+        g.globalAlpha = 1;
+        g.strokeStyle = WAIT_COLOR; g.lineWidth = 3;
+        g.shadowColor = WAIT_COLOR; g.shadowBlur = 8 + 10 * (v.pulse ?? 1);
+        g.stroke(); g.shadowBlur = 0;
+      } else if (n.hit) { g.strokeStyle = '#ffffff'; g.globalAlpha = 0.7; g.lineWidth = 1.5; g.stroke(); }
+      else if (n.miss) { g.globalAlpha = 0.9; g.strokeStyle = '#ef6b73'; g.lineWidth = 1.5; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); }
+      if (v.sel && n.p + '@' + n.t.toFixed(3) === v.sel) { // Edit mode: the selected note
+        g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.setLineDash([6, 4]);
+        g.shadowColor = '#ffffff'; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0; g.setLineDash([]);
+      } else if (v.editing && n.added) { g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 1; g.setLineDash([2, 3]); g.stroke(); g.setLineDash([]); }
       g.globalAlpha = 1;
       let base = bot - 5;
       if (v.fingers && n.f && bot - top > 15 && k.w > 10) { // finger number in a small disc where the note meets the keys
@@ -162,17 +179,23 @@ export function draw(g, W, H, v) {
   }
 
   // hit line
-  g.fillStyle = v.waiting ? '#f5b84f' : T.hitLine;
+  g.fillStyle = v.waiting ? WAIT_COLOR : T.hitLine;
   g.shadowColor = g.fillStyle; g.shadowBlur = 10;
   g.fillRect(0, rollH - 2, W, 3);
   g.shadowBlur = 0;
 
-  // keyboard
+  // keyboard: the keys the song is waiting for pulse amber
+  const waitKeys = new Set();
+  if (v.waitAt != null) for (const n of v.score.notes) {
+    if (n.t > v.waitAt + 0.03) break;
+    if (n.t > v.waitAt - 0.03 && v.hands[n.hand] === 'you' && !n.hit) waitKeys.add(n.p);
+  }
   const lit = (p) => {
     const pr = v.pressed.get(p);
     if (pr === 'hit') return '#7ef0c0';
     if (pr === 'miss') return '#ef6b73';
     if (pr === 'free') return '#c9cfdb';
+    if (waitKeys.has(p)) return mix(WAIT_COLOR, p, 0.55 + 0.45 * (v.pulse ?? 1)); // press this one now
     const a = v.active.get(p);
     if (!a) return null;
     const h = typeof a === 'string' ? a : a.hand;

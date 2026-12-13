@@ -63,6 +63,20 @@ for (let i = 0; i < 8; i++) { e5.tick(0.016); stopped ||= e5.waiting; } // ~0.13
 assert.equal(e5.press(60), 'hit');
 for (let i = 0; i < 20; i++) { e5.tick(0.016); stopped ||= e5.waiting; }
 assert.equal(stopped, false, 'no pause for a slightly late press');
+// wait mode: waitAt names the chord being held for
+const e6 = new Engine(sc, { play() {} });
+e6.hands = { R: 'you', L: 'auto' }; e6.countIn = false; e6.seek(0); e6.playing = true;
+for (let i = 0; i < 40; i++) e6.tick(0.016);
+assert.equal(e6.waiting, true); assert.equal(e6.waitAt, 0);
+e6.press(60); e6.tick(0.016); assert.equal(e6.waitAt, null);
+// play along: streaks, misses end them, onEnd reports the run
+const e7 = new Engine(sc, { play() {} });
+let end = null; e7.onEnd = (p) => { end = p; };
+e7.wait = false; e7.hands = { R: 'you', L: 'auto' }; e7.countIn = false; e7.seek(0); e7.playing = true;
+e7.tick(0.016); assert.equal(e7.press(60), 'hit'); assert.equal(e7.streak, 1); assert.ok(e7.lastHit.off >= 0);
+for (let i = 0; i < 200; i++) e7.tick(0.016); // t=1 note goes by unplayed
+assert.equal(e7.streak, 0); assert.equal(e7.best, 1); assert.equal(e7.playing, false);
+assert.deepEqual(end, { total: 2, hit: 1, miss: 1, wrong: 0 });
 console.log('engine/score tests passed');
 
 // chord sheets -> two-hand piano part
