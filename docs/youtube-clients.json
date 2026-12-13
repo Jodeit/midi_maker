@@ -1,5 +1,5 @@
 {
-  "_about": "Clients Undercover Keys pretends to be when it gets YouTube audio on the iPad (ios/MIDIMakerPractice.swiftpm/YouTubeDirect.swift). When YouTube songs stop working, update these from yt-dlp's yt_dlp/extractor/youtube/_base.py INNERTUBE_CLIENTS (and _video.py _DEFAULT_JSLESS_CLIENTS for which ones work without JavaScript). Read by the app every time, no new build needed.",
+  "_about": "Clients Keys pretends to be when it gets YouTube audio on the iPad (ios/MIDIMakerPractice.swiftpm/YouTubeDirect.swift). When YouTube songs stop working, update these from yt-dlp's yt_dlp/extractor/youtube/_base.py INNERTUBE_CLIENTS (and _video.py _DEFAULT_JSLESS_CLIENTS for which ones work without JavaScript). Read by the app every time, no new build needed.",
   "clients": [
     {
       "name": "visionos",

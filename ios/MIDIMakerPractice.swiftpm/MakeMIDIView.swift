@@ -180,7 +180,7 @@ struct MakeMIDIView: View {
                                 Button("Copy setup lines") { UIPasteboard.general.string = Self.aShellSetup; error = nil; added = "Setup lines copied. Paste them in a-Shell." }
                                     .buttonStyle(.borderless)
                                 Text("3. In the Shortcuts app, make a new shortcut called \u{201C}\(Self.shortcutName)\u{201D} with these actions:")
-                                Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py '[Shortcut Input]' && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Undercover Keys")
+                                Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py '[Shortcut Input]' && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Keys")
                                     .font(.system(.footnote, design: .monospaced))
                                     .textSelection(.enabled)
                                 Text("4. Paste the link above, then tap Use a-Shell. To update a-Shell's downloader later, run the setup lines again.")
@@ -389,7 +389,7 @@ struct MakeMIDIView: View {
     static let shortcutName = "Undercover Keys YouTube"
     /// Pasted into a-Shell once (and again to update yt-dlp when YouTube changes): the helper script and yt-dlp.
     static let aShellSetup = """
-    mkdir -p ~/Documents/undercover-keys && curl -sL https://raw.githubusercontent.com/jodeit/midi_maker/main/ios/ashell/ukget.py -o ~/Documents/undercover-keys/ukget.py && pip install --no-deps --upgrade yt-dlp mutagen && echo Undercover Keys is set up
+    mkdir -p ~/Documents/undercover-keys && curl -sL https://raw.githubusercontent.com/jodeit/midi_maker/main/ios/ashell/ukget.py -o ~/Documents/undercover-keys/ukget.py && pip install --no-deps --upgrade yt-dlp mutagen && echo Keys is set up
     """
 
     /// Runs the "Undercover Keys YouTube" shortcut with the link: a-Shell downloads the audio with yt-dlp, and the

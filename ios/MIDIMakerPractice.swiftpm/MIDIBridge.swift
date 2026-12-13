@@ -19,7 +19,7 @@ final class MIDIBridge {
     func start() {
         if started { publishSources(); return }
         started = true
-        MIDIClientCreateWithBlock("Undercover Keys" as CFString, &client) { [weak self] notification in
+        MIDIClientCreateWithBlock("Keys" as CFString, &client) { [weak self] notification in
             switch notification.pointee.messageID {
             case .msgSetupChanged, .msgObjectAdded, .msgObjectRemoved:
                 DispatchQueue.main.async { self?.connectAllSources() }

@@ -1,4 +1,4 @@
-# Undercover Keys (iPad app, formerly MIDI Maker Practice)
+# Keys (iPad app, formerly Undercover Keys and MIDI Maker Practice)
 
 A small native app around the web practice player (`docs/player.html`). It exists for one reason:
 Safari on iPad has no Web MIDI, so a MIDI keyboard can't reach the web page. The app gives the page
@@ -36,7 +36,7 @@ Songs > Make a new one > **YouTube** gets a video's audio on the iPad with the f
    - a-Shell **Execute Command**: `cd ~/Documents/undercover-keys && python3 ukget.py '`*Shortcut Input*`' && open shortcuts://`
    - **Wait to Return**
    - a-Shell **Get File**: `undercover-keys/song.m4a`
-   - **Open File** in Undercover Keys
+   - **Open File** in Keys
 
 The app runs the shortcut with the link (`shortcuts://run-shortcut`), or share a video from the YouTube app to it.
 [ashell/ukget.py](ashell/ukget.py) saves `song.m4a` with "Song - Artist" in its title tag; any audio file opened

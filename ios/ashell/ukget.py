@@ -1,9 +1,9 @@
-"""Undercover Keys: get a YouTube video's audio on the iPad, with a-Shell and yt-dlp (no Mac needed).
+"""Keys: get a YouTube video's audio on the iPad, with a-Shell and yt-dlp (no Mac needed).
 
 The "Undercover Keys YouTube" shortcut runs this in a-Shell:
     cd ~/Documents/undercover-keys && python3 ukget.py '<link>' && open shortcuts://
 It saves the audio as song.m4a next to this file, with the song's name ("Song - Artist") as its title tag (and in
-name.txt). The shortcut then opens it in Undercover Keys, which makes the song on the iPad under that name.
+name.txt). The shortcut then opens it in Keys, which makes the song on the iPad under that name.
 
 Setup (once, in a-Shell):
     mkdir -p ~/Documents/undercover-keys
