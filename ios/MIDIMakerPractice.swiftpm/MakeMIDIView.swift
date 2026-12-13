@@ -139,7 +139,7 @@ struct MakeMIDIView: View {
                 if source == "file" {
                     Section {
                         Button(song == nil ? "Pick a song from Files" : song!.lastPathComponent) { showImporter = true }
-                        Toggle("Faster, rougher split into parts (Neural Engine)", isOn: $fastModels)
+                        Toggle("Faster, rougher models (Neural Engine)", isOn: $fastModels)
                         Button("Make MIDI") { start() }
                             .disabled(song == nil)
                         if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
@@ -482,25 +482,25 @@ enum Pipeline {
             // 2. Transkun
             update("Writing down the notes", 0)
             let t = CFAbsoluteTimeGetCurrent()
-            // Transkun runs as fp16 on the Neural Engine in both modes: about 2.5x faster than fp32, which can only
-            // run on the CPU (fp32 on the GPU trips an MPSGraph assertion), with nearly the same notes (onset F1
-            // 0.99 against fp32). If the Neural Engine build fails, it falls back to fp32 on the CPU.
+            // Transkun: fp32 on the CPU (now quick in an optimized build). fp32 on the GPU trips an MPSGraph assertion.
+            // "Faster, rougher" tries fp16 on the Neural Engine first, but on Tom's iPad Air 4 (A14) that build
+            // came back with no notes at all, so an empty (or failed) fp16 run falls back to fp32 on the CPU.
             guard let aux = Bundle.main.url(forResource: "Transkun_aux", withExtension: "f32", subdirectory: "Models") else {
                 throw NSError(domain: "Pipeline", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 isn't in this build."])
             }
-            var notes: [TranscribedNote], tkTiming: Transkun.Timing
-            do {
-                let tkModel = try await ModelStore.load("Transkun_fp16", units: .all)
-                (notes, tkTiming) = try Transkun(model: tkModel, auxURL: aux).transcribe(left: mixL, right: mixR) {
-                    update("Writing down the notes", $0)
-                }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                let tkModel = try await ModelStore.load("Transkun_fp32", units: .cpuOnly)
-                (notes, tkTiming) = try Transkun(model: tkModel, auxURL: aux).transcribe(left: mixL, right: mixR) {
-                    update("Writing down the notes", $0)
-                }
+            func transcribe(_ name: String, _ units: MLComputeUnits) async throws -> ([TranscribedNote], Transkun.Timing) {
+                let m = try await ModelStore.load(name, units: units)
+                return try Transkun(model: m, auxURL: aux).transcribe(left: mixL, right: mixR) { update("Writing down the notes", $0) }
+            }
+            var notes: [TranscribedNote] = [], tkTiming = Transkun.Timing()
+            if fast {
+                do { (notes, tkTiming) = try await transcribe("Transkun_fp16", .all) }
+                catch is CancellationError { throw CancellationError() }
+                catch { notes = [] }
+            }
+            if notes.isEmpty { (notes, tkTiming) = try await transcribe("Transkun_fp32", .cpuOnly) }
+            if notes.isEmpty {
+                throw NSError(domain: "Pipeline", code: 4, userInfo: [NSLocalizedDescriptionKey: "No notes were found in this song."])
             }
             let tkSec = CFAbsoluteTimeGetCurrent() - t
             try Task.checkCancellation()
@@ -522,7 +522,7 @@ enum Pipeline {
             let total = CFAbsoluteTimeGetCurrent() - t0
             let f = { (x: Double) in String(format: "%.1f", x) }
             let report = """
-            \(fast ? "Neural Engine fp16" : "Demucs fp32 GPU, Transkun fp16 Neural Engine") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
+            \(fast ? "Neural Engine fp16 (Transkun falls back to CPU fp32 if empty)" : "fp32 (Demucs GPU, Transkun CPU)") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)
             Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes
             Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)
             \(demucsLine)
