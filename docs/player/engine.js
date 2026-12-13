@@ -68,10 +68,13 @@ export class Engine {
     let target = this.time + dt * this.speed;
 
     if (this.wait) {
-      // the first chord of yours that is due and not yet played holds the clock
+      // the first chord of yours that is due and not yet played holds the clock, but only once it is
+      // late: the song keeps going through the same window a press may be late by, so playing on
+      // time (a touch after the note) never stops the music
       const due = notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win && n.t <= target);
-      if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t <= target)) {
-        target = Math.max(this.time, due.t);
+      const hold = due && due.t + win;
+      if (due && target > hold && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t <= target)) {
+        target = Math.max(this.time, hold);
         this.waiting = true;
       } else this.waiting = false;
     }
@@ -103,7 +106,7 @@ export class Engine {
 
   /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
   press(p) {
-    const win = this.window * this.speed + (this.waiting ? 0.05 : 0);
+    const win = this.window * this.speed + 0.05 * this.speed; // a little more than the hold, so a held note is always reachable
     let best = null;
     for (const n of this.score.notes) {
       if (n.t > this.time + win) break;

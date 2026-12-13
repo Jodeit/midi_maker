@@ -21,7 +21,7 @@ const e = new Engine(sc, { play: (p) => played.push(p) });
 e.hands = { R: 'you', L: 'auto' };
 e.playing = true;
 for (let i = 0; i < 200; i++) e.tick(0.016);
-assert.equal(e.waiting, true); assert.ok(Math.abs(e.time - 0) < 1e-9, 'held at t=0, got ' + e.time);
+assert.equal(e.waiting, true); assert.ok(Math.abs(e.time - 0.18) < 1e-9, 'held just after t=0 (late window), got ' + e.time);
 assert.deepEqual(played, [48], 'computer played the left hand');
 assert.equal(e.press(61), 'miss');
 assert.equal(e.press(60), 'hit');
@@ -34,6 +34,16 @@ for (let i = 0; i < 200; i++) e.tick(0.016);
 assert.equal(e.playing, false, 'finished');
 assert.deepEqual(e.stats, { hit: 2, miss: 0, acc: 100 });
 
+// wait mode: a press a little after the note (on time for a person) never stops the clock
+{
+  const w = new Engine(sc, { play() {} });
+  w.hands = { R: 'you', L: 'auto' }; w.countIn = false; w.seek(0); w.playing = true;
+  let held = false;
+  for (let i = 0; i < 70; i++) { w.tick(0.016); held ||= w.waiting; if (Math.abs(w.time - 0.1) < 0.009) assert.equal(w.press(60), 'hit'); }
+  // pressed 0.1 s late at t=0, never waited; now play note 2 at 1.08 s (late by 0.08)
+  for (let i = 0; i < 80; i++) { w.tick(0.016); held ||= w.waiting; if (w.time >= 1.08 && !w.score.notes.find((n) => n.p === 62).hit) assert.equal(w.press(62), 'hit'); }
+  assert.equal(held, false, 'never paused');
+}
 // no wait: unplayed notes become misses; speed scales the clock
 const e2 = new Engine(sc, { play() {} });
 e2.wait = false; e2.speed = 0.5; e2.countIn = false; e2.seek(0); e2.playing = true;
