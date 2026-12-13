@@ -119,10 +119,16 @@ final class JobCenter: ObservableObject {
     }
 
     /// A YouTube video, got and made on this iPad (YouTubeDirect gets the audio first, then the usual steps).
-    func makeOnDevice(youtube link: String, fast: Bool) {
-        var job = SongJob(kind: .device, title: "YouTube song")
+    /// With a `tab` (Use this tab) the song keeps `title` and gets the tab attached when it's done.
+    func makeOnDevice(youtube link: String, fast: Bool, title: String? = nil, tab: String? = nil) {
+        var job = SongJob(kind: .device, title: title ?? "YouTube song")
         job.fast = fast
         job.link = link
+        if let tab {
+            try? FileManager.default.createDirectory(at: Self.folder(job.id), withIntermediateDirectories: true)
+            try? tab.write(to: Self.folder(job.id).appendingPathComponent("tab.json"), atomically: true, encoding: .utf8)
+            job.hasTab = true
+        }
         job.stage = "Waiting to start"
         jobs.append(job)
         save()
@@ -320,7 +326,7 @@ final class JobCenter: ObservableObject {
         save()
         UIApplication.shared.isIdleTimerDisabled = true  // don't let the screen lock while it works
         startContinuedProcessing(title: j.title)
-        let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title
+        let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title, keepTitle = j.hasTab
         deviceTask = Task.detached(priority: .userInitiated) {
             var title = jobTitle
             var last = CFAbsoluteTimeGetCurrent()
@@ -335,7 +341,7 @@ final class JobCenter: ObservableObject {
                         last = now
                         Task { @MainActor in JobCenter.shared.deviceProgress(id, stage: "Getting the song from YouTube", progress: p) }
                     }
-                    title = file.deletingPathExtension().lastPathComponent
+                    if !keepTitle { title = file.deletingPathExtension().lastPathComponent }  // a tab's song keeps the tab's name
                     try FileManager.default.moveItem(at: file, to: dir.appendingPathComponent("input.m4a"))
                     let named = title
                     await MainActor.run { JobCenter.shared.update(id) { $0.title = named }; JobCenter.shared.save() }
@@ -392,6 +398,9 @@ final class JobCenter: ObservableObject {
         switch r {
         case .success(let out):
             endContinuedProcessing(success: true)
+            if job(id)?.hasTab == true, let data = try? String(contentsOf: Self.folder(id).appendingPathComponent("tab.json"), encoding: .utf8) {
+                SongLibrary.saveTab(data, for: out.song)
+            }
             done(id, song: out.song, report: out.report)
         case .failure(let e):
             if job(id) == nil || e is CancellationError {
