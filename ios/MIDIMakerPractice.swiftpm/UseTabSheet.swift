@@ -76,6 +76,11 @@ struct UseTabSheet: View {
         }
     }
     @AppStorage("trimIntro") private var trimIntro = true
+    /// Where "Make this song" makes it: "ipad" (default, works anywhere) or "mac" (faster, needs your Mac).
+    @AppStorage("tabWhere") private var tabWhere = "ipad"
+    @AppStorage("fastModels") private var fastModels = false
+    @State private var picking = false
+    private var onMac: Bool { !backend.isEmpty && tabWhere == "mac" }
 
     private var name: String {
         SongLibrary.safeName([picked.title, picked.artist].filter { !$0.isEmpty }.joined(separator: " - "))
@@ -108,8 +113,10 @@ struct UseTabSheet: View {
                     }
                     if searching { HStack { ProgressView(); Text("Searching YouTube…") } }
                     if let searchError { Text(searchError).foregroundStyle(.orange) }
-                    if !searched && !backend.isEmpty {
+                    if !searched && !backend.isEmpty && onMac {
                         Button(picked.videos.isEmpty ? "Find it on YouTube" : "More from YouTube") { findOnYouTube() }.disabled(searching)
+                    } else if !onMac {
+                        Button(picked.videos.isEmpty ? "Find it on YouTube" : "Pick another on YouTube") { picking = true }
                     }
                     TextField("Or paste a YouTube link", text: $pasted)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -119,20 +126,27 @@ struct UseTabSheet: View {
                          : "The videos Ultimate Guitar shows for this song; the first is usually the original recording. Tap ▶ to watch one first.")
                 }
                 Section {
-                    Toggle("Skip the video's intro", isOn: $trimIntro)
+                    if !backend.isEmpty {
+                        Picker("Make it on", selection: $tabWhere) {
+                            Text("This iPad").tag("ipad")
+                            Text("My Mac").tag("mac")
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                    if onMac { Toggle("Skip the video's intro", isOn: $trimIntro) }
                     if added {
-                        Label("Added. Your Mac is making it: keep browsing or go and play. It'll be in Songs, and you'll get a notice when it's ready.",
+                        Label(onMac ? "Added. Your Mac is making it: keep browsing or go and play. It'll be in Songs, and you'll get a notice when it's ready."
+                                    : "Added. This iPad is making it: keep browsing or go and play (keep the app open). It'll be in Songs when it's ready.",
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
                     } else {
                         Button("Make this song") { make() }
-                            .disabled((pasted.contains("http") ? false : video.isEmpty) || backend.isEmpty)
-                    }
-                    if backend.isEmpty {
-                        Text("Needs your Mac: set it up once under Songs → Link (via your Mac).").font(.footnote).foregroundStyle(.secondary)
+                            .disabled(pasted.contains("http") ? false : video.isEmpty)
                     }
                 } footer: {
-                    Text("Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills. Skip the video's intro cuts talking or sound effects before the music starts; turn it off if a song's quiet opening gets cut.")
+                    Text(onMac
+                         ? "Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills. Skip the video's intro cuts talking or sound effects before the music starts; turn it off if a song's quiet opening gets cut."
+                         : "This iPad gets the video's audio, makes the two-hand MIDI and the vocals and band tracks, all on its own (a few minutes; it pauses if you leave the app). The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section("Or") {
@@ -152,7 +166,12 @@ struct UseTabSheet: View {
             .onAppear {
                 songs = SongLibrary.all()
                 if video.isEmpty { video = picked.videos.first?.id ?? "" }
-                if picked.videos.isEmpty && !backend.isEmpty && !searched && !searching { findOnYouTube() }
+                if picked.videos.isEmpty && onMac && !searched && !searching { findOnYouTube() }
+            }
+            .sheet(isPresented: $picking) {
+                YouTubePicker(query: [picked.artist, picked.title].filter { !$0.isEmpty }.joined(separator: " "), title: "Tap the recording") { link in
+                    pasted = link
+                }
             }
             .sheet(item: $preview) { v in
                 YTPreviewSheet(video: v, action: "Make this song") { video = v.id; pasted = ""; make() }
@@ -166,13 +185,17 @@ struct UseTabSheet: View {
         onOpenSong(s)
     }
 
-    /// Hands the video to your Mac and comes straight back; the song is made in the background (JobCenter).
+    /// Starts the song on this iPad or your Mac and comes straight back; it's made in the background (JobCenter).
     private func make() {
         guard !added else { return }
         error = nil
         let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
         let link = p.contains("http") ? p : "https://www.youtube.com/watch?v=\(video)"
-        JobCenter.shared.makeOnMac(link: link, title: name, trim: trimIntro, tab: picked.data, backend: backend, key: backendKey)
+        if onMac {
+            JobCenter.shared.makeOnMac(link: link, title: name, trim: trimIntro, tab: picked.data, backend: backend, key: backendKey)
+        } else {
+            JobCenter.shared.makeOnDevice(youtube: link, fast: fastModels, title: name, tab: picked.data)
+        }
         added = true
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
