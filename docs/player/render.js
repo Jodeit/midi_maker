@@ -44,7 +44,7 @@ export function layout(lo, hi, width) {
 /**
  * Draw one frame.
  * view = { score, time, lookahead, lay, keyH, hands, pressed: Map(p -> 'hit'|'miss'|'free'),
- *          active: Map(p -> hand), loop, labels, waiting }
+ *          active: Map(p -> hand), loop, labels, fingers, waiting }
  */
 export function draw(g, W, H, v) {
   const { lay, keyH } = v;
@@ -116,9 +116,17 @@ export function draw(g, W, H, v) {
       }
       if (n.hit) { g.strokeStyle = '#e8fff0'; g.lineWidth = 2; g.stroke(); }
       g.globalAlpha = 1;
-      if (v.labels && bot - top > 16 && k.w > 12) {
+      let base = bot - 5;
+      if (v.fingers && n.f && bot - top > 15 && k.w > 10) { // finger number in a small disc where the note meets the keys
+        const r = Math.max(6, Math.min(9, k.w * 0.4)), cy = bot - r - 3;
+        g.beginPath(); g.arc(k.x + k.w / 2, cy, r, 0, Math.PI * 2);
+        g.fillStyle = T.label; g.globalAlpha = n.t > v.time ? 0.9 : 0.5; g.fill(); g.globalAlpha = 1;
+        g.fillStyle = col; g.textBaseline = 'middle'; g.fillText(String(n.f), k.x + k.w / 2, cy + 0.5); g.textBaseline = 'alphabetic';
+        base = cy - r - 4;
+      }
+      if (v.labels && base - top > 12 && k.w > 12) {
         g.fillStyle = T.label;
-        g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, bot - 5);
+        g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, base);
       }
     }
   }

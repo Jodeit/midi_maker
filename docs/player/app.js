@@ -15,15 +15,17 @@ import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
+import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.12-1';
+export const PLAYER_VERSION = '2026.12.13-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
+let fingers = false, nowOn = true, mapOn = true;
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
 
@@ -226,6 +228,7 @@ function refresh(score) {
   original = score;
   const t = engine.time, playing = engine.playing, loop = engine.loop;
   const sc = simplify(original, +$('simplify').value);
+  assignFingers(sc.notes);
   piano.stopAll();
   engine.load(sc);
   engine.loop = loop;
@@ -233,11 +236,13 @@ function refresh(score) {
   engine.playing = playing;
   simpLabel(sc);
   lyricKey = null;
+  buildMap(true);
   resize();
 }
 function present(score) {
   original = score;
   score = simplify(score, +$('simplify').value);
+  assignFingers(score.notes);
   simpLabel(score);
   piano.stopAll();
   backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
@@ -248,6 +253,8 @@ function present(score) {
   document.title = score.title + ' · Practice';
   $('seek').max = score.duration.toFixed(2);
   lyricKey = null;
+  engine.onLoop = coachPass;
+  buildMap(false);
   resize();
   say('');
 }
@@ -691,9 +698,14 @@ function applyControls() {
   document.body.classList.toggle('light', theme === 'light');
   lookahead = +$('zoom').value;
   labels = $('labels').checked;
+  fingers = $('fingers').checked;
+  nowOn = $('nowOn').checked;
+  mapOn = $('mapOn').checked;
+  mapShow();
   $('speedOut').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
+    fingers, nowOn, mapOn,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   });
@@ -702,7 +714,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
 } catch {}
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
@@ -713,7 +725,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // long press on the notes is the note editor, never the iOS menu
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn']) $(id).oninput = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
 function handsFromRL() {
@@ -734,7 +746,7 @@ $('other').onchange = handsToRL;
 
 // the gear: practice settings, in a panel over the notes (one panel open at a time)
 function pop(id, open) {
-  for (const k of ['opts', 'mixer']) $(k).hidden = k === id ? !open : true;
+  for (const k of ['opts', 'mixer', 'about']) $(k).hidden = k === id ? !open : true;
   $('gear').classList.toggle('on', !$('opts').hidden);
   $('mixBtn').classList.toggle('on', !$('mixer').hidden);
 }
@@ -920,6 +932,215 @@ const lift = (e) => {
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
 
+// ---------- learning: song map, practice coach, play-now notes, song card ----------
+// The song map cuts the song into parts (from the tab's [Verse]/[Chorus] when there is one, otherwise from
+// music that repeats), colours them by how hard they are and numbers them in a good order to learn them.
+// Tapping a part loops it and opens the coach: right hand, left hand, both slowly, then up to full speed.
+// Playing along, three clean passes in a row move you on by themselves.
+let map = [], keyInfo = null, sel = -1, coach = null;
+const LEVELS = ['Easier', 'Harder', 'Hardest'];
+const learnedKey = () => 'player.learned:' + (engine?.score.title || '') + (song && layer ? ':' + part : '');
+function loadLearned() { try { return new Set(JSON.parse(localStorage[learnedKey()] || '[]')); } catch { return new Set(); } }
+function saveLearned(set) { try { localStorage[learnedKey()] = JSON.stringify([...set]); } catch {} }
+
+/** New notes: cut the song into parts again. keep = the same song (Part or Simplify changed). */
+function buildMap(keep) {
+  const was = keep && sel >= 0 ? map[sel] : null;
+  map = songMap(engine.score);
+  keyInfo = detectKey(original.notes, engine.score.sheet?.key || '');
+  stripUI();
+  mapShow();
+  if (!was) { if (coach || sel >= 0) closeCoach(false); return; }
+  sel = map.findIndex((s) => s.barA === was.barA && s.barB === was.barB);
+  if (sel < 0) closeCoach(true);
+  else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); }
+}
+function mapShow() { $('map').hidden = !mapOn || map.length < 2; if ($('map').hidden) pop('about', false); }
+function stripUI() {
+  const learned = loadLearned();
+  $('strip').replaceChildren(...map.map((s, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `seg l${s.level}` + (learned.has(s.group) ? ' done' : '') + (i === sel ? ' sel' : '');
+    b.style.flexGrow = Math.max(0.6, s.b - s.a).toFixed(2);
+    b.innerHTML = `${s.order}<small></small>`;
+    b.querySelector('small').textContent = s.name;
+    b.title = `Learn ${s.order} of ${map.groups}: ${s.name}, bars ${s.barA}–${s.barB} (${LEVELS[s.level].toLowerCase()})`
+      + (s.repeats > 1 ? `, comes ${s.repeats} times` : '') + '. Tap to loop it and learn it step by step.';
+    b.onclick = () => selectPart(i);
+    return b;
+  }));
+  stripUI.cur = -1;
+}
+
+const STEP_TIPS = {
+  right: 'Right hand alone, slowly. Keep the same fingers every time.',
+  left: 'Left hand alone, slowly. Listen for how it fits under the tune.',
+  both: 'Both hands together, still slowly. Wrong notes are fine; keep going.',
+  ramp: 'Each clean pass speeds it up a little, up to 100%.',
+};
+function stepsFor(s) {
+  const has = (h) => engine.score.notes.some((n) => n.hand === h && n.t >= s.a && n.t < s.b);
+  const R = has('R'), L = has('L');
+  if (R && L) return [
+    { hands: 'right', speed: 60, title: 'Right hand alone', tip: STEP_TIPS.right },
+    { hands: 'left', speed: 60, title: 'Left hand alone', tip: STEP_TIPS.left },
+    { hands: 'both', speed: 60, title: 'Both hands, slowly', tip: STEP_TIPS.both },
+    { hands: 'both', speed: 70, ramp: true, title: 'Up to full speed', tip: STEP_TIPS.ramp },
+  ];
+  const h = L ? 'left' : 'right', name = L ? 'Left hand' : 'Right hand';
+  return [
+    { hands: h, speed: 60, title: name + ', slowly', tip: STEP_TIPS[h] },
+    { hands: h, speed: 70, ramp: true, title: 'Up to full speed', tip: STEP_TIPS.ramp },
+  ];
+}
+function selectPart(i) {
+  if (sel === i) return closeCoach(true);
+  const first = !coach;
+  if (first) coach = { prev: { hands: $('hands').value, speed: $('speed').value } };
+  sel = i;
+  const s = map[i];
+  engine._a = null;
+  engine.loop = { a: s.a, b: s.b };
+  Object.assign(coach, { steps: stepsFor(s), step: 0, streak: 0, last: null, finished: false });
+  applyStep();
+  $('coach').hidden = false;
+  stripUI();
+}
+function applyStep() {
+  const st = coach.steps[coach.step];
+  $('hands').value = st.hands;
+  handsToRL();
+  setSpeed(st.speed);
+  coach.streak = 0;
+  engine.seek(map[sel].a);
+  piano.stopAll();
+  coachUI();
+}
+function closeCoach(restore) {
+  if (coach?.prev && restore) { $('hands').value = coach.prev.hands; handsToRL(); setSpeed(+coach.prev.speed); }
+  if (sel >= 0 && engine?.loop && engine.loop.a === map[sel]?.a) engine.loop = null;
+  coach = null; sel = -1;
+  $('coach').hidden = true;
+  stripUI();
+}
+const toast = (t) => { say(t); clearTimeout(toast.t); toast.t = setTimeout(() => { if ($('msg').textContent === t) say(''); }, 3500); };
+/** The loop went round: count a clean pass (9 in 10 of your notes right, wrong keys count against you). */
+function coachPass(p) {
+  if (!coach || sel < 0 || !p.total || !p.hit) return;
+  const acc = p.hit / (p.total + p.wrong);
+  coach.last = Math.round(acc * 100);
+  const st = coach.steps[coach.step];
+  if (acc < 0.9) coach.streak = 0;
+  else if (st.ramp && +$('speed').value < 100) {
+    setSpeed(Math.min(100, +$('speed').value + 10));
+    coach.streak = 0;
+    toast(`Clean! Speed up to ${$('speed').value}%`);
+  } else if (++coach.streak >= 3) nextStep(true);
+  coachUI();
+}
+function nextStep(earned) {
+  if (coach.step + 1 < coach.steps.length) {
+    coach.step++;
+    applyStep();
+    toast((earned ? '3 clean passes! ' : '') + 'Next: ' + coach.steps[coach.step].title.toLowerCase());
+  } else {
+    coach.finished = true;
+    const set = loadLearned(); set.add(map[sel].group); saveLearned(set);
+    toast(`You can play ${map[sel].name}! Ticked off on the song map.`);
+    stripUI(); coachUI();
+  }
+}
+function coachUI() {
+  if (!coach || sel < 0) return;
+  const s = map[sel], st = coach.steps[coach.step];
+  $('coachTitle').textContent = `Learn ${s.order} of ${map.groups} · ${s.name}`;
+  $('coachSub').textContent = `Bars ${s.barA}–${s.barB} · ${LEVELS[s.level]}` + (s.repeats > 1 ? ` · comes ${s.repeats} times` : '');
+  $('coachSteps').replaceChildren(...coach.steps.map((x, i) => {
+    const li = document.createElement('li');
+    li.className = i === coach.step && !coach.finished ? 'on' : i < coach.step || coach.finished ? 'ok' : '';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = `<span class="n">${i < coach.step || coach.finished ? '✓' : i + 1}</span><span></span><small>${x.ramp ? x.speed + '→100%' : x.speed + '%'}</small>`;
+    b.children[1].textContent = x.title;
+    b.onclick = () => { coach.step = i; coach.finished = false; applyStep(); };
+    li.append(b);
+    return li;
+  }));
+  const tip = $('coachTip');
+  tip.textContent = coach.finished ? 'Done! Keep replaying it now and then so it stays fresh, or pick the next part on the map.' : st.tip + ' ';
+  if (!coach.finished) {
+    const dots = document.createElement('span'); dots.id = 'dots';
+    for (let i = 0; i < 3; i++) dots.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
+    const lab = document.createElement('span'); lab.style.color = 'var(--dim)'; lab.style.fontSize = '12px';
+    lab.textContent = st.ramp && +$('speed').value < 100 ? 'Clean passes speed it up:' : '3 clean passes in a row:';
+    tip.append(document.createElement('br'), lab, dots);
+    if (coach.last != null) tip.append(Object.assign(document.createElement('span'), { id: 'coachLast', textContent: `last pass ${coach.last}%` }));
+  }
+  $('coachNext').hidden = coach.finished || coach.step + 1 >= coach.steps.length;
+  const done = loadLearned().has(s.group);
+  $('coachDone').textContent = done ? 'Untick this part' : '✓ I can play this';
+}
+$('coachClose').onclick = () => closeCoach(true);
+$('coachNext').onclick = () => nextStep(false);
+$('coachDone').onclick = () => {
+  const set = loadLearned(), g = map[sel].group;
+  if (set.has(g)) set.delete(g); else set.add(g);
+  saveLearned(set); stripUI(); coachUI();
+};
+$('coachTitle').onclick = () => $('coach').classList.toggle('mini');
+
+// Before you start: key, counting, the parts and how to practise them
+function aboutUI() {
+  const sc = engine.score, k = keyInfo, m = meter(sc), learned = loadLearned();
+  const P = (label, text) => { const p = document.createElement('p'); p.innerHTML = `<b>${label}</b> `; p.append(text); return p; };
+  const out = [];
+  if (k) {
+    const n = k.accidentals.length;
+    const where = sc.sheet?.key ? 'from the tab' : 'worked out from the notes';
+    out.push(P('Key', `${k.name} (${where}). ` + (!n ? 'No sharps or flats: all white keys, the black ones only now and then.'
+      : `${n} ${k.flats ? 'flat' : 'sharp'}${n > 1 ? 's' : ''}: ${k.accidentals.join(' ')}. `
+        + (n <= 5 ? `Those are black keys${n === 5 ? ': all five of them' : ''}, so expect them often.` : ''))));
+  }
+  out.push(P('Counting', `${m.bpb} beats in a bar` + (m.bpm ? `, about ${m.bpm} a minute` : '') + `. Count ${m.count}.`));
+  const nG = map.groups || 0, nDone = new Set(map.filter((s) => learned.has(s.group)).map((s) => s.group)).size;
+  out.push(P('The parts', `${map.length} parts, ${nG} different ones to learn` + (nDone ? `; ${nDone} ticked off` : '')
+    + '. The numbers are the order to learn them in, which is not the order you hear them: easier parts and the ones that come back often go first. Teal is easier, yellow harder, coral hardest. Tap a part to loop it with a step-by-step coach.'));
+  out.push(P('The practice loop', 'A few bars at a time: right hand alone, left hand alone, then both, slowly. Move on after 3 clean tries in a row. Next day, start by replaying yesterday\'s part.'));
+  out.push(P('Fingers', 'Turn on Finger numbers in ⚙︎: 1 is the thumb, 5 the little finger. They are a suggestion; whatever you pick, use the same fingers every time.'));
+  const tip = document.createElement('p'); tip.className = 'tip';
+  tip.textContent = 'Parts, difficulty and key are worked out by the computer, so take them as a guide.';
+  out.push(tip);
+  $('aboutBody').replaceChildren(...out);
+}
+$('aboutBtn').onclick = () => { if (!engine) return; aboutUI(); pop('about', $('about').hidden); };
+$('aboutClose').onclick = () => pop('about', false);
+
+/** Every frame: the play-now notes, the part you're in, and the coach losing its loop. */
+function learnFrame() {
+  if (sel >= 0 && (!engine.loop || Math.abs(engine.loop.a - map[sel].a) > 1e-3)) closeCoach(true); // Loop was cleared by hand
+  let html = '';
+  if (nowOn) {
+    const h = engine.hands, mine = h.R === 'you' || h.L === 'you';
+    const show = mine ? { R: h.R === 'you' ? 'you' : 'hide', L: h.L === 'you' ? 'you' : 'hide' } : h;
+    const nn = nextNotes(engine.score.notes, engine.time, show, { flats: keyInfo ? keyInfo.flats : true, fingers });
+    if (nn.R) html += `<span class="rh"><small>Right</small>${nn.R}</span>`;
+    if (nn.L) html += `<span class="lh"><small>Left</small>${nn.L}</span>`;
+  }
+  if (learnFrame.html !== html) { learnFrame.html = html; $('now').innerHTML = html; }
+  const top = $('lyric').hidden || !$('lyric').childElementCount ? '12px' : '58px';
+  if ($('now').style.top !== top) $('now').style.top = top;
+  if (!$('map').hidden) {
+    const t = Math.max(0, engine.time);
+    const i = map.findIndex((s) => t >= s.a && t < s.b);
+    if (i !== stripUI.cur) {
+      $('strip').children[stripUI.cur]?.classList.remove('cur');
+      $('strip').children[i]?.classList.add('cur');
+      stripUI.cur = i;
+    }
+  }
+}
+
 // ---------- frame loop ----------
 function resize() {
   const dpr = devicePixelRatio || 1;
@@ -941,7 +1162,7 @@ function frame(now) {
     backing.follow(engine);
     draw(g, W, H, {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
-      pressed, active: engine.active(), loop: engine.loop, labels, waiting: engine.waiting, theme: THEMES[theme],
+      pressed, active: engine.active(), loop: engine.loop, labels, fingers, waiting: engine.waiting, theme: THEMES[theme],
     });
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
@@ -958,6 +1179,7 @@ function frame(now) {
     const hideWait = !(engine.waiting && engine.playing);
     if ($('waitNote').hidden !== hideWait) $('waitNote').hidden = hideWait;
     showLyrics(engine.score, engine.time);
+    learnFrame();
   }
   requestAnimationFrame(frame);
 }
