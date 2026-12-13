@@ -12,6 +12,8 @@ export class Engine {
     this.wait = true;          // stop at each of your notes until you play it
     this.window = 0.18;        // seconds (wall clock) a press may be early or late
     this.loop = null;          // { a, b } in song seconds
+    this.onLoop = null;        // ({ total, hit, miss, wrong }) -> called each time the loop goes round
+    this.wrong = 0;            // keys pressed that weren't in the song, since the last seek or loop
     this.load(score);
   }
   load(score) {
@@ -44,7 +46,18 @@ export class Engine {
   seek(t) {
     this.time = Math.max(this.start, Math.min(t, this.score.duration));
     this.waiting = false;
+    this.wrong = 0;
     this.reset(this.time);
+  }
+  /** How the pass through [a, b) went for your notes. */
+  pass(a, b) {
+    let total = 0, hit = 0, miss = 0;
+    for (const n of this.score.notes) {
+      if (n.t >= b) break;
+      if (n.t < a - 1e-6 || !this.mine(n)) continue;
+      total++; if (n.hit) hit++; else miss++;
+    }
+    return { total, hit, miss, wrong: this.wrong };
   }
 
   /** Advance by dt wall-clock seconds. */
@@ -80,7 +93,11 @@ export class Engine {
     }
     this.time = target;
 
-    if (this.loop && this.time >= this.loop.b) { this.seek(this.loop.a); this.time = this.loop.a; }
+    if (this.loop && this.time >= this.loop.b) {
+      const p = this.pass(this.loop.a, this.loop.b);
+      this.seek(this.loop.a); this.time = this.loop.a;
+      this.onLoop?.(p);
+    }
     else if (this.time >= this.score.duration + 0.5) { this.playing = false; this.waiting = false; }
   }
 
@@ -94,6 +111,7 @@ export class Engine {
       if (!best || Math.abs(n.t - this.time) < Math.abs(best.t - this.time)) best = n;
     }
     if (best) { best.hit = true; return 'hit'; }
+    if (this.hands.R === 'you' || this.hands.L === 'you') this.wrong++;
     return 'miss';
   }
 
