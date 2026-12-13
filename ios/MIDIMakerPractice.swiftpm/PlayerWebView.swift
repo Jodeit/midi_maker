@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.12-2"
+let appBuild = "2026.12.13-1"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -25,12 +25,10 @@ struct PlayerWebView: UIViewRepresentable {
         Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI)
     }
 
-    /// Always the current player: skip the cache for the page itself and clear cached scripts once per launch.
-    static var cacheCleared = false
+    /// Always the current player: clear cached scripts on every load (launch and Reload), not just the page,
+    /// so a player update on GitHub Pages arrives without restarting the app.
     static func load(_ webView: WKWebView, _ url: URL) {
         let go: () -> Void = { _ = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
-        if cacheCleared { go(); return }
-        cacheCleared = true
         WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
                                                 modifiedSince: .distantPast, completionHandler: go)
     }
