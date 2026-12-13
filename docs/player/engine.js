@@ -11,6 +11,8 @@ export class Engine {
     this.speed = 1;
     this.wait = true;          // stop at each of your notes until you play it
     this.window = 0.18;        // seconds (wall clock) a press may be early or late
+    this.grace = 0.2;          // wait mode: seconds (wall clock) the song keeps going past a note before it stops for it,
+                               // so a press that's just a little late doesn't pause (and stutter) the song
     this.loop = null;          // { a, b } in song seconds
     this.onLoop = null;        // ({ total, hit, miss, wrong }) -> called each time the loop goes round
     this.wrong = 0;            // keys pressed that weren't in the song, since the last seek or loop
@@ -68,10 +70,11 @@ export class Engine {
     let target = this.time + dt * this.speed;
 
     if (this.wait) {
-      // the first chord of yours that is due and not yet played holds the clock
-      const due = notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win && n.t <= target);
-      if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t <= target)) {
-        target = Math.max(this.time, due.t);
+      // the first chord of yours that is due and not yet played holds the clock, a moment after its time
+      const grace = this.grace * this.speed;
+      const due = notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win - grace && n.t + grace <= target);
+      if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < 0.03 && n.t + grace <= target)) {
+        target = Math.max(this.time, due.t + grace);
         this.waiting = true;
       } else this.waiting = false;
     }
@@ -103,7 +106,7 @@ export class Engine {
 
   /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
   press(p) {
-    const win = this.window * this.speed + (this.waiting ? 0.05 : 0);
+    const win = this.window * this.speed + (this.wait ? this.grace * this.speed : 0) + (this.waiting ? 0.05 : 0);
     let best = null;
     for (const n of this.score.notes) {
       if (n.t > this.time + win) break;

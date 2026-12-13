@@ -21,7 +21,7 @@ const e = new Engine(sc, { play: (p) => played.push(p) });
 e.hands = { R: 'you', L: 'auto' };
 e.playing = true;
 for (let i = 0; i < 200; i++) e.tick(0.016);
-assert.equal(e.waiting, true); assert.ok(Math.abs(e.time - 0) < 1e-9, 'held at t=0, got ' + e.time);
+assert.equal(e.waiting, true); assert.ok(Math.abs(e.time - e.grace) < 1e-9, 'held just after t=0, got ' + e.time);
 assert.deepEqual(played, [48], 'computer played the left hand');
 assert.equal(e.press(61), 'miss');
 assert.equal(e.press(60), 'hit');
@@ -55,6 +55,14 @@ assert.deepEqual(clicks, [true, false, false, false]);
 e4.metronome = true; e4.seek(0); clicks.length = 0;
 e4.playing = true; for (let i = 0; i < 25; i++) e4.tick(0.05);
 assert.deepEqual(clicks, [true, false, false]);
+// wait mode: a press a little late (inside the grace time) never stops the song
+const e5 = new Engine(sc, { play() {} });
+e5.hands = { R: 'you', L: 'auto' }; e5.countIn = false; e5.seek(0); e5.playing = true;
+let stopped = false;
+for (let i = 0; i < 8; i++) { e5.tick(0.016); stopped ||= e5.waiting; } // ~0.13 s late
+assert.equal(e5.press(60), 'hit');
+for (let i = 0; i < 20; i++) { e5.tick(0.016); stopped ||= e5.waiting; }
+assert.equal(stopped, false, 'no pause for a slightly late press');
 console.log('engine/score tests passed');
 
 // chord sheets -> two-hand piano part
