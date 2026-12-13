@@ -8,13 +8,13 @@ import PackageDescription
 import AppleProductTypes
 
 let package = Package(
-    name: "Undercover Keys",
+    name: "Keys",
     platforms: [
         .iOS("17.0")
     ],
     products: [
         .iOSApplication(
-            name: "Undercover Keys",
+            name: "Keys",
             targets: ["AppModule"],
             bundleIdentifier: "io.github.jodeit.midimaker.practice",
             displayVersion: "1.0",

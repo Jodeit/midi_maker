@@ -19,7 +19,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.13-1';
+export const PLAYER_VERSION = '2026.12.13-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -250,7 +250,7 @@ function present(score) {
   else engine.load(score);
   applyControls();
   $('title').textContent = score.title;
-  document.title = score.title + ' · Practice';
+  document.title = score.title + ' · Keys';
   $('seek').max = score.duration.toFixed(2);
   lyricKey = null;
   engine.onLoop = coachPass;
