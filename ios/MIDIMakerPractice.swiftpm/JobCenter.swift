@@ -355,8 +355,32 @@ final class JobCenter: ObservableObject {
         }
     }
 
+    /// One bar for the whole song (it used to start over at each step, so 100% wasn't the end): splitting into
+    /// parts is about two thirds of the work, writing down the notes the rest. Plus a rough time left.
+    static func overall(_ stage: String, _ p: Double) -> Double? {
+        if stage.hasPrefix("Getting the song") { return nil }
+        if stage.hasPrefix("Writing") { return 0.65 + 0.33 * p }
+        if stage.hasPrefix("Splitting hands") || stage.hasPrefix("Saving") { return 0.98 + 0.02 * p }
+        if stage.hasPrefix("Splitting") { return 0.65 * p }
+        return 0
+    }
+    private var runStart: [UUID: (t: CFAbsoluteTime, p: Double)] = [:]
     private func deviceProgress(_ id: UUID, stage: String, progress: Double) {
-        update(id) { $0.stage = stage; $0.progress = progress }
+        guard let all = Self.overall(stage, progress) else {
+            update(id) { $0.stage = stage; $0.progress = progress }
+            continuedProgress(stage: stage, progress: progress)
+            return
+        }
+        let now = CFAbsoluteTimeGetCurrent()
+        // time left from the pace since this run started (a resumed run starts part way)
+        if runStart[id] == nil || all < runStart[id]!.p { runStart[id] = (now, all) }
+        let s0 = runStart[id]!, done = all - s0.p, spent = now - s0.t
+        var label = (stage.hasPrefix("Writing") || stage.hasPrefix("Splitting hands") ? "Step 2 of 2: " : "Step 1 of 2: ") + stage
+        if done > 0.03 && spent > 10 && all < 0.99 {
+            let left = spent / done * (1 - all)
+            label += left < 90 ? " · about \(max(10, Int(left / 10) * 10)) s left" : " · about \(Int((left / 60).rounded())) min left"
+        }
+        update(id) { $0.stage = label; $0.progress = all }
         continuedProgress(stage: stage, progress: progress)
     }
 
