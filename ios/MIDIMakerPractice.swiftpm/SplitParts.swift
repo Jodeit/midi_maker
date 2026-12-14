@@ -20,7 +20,7 @@ enum SplitParts {
     static func run(left: [Float], right: [Float], into song: Song, fast: Bool,
                     progress: @escaping (Double) -> Void) async throws -> Result {
         let model = try await ModelStore.load(fast ? "HTDemucs6s_fp16" : "HTDemucs6s_fp32", units: fast ? .all : .cpuAndGPU)
-        let sep = DemucsSeparator(model: model)
+        let sep = try DemucsSeparator(model: model)
         // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
         if Double(left.count) / DemucsSeparator.sampleRate > maxSeconds {
             let (out, timing) = try sep.separate(left: left, right: right, groups: [[1, 2, 4, 5], [3], [0, 1, 2, 3, 4]], progress: progress)
