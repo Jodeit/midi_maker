@@ -128,7 +128,7 @@ export function draw(g, W, H, v) {
         g.stroke(); g.shadowBlur = 0;
       } else if (n.hit) { g.strokeStyle = '#ffffff'; g.globalAlpha = 0.7; g.lineWidth = 1.5; g.stroke(); }
       else if (n.miss) { g.globalAlpha = 0.9; g.strokeStyle = '#ef6b73'; g.lineWidth = 1.5; g.setLineDash([4, 3]); g.stroke(); g.setLineDash([]); }
-      if (v.sel && n.p + '@' + n.t.toFixed(3) === v.sel) { // Edit mode: the selected note
+      if (v.sel && (n.key || n.p + '@' + n.t.toFixed(3)) === v.sel) { // Edit mode: the selected note
         g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 3; g.setLineDash([6, 4]);
         g.shadowColor = '#ffffff'; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0; g.setLineDash([]);
       } else if (v.editing && n.added) { g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 1; g.setLineDash([2, 3]); g.stroke(); g.setLineDash([]); }
@@ -145,6 +145,17 @@ export function draw(g, W, H, v) {
         g.fillStyle = T.label;
         g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, base);
       }
+    }
+  }
+
+  // Edit mode: where a new note would go (it's added only when you press Add note)
+  if (v.ghost) {
+    const k = lay.keys.get(v.ghost.p);
+    if (k) {
+      const y1 = yOf(v.ghost.t), y0 = yOf(v.ghost.t + v.ghost.d);
+      roundRect(g, k.x + 1, y0, k.w - 2, Math.max(6, y1 - y0), Math.min(8, k.w / 2.6));
+      g.fillStyle = '#ffffff33'; g.fill();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 2; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]);
     }
   }
 
