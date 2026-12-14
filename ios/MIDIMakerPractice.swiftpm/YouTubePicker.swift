@@ -1,13 +1,16 @@
 import SwiftUI
 import WebKit
 
-/// "Find it on YouTube": a YouTube search for the song in a browser sheet. Tapping a video picks it: its link goes
-/// back to the caller and the sheet closes. Used when the tab page didn't give us any videos.
+/// "Find it on YouTube": a YouTube search for the song in a browser sheet. Tapping a video opens a preview of it
+/// (it plays, with its title); "Use this video" sends its link back to the caller and closes the sheet, Back
+/// returns to the results to pick another. Used when the tab page didn't give us any videos.
 struct YouTubePicker: View {
     let query: String
     var title = "Tap the recording"
+    var action = "Make this song"
     var onPick: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var preview: YTResult?
 
     private var start: URL {
         if query.isEmpty { return URL(string: "https://m.youtube.com/")! }
@@ -19,14 +22,24 @@ struct YouTubePicker: View {
     var body: some View {
         NavigationStack {
             YouTubeWebView(start: start) { id in
-                onPick("https://www.youtube.com/watch?v=\(id)")
-                dismiss()
+                guard preview == nil else { return }
+                preview = YTResult(id: id, title: "", channel: "", views: nil, duration: nil, thumb: "", official: false)
+                Task {
+                    let v = await YouTubeOEmbed.fetch(id)
+                    await MainActor.run { if preview?.id == id { preview = v } }
+                }
             }
             .ignoresSafeArea(edges: .bottom)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            .navigationDestination(item: $preview) { v in
+                YTPreviewContent(video: v, action: action) {
+                    onPick(v.link)
+                    dismiss()
+                }
             }
         }
     }
@@ -58,7 +71,7 @@ struct YouTubeWebView: UIViewRepresentable {
         web.navigationDelegate = context.coordinator
         // YouTube changes pages without a navigation, so watch the address itself
         context.coordinator.watch = web.observe(\.url, options: [.new]) { w, _ in
-            DispatchQueue.main.async { context.coordinator.check(w.url) }
+            DispatchQueue.main.async { context.coordinator.check(w) }
         }
         web.load(URLRequest(url: start))
         return web
@@ -69,20 +82,28 @@ struct YouTubeWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         let onVideo: (String) -> Void
         var watch: NSKeyValueObservation?
-        private var done = false
+        private var last: (id: String, at: Date)?
         init(onVideo: @escaping (String) -> Void) { self.onVideo = onVideo }
 
-        func check(_ url: URL?) {
-            guard !done, let id = youTubeID(url) else { return }
-            done = true
+        /// A video was tapped. The same tap can arrive twice (navigation and address change), so skip repeats.
+        func picked(_ id: String) {
+            if let l = last, l.id == id, Date().timeIntervalSince(l.at) < 1.5 { return }
+            last = (id, Date())
             onVideo(id)
+        }
+
+        func check(_ web: WKWebView) {
+            guard let id = youTubeID(web.url) else { return }
+            // YouTube moved to the watch page in place: go back to the results so they're there after the preview
+            if web.canGoBack { web.goBack() }
+            picked(id)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if let id = youTubeID(action.request.url) {
                 decisionHandler(.cancel)
-                if !done { done = true; onVideo(id) }
+                picked(id)
                 return
             }
             decisionHandler(.allow)
