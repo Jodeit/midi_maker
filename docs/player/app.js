@@ -20,7 +20,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-7';
+export const PLAYER_VERSION = '2026.12.14-8';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -961,9 +961,42 @@ function mixerUI() {
   $('mixSong').hidden = !backing.rows.length;
   $('mixRows').replaceChildren(...rows);
   $('mixHands').replaceChildren(...hands);
+  if ($('mixer').style.left) placeMixer(mixPos()); // it may have grown: keep it on screen
 }
-$('mixBtn').onclick = () => { pop('mixer', $('mixer').hidden); backing.unlock(); mixerUI(); };
+$('mixBtn').onclick = () => { pop('mixer', $('mixer').hidden); backing.unlock(); mixerUI(); placeMixer(mixPos()); };
 $('mixClose').onclick = () => pop('mixer', false);
+// The mixer can be dragged by its grab handle (or its title) to anywhere over the notes; the spot is kept.
+// Double-tap the handle to put it back in the corner.
+function placeMixer(pos) {
+  const m = $('mixer'), box = m.offsetParent;
+  if (!pos || !box) { m.style.left = m.style.top = m.style.right = ''; return; }
+  const x = Math.max(0, Math.min(pos.x, box.clientWidth - m.offsetWidth));
+  const y = Math.max(0, Math.min(pos.y, box.clientHeight - Math.min(m.offsetHeight, 80)));
+  Object.assign(m.style, { left: x + 'px', top: y + 'px', right: 'auto' });
+}
+const mixPos = () => { try { return JSON.parse(localStorage['player.mixPos'] || 'null'); } catch { return null; } };
+for (const h of [$('mixGrip'), $('mixer').querySelector('.mixhead b')]) {
+  h.addEventListener('pointerdown', (e) => {
+    const m = $('mixer'), r = m.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+    const box = m.offsetParent.getBoundingClientRect();
+    h.setPointerCapture(e.pointerId);
+    m.classList.add('dragging');
+    e.preventDefault();
+    const move = (ev) => placeMixer({ x: ev.clientX - box.left - dx, y: ev.clientY - box.top - dy });
+    const up = () => {
+      h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
+      m.classList.remove('dragging');
+      if (m.style.left) localStorage['player.mixPos'] = JSON.stringify({ x: parseFloat(m.style.left), y: parseFloat(m.style.top) });
+    };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
+  });
+}
+let gripTap = 0;
+$('mixGrip').addEventListener('pointerdown', () => { // double-tap (touch has no dblclick here)
+  if (performance.now() - gripTap < 350) { delete localStorage['player.mixPos']; placeMixer(null); gripTap = 0; }
+  else gripTap = performance.now();
+});
+addEventListener('resize', () => { if (!$('mixer').hidden) placeMixer(mixPos()); });
 $('mixReset').onclick = () => {
   backing.reset(); hmix.levels = { R: 1, L: 1 }; hmix.muted = {}; saveMix(); mixerUI();
 };

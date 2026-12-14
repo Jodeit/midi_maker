@@ -110,6 +110,11 @@
  #mixer .mixrow button.on{background:var(--coral);color:#fff;border-color:var(--coral)}
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
+ #mixer .grip{width:44px;height:5px;border-radius:3px;background:var(--line);margin:-2px auto 4px;cursor:grab;touch-action:none;position:relative}
+ #mixer .grip::before{content:'';position:absolute;inset:-12px -30px}
+ #mixer .grip:hover,#mixer.dragging .grip{background:var(--accent)}
+ #mixer .mixhead b{cursor:grab;touch-action:none}
+ #mixer.dragging{cursor:grabbing;box-shadow:0 8px 28px #0008;user-select:none;-webkit-user-select:none}
  #mixer #mixCols{display:flex;flex-wrap:wrap;gap:4px 22px}
  #mixer #mixCols>div{flex:1 1 250px;min-width:250px}
  #mixer #mixSong[hidden]{display:none}
@@ -249,6 +254,7 @@
     <div id="aboutBody"></div>
   </div>
   <div id="mixer" class="pop" hidden>
+    <div id="mixGrip" class="grip" title="Drag to move the mixer (double-tap to put it back)"></div>
     <div class="mixhead"><b>Mix</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
     <div id="mixCols">
       <div><div class="mixsec">Piano part (the app)</div><div id="mixHands"></div></div>
