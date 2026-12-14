@@ -14,6 +14,13 @@ enum SungWords {
         return SFSpeechRecognizer(locale: Locale(identifier: "en-US"))?.supportsOnDeviceRecognition ?? false
     }
 
+    /// SpeechAnalyzer (iPadOS 26): as good as the Mac's whisper. Before that only SFSpeechRecognizer, which
+    /// hears fewer words and some wrongly (Untitled Hymn: 9 lines over 2 s off vs 1), so the Mac goes first.
+    static var good: Bool {
+        if #available(iOS 26.0, *) { return true }
+        return false
+    }
+
     /// Words in a WAV file's bytes. Throws when recognition isn't possible here (no model, not allowed).
     static func words(wav: Data) async throws -> [[String: Any]] {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
@@ -78,14 +85,20 @@ enum SungWords {
         req.shouldReportPartialResults = false
         req.taskHint = .dictation
         return try await withCheckedThrowingContinuation { c in
-            var done = false
+            // each utterance (singing between pauses) arrives as its own result, marked by its metadata; only
+            // the piece's last one is final, so gather them all
+            var done = false, got: [SFTranscriptionSegment] = [], seen = Set<Double>()
+            let keep = { (r: SFSpeechRecognitionResult) in
+                for seg in r.bestTranscription.segments where !seen.contains(seg.timestamp) { seen.insert(seg.timestamp); got.append(seg) }
+            }
             rec.recognitionTask(with: req) { result, error in
                 if done { return }
-                if let result, result.isFinal { done = true; c.resume(returning: result.bestTranscription.segments) }
-                else if let error {
+                if let result, result.isFinal || result.speechRecognitionMetadata != nil { keep(result) }
+                if let result, result.isFinal { done = true; c.resume(returning: got); return }
+                if let error {
                     done = true
-                    // "no speech detected" in a piece without singing is not a failure
-                    if (error as NSError).code == 1110 { c.resume(returning: []) } else { c.resume(throwing: error) }
+                    // "no speech detected" ends a piece without (more) singing: not a failure
+                    if (error as NSError).code == 1110 || !got.isEmpty { c.resume(returning: got) } else { c.resume(throwing: error) }
                 }
             }
         }
