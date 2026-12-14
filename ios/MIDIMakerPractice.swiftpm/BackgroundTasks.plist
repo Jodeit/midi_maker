@@ -31,6 +31,9 @@
 	<!-- The words sung in a song's vocal track are heard on the iPad to time the lyrics (SungWords.swift) -->
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Keys listens to a song's vocal track to show the lyrics when they are sung.</string>
+	<!-- Only HTTPS (exempt): TestFlight uploads skip the export compliance question -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 </dict>
