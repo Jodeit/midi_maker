@@ -465,7 +465,7 @@ enum Pipeline {
             var demucsSec = 0.0
             var demucsLine = "Demucs: done before the app was closed (carried on from there)"
 
-            if let saved = readMix(mixURL), Song.tracks.prefix(3).allSatisfy({ fm.fileExists(atPath: staged.backingURL($0).path) }) {
+            if let saved = readMix(mixURL), ["vocals", "song"].allSatisfy({ fm.fileExists(atPath: staged.backingURL($0).path) }) {
                 (mixL, mixR) = saved
                 update("Splitting the song into parts", 1)
             } else {
@@ -477,20 +477,16 @@ enum Pipeline {
                 let (l, r) = try AudioIO.load(file)
 
                 // 1. Demucs. Transkun hears bass, other, guitar, piano (server/pipeline.py KEEP_STEMS);
-                //    the player gets the vocals alone and the band without the piano as backing tracks.
+                //    the player gets the vocals and each part for its mixer (SplitParts).
                 update("Splitting the song into parts", 0)
                 let t = CFAbsoluteTimeGetCurrent()
-                let model = try await ModelStore.load(fast ? "HTDemucs6s_fp16" : "HTDemucs6s_fp32", units: fast ? .all : .cpuAndGPU)
-                // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
-                let (out, timing) = try DemucsSeparator(model: model).separate(
-                    left: l, right: r, groups: [[1, 2, 4, 5], [3], [0, 1, 2, 3, 4]]) {
+                let split = try await SplitParts.run(left: l, right: r, into: staged, fast: fast) {
                     update("Splitting the song into parts", $0)
                 }
-                mixL = out[0][0]
-                mixR = out[0][1]
+                let timing = split.timing
+                mixL = split.mixL
+                mixR = split.mixR
                 update("Saving vocals and backing tracks", 1)
-                try AudioIO.writeM4A(staged.backingURL("vocals"), left: out[1][0], right: out[1][1])
-                try AudioIO.writeM4A(staged.backingURL("band"), left: out[2][0], right: out[2][1])
                 try AudioIO.writeM4A(staged.backingURL("song"), left: l, right: r)
                 try writeMix(mixURL, mixL, mixR)
                 demucsSec = CFAbsoluteTimeGetCurrent() - t

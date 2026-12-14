@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.14-3"
+let appBuild = "2026.12.14-4"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -40,7 +40,7 @@ struct PlayerWebView: UIViewRepresentable {
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -113,13 +113,54 @@ struct PlayerWebView: UIViewRepresentable {
             }
         }
 
+        var current: Song?
+        var splitting: Song?
+
+        private func backingTracks(_ song: Song) -> [String: String] {
+            var tracks: [String: String] = [:]
+            for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
+            return tracks
+        }
+
+        /// The player's "Split into instruments" (Mix, on a song that only has the whole recording): Demucs splits the
+        /// saved recording into vocals, drums, bass, guitar, piano and other here, then the mixer gets them. The notes
+        /// stay as they are.
+        func split(title: String) {
+            guard splitting == nil, let song = current, song.title == title, SplitParts.canSplit(song) else { return }
+            splitting = song
+            let fast = UserDefaults.standard.bool(forKey: "fastModels")
+            let report = { [weak self] (js: String) in DispatchQueue.main.async { self?.webView?.evaluateJavaScript(js) } }
+            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
+            Task.detached(priority: .userInitiated) { [weak self] in
+                var last = -1
+                do {
+                    let parts = try await SplitParts.split(song, fast: fast) { p in
+                        let pct = Int(p * 100)
+                        if pct != last { last = pct; report("window.__splitProgress && window.__splitProgress(\(titleJS)[0], \(p))") }
+                    }
+                    await MainActor.run { [weak self] in
+                        guard let self else { return }
+                        self.splitting = nil
+                        guard parts else { report("window.__splitDone && window.__splitDone(\(titleJS)[0], 'This song is too long to split on the iPad.')"); return }
+                        guard self.current?.id == song.id else { return }
+                        self.webView?.callAsyncJavaScript("if (window.__player.setBacking) await window.__player.setBacking(tracks); window.__splitDone && window.__splitDone(title, '')",
+                                                          arguments: ["tracks": self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
+                    }
+                } catch {
+                    await MainActor.run { self?.splitting = nil }
+                    let msg = (try? String(data: JSONSerialization.data(withJSONObject: [error.localizedDescription]), encoding: .utf8)) ?? "[\"\"]"
+                    report("window.__splitDone && window.__splitDone(\(titleJS)[0], \(msg)[0])")
+                }
+            }
+        }
+
         /// Hands the MIDI bytes to the page's own file loader (window.__player in docs/player/app.js),
         /// then the backing tracks (vocals, band, song and the separated parts) as base64 m4a. Pages from before backing
         /// tracks existed have no setBacking and just get the MIDI.
         func open(_ song: Song) {
             guard let midi = try? Data(contentsOf: song.midiURL) else { return }
-            var tracks: [String: String] = [:]
-            for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
+            current = song
+            let tracks = backingTracks(song)
             let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
             let js = """
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -177,6 +218,10 @@ struct PlayerWebView: UIViewRepresentable {
                           let bytes = (item[1] as? [NSNumber])?.map({ UInt8(truncatingIfNeeded: $0.intValue) }) else { continue }
                     bridge.send(to: id, bytes: bytes)
                 }
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "split" {
+                split(title: m["title"] as? String ?? "")
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "words" {
