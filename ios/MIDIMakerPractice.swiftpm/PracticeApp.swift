@@ -66,6 +66,7 @@ struct ContentView: View {
                 JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
                     .padding(.top, 62)
             }
+            .onAppear { Bench.startIfAsked() }  // a speed test started from the Mac (Bench.swift)
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { center.sceneChanged(onScreen: true) }
                 else if phase == .background { center.sceneChanged(onScreen: false) }
