@@ -271,7 +271,7 @@ export function arrange(sheet, opts = {}) {
           const rv = voiceRight(c, prevR);
           const b = bassNote(c, prevB);
           prevR = rv; prevB = b; last = ch;
-          chords.push({ t: t * beat, d: each * beat, name: nameOf(c, ch.name, shift) });
+          chords.push({ t: t * beat, d: each * beat, name: nameOf(c, ch.name, shift), label: ch.name });
           pattern(style, { R, L, rv, b, c, start: t, beats: each, bpb, beat, add });
         }
         t += each;
@@ -305,7 +305,8 @@ export function arrangeTimed(timed, opts = {}) {
     const rv = voiceRight(x, prevR), b = bassNote(x, prevB);
     prevR = rv; prevB = b;
     const pcs = new Set(x.tones.map((t) => (x.root + t) % 12)).add(x.bass);
-    chords.push({ t: c.t, d: c.d, name: nameOf(x, ch.name, shift), pcs });
+    // name: what the piano plays (after capo and transpose); label: the chord as the sheet writes it
+    chords.push({ t: c.t, d: c.d, name: nameOf(x, ch.name, shift), label: c.label || ch.name, pcs, ...(c.edited ? { edited: true } : {}) });
     if (style === 'song') { compPattern({ R, L, rv, b, c: x, t0: c.t, t1: c.t + c.d, groove: opts.groove }); continue; }
     let beat = opts.beatLen ? opts.beatLen(c.t) : 0.5;
     // fitBeats: stretch the beat a little so the pattern fills the chord exactly (chords timed off a recording)
@@ -356,6 +357,13 @@ function pattern(style, { R, L, rv, b, start, beats, bpb, beat, add: put }) {
 }
 
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#', 'A', 'Bb', 'B'];
+/** A chord name moved by `shift` semitones (capo, transpose); the name as it is when it isn't a chord. */
+export function transposeName(name, shift) {
+  if (!shift) return name;
+  const ch = parseChord(name);
+  if (!ch) return name;
+  return nameOf({ ...ch, root: (ch.root + shift + 120) % 12, bass: (ch.bass + shift + 120) % 12 }, ch.name, shift);
+}
 function nameOf(c, orig, shift) {
   if (!shift) return orig;
   const m = CHORD_RE.exec(orig.replace(/^\(|\)$/g, ''));

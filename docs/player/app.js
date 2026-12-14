@@ -1,7 +1,7 @@
 import { importMidi } from './import-midi.js';
 import { importMusicXml, importMxl } from './import-musicxml.js';
 import { importAbc } from './import-abc.js';
-import { importChords, looksLikeChords, parseSheet, arrange, arrangeTimed, STYLES } from './import-chords.js';
+import { importChords, looksLikeChords, parseSheet, parseChord, transposeName, arrange, arrangeTimed, STYLES } from './import-chords.js';
 import { ugSheet } from './import-ug.js';
 import { alignChords, bestOffset } from './align.js';
 import { layerNotes, MODES } from './layers.js';
@@ -20,7 +20,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-8';
+export const PLAYER_VERSION = '2026.12.14-9';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -215,20 +215,21 @@ function startEdit() {
   engine.playing = false; piano.stopAll();
   const e = loadEdits();
   if (e.off) { e.off = false; saveEdits(e); refresh(compose()); } // editing works on your version
-  editing = { start: JSON.stringify(e), undo: [], sel: null };
+  editing = { start: snapshot(), undo: [], sel: null, chord: null, chordNew: null };
   pop('opts', false);
   editUI();
 }
 function endEdit(keep) {
   if (!editing) return;
-  if (!keep) { const e = JSON.parse(editing.start); saveEdits(e); refresh(compose()); }
+  if (!keep) restoreSnapshot(editing.start);
   editing = null;
   editUI();
   toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
 }
 function change(fn, sel = editing.sel) {
+  editing.undo.push(snapshot());
+  editing.chord = null; editing.chordNew = null;
   const e = loadEdits();
-  editing.undo.push(JSON.stringify(e));
   fn(e);
   saveEdits(e);
   editing.sel = sel;
@@ -237,6 +238,15 @@ function change(fn, sel = editing.sel) {
 }
 const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
 function editTap(x, y) {
+  // a chord name on the right edge: select it, to rename or remove it
+  const c = chordAtPoint(x, y);
+  if (c) {
+    editing.sel = null; editing.ghost = null; editing.chordNew = null;
+    editing.chord = editing.chord != null && Math.abs(editing.chord - c.t) < 0.01 ? null : c.t;
+    if (editing.chord != null) $('editChordName').value = c.label || c.name;
+    editUI(); return;
+  }
+  if (editing.chord != null || editing.chordNew != null) { editing.chord = null; editing.chordNew = null; editUI(); return; }
   const n = noteAtPoint(x, y);
   editing.ghost = null;
   if (n) { editing.sel = editing.sel === noteKey(n) ? null : noteKey(n); editUI(); return; }
@@ -287,10 +297,23 @@ $('editHand').onclick = () => {
 };
 $('editUndo').onclick = () => {
   if (!editing?.undo.length) return;
-  saveEdits(JSON.parse(editing.undo.pop()));
+  restoreSnapshot(editing.undo.pop());
   editing.ghost = null;
-  editing.sel = null;
-  refresh(compose()); editUI();
+  editing.sel = null; editing.chord = null; editing.chordNew = null;
+  editUI();
+};
+$('editChordBtn').onclick = () => { // "Add chord here" at the spot tapped
+  const gh = editing?.ghost; if (!gh) return;
+  editing.chordNew = gh.t; editing.ghost = null;
+  const cur = (engine.score.chords || []).find((c) => c.t <= gh.t && gh.t < c.t + c.d);
+  $('editChordName').value = cur ? cur.label || cur.name : '';
+  editUI(); $('editChordName').focus();
+};
+$('editChordSet').onclick = setChordFromInput;
+$('editChordName').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); setChordFromInput(); } };
+$('editChordDel').onclick = () => {
+  const t = editing?.chord; if (t == null) return;
+  changeChords((ce) => { ce[t.toFixed(3)] = ''; }, null);
 };
 $('editSave').onclick = () => endEdit(true);
 $('editCancel').onclick = () => endEdit(false);
@@ -301,10 +324,22 @@ function editUI() {
   document.body.classList.toggle('editing', !!editing);
   if (!editing) return;
   const n = selected(), gh = editing.ghost;
+  const ch = editing.chord != null ? (engine.score.chords || []).find((c) => Math.abs(c.t - editing.chord) < 0.01) : null;
+  const chordRow = !!ch || editing.chordNew != null;
+  $('editChordName').hidden = $('editChordSet').hidden = !chordRow;
+  $('editChordDel').hidden = !ch;
+  $('editChordBtn').hidden = !gh;
+  $('editChordSet').textContent = ch ? 'Change' : 'Add chord';
+  if (chordRow) {
+    $('editWhat').textContent = ch ? `Chord ${ch.label || ch.name}${ch.label && ch.label !== ch.name ? ' (sounds ' + ch.name + ')' : ''}:` : 'New chord here:';
+    $('editAdd').hidden = $('editRemove').hidden = $('editHand').hidden = true;
+    $('editUndo').disabled = !editing.undo.length;
+    return;
+  }
   $('editWhat').textContent = n
     ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : n.src ? ' · from ' + PARTS[n.src] : ''}`
     : gh ? `New note ${noteName(gh.p)} (${HANDS[gh.hand]}) here?`
-    : 'Tap a note to change it, or an empty spot to add one. Drag to move through the song.';
+    : 'Tap a note to change it, an empty spot to add one, or a chord name on the right to change it. Drag to move through the song.';
   $('editAdd').hidden = !gh;
   $('editRemove').hidden = !n;
   $('editHand').hidden = !n;
@@ -518,7 +553,7 @@ function makeLayer(text, ug, opts) {
   const notes = song.notes;
   const beats = song.beats || [];
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
-  let timed, lyrics, shift;
+  let timed, lyrics, shift, preShift = 0;
   if (ug && !ug.chordCount) {
     // no chord names in the tab (an Official tab read without its timed chords): the chords heard in the
     // recording, with the tab's lyrics (timed on the tab's own video, less any intro the Mac cut)
@@ -544,14 +579,15 @@ function makeLayer(text, ug, opts) {
   } else {
     const sheet = parseSheet(text);
     if (!sheet.lines.length) throw new Error('No chords found in the sheet.');
-    const a = arrange(sheet, opts); // its chord names already carry the transpose and capo
+    const a = arrange(sheet, opts); // its chord names already carry the transpose and capo (labels don't)
     shift = 0;
+    preShift = (opts.transpose || 0) + (opts.useCapo === false ? 0 : sheet.capo || 0);
     const al = alignChords(a.chords.map((c) => c.name), notes, { minDur: 0.6 });
     if (!al) throw new Error('Could not line the chords up with this song.');
-    timed = a.chords.map((c, i) => ({ name: c.name, t: al[i].t, d: al[i].d }));
+    timed = a.chords.map((c, i) => ({ name: c.name, label: c.label, t: al[i].t, d: al[i].d }));
     lyrics = warp(a.lyrics, a.chords.map((c) => c.t), timed.map((c) => c.t));
   }
-  timed = snapToBeats(timed, beats);
+  timed = applyChordEdits(snapToBeats(timed, beats), preShift);
   const arr = arrangeTimed(timed, { style: opts.style, transpose: shift ? opts.transpose : 0, useCapo: !!shift && opts.useCapo,
     capo: ug?.meta?.capo || 0, beatLen: () => beat0, fitBeats: true, groove: grooveFor(timed, opts.style) });
   const out = [];
@@ -585,13 +621,92 @@ function snapToBeats(timed, beats) {
 /** The chords heard in the song itself (detect.js), voiced in the chosen style. */
 function heardLayer(opts) {
   const beats = song.beats || [];
-  const timed = snapToBeats(detectChords(song.notes, song.beats), beats);
+  const timed = applyChordEdits(snapToBeats(detectChords(song.notes, song.beats), beats), 0);
   if (timed.length < 2) return null;
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
   const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true, groove: grooveFor(timed, opts.style) });
   const notes = [];
   for (const tr of arr.tracks) for (const n of tr.notes) notes.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
   return { notes, chords: arr.chords, lyrics: null, heard: true };
+}
+// ---------- chord edits (Edit mode: tap a chord name on the right to change or remove it, or add one) ----------
+// Kept per song in localStorage player.chordEdits:<title> as { "<start time>": "G" | "" (removed) }. A time that
+// matches no chord adds one there. Names are written the tab's way (before capo); the piano follows the capo.
+const chordEditsKey = () => song && 'player.chordEdits:' + song.title;
+function loadChordEdits() { try { return JSON.parse(localStorage[chordEditsKey()] || '{}'); } catch { return {}; } }
+function saveChordEdits(ce) {
+  const k = chordEditsKey(); if (!k) return;
+  if (!Object.keys(ce).length) delete localStorage[k]; else localStorage[k] = JSON.stringify(ce);
+}
+/** timed chords [{ name, label, t, d }] with this song's chord edits; shift: what turns a label into its name. */
+function applyChordEdits(timed, shift) {
+  const ce = song ? loadChordEdits() : {};
+  const keys = Object.keys(ce);
+  if (!keys.length) return timed;
+  let out = timed.map((c) => ({ ...c }));
+  const named = (c, label) => Object.assign(c, { label, name: transposeName(label, shift), edited: true });
+  for (const k of keys.sort((a, b) => a - b)) {
+    const t = +k, label = ce[k];
+    const i = out.findIndex((c) => Math.abs(c.t - t) < 0.12);
+    if (i >= 0) {
+      if (label) { named(out[i], label); continue; }
+      // removed: the chord before it carries on through its time
+      const prev = out[i - 1];
+      if (prev && Math.abs(prev.t + prev.d - out[i].t) < 0.05) prev.d += out[i].d;
+      out.splice(i, 1);
+      continue;
+    }
+    if (!label) continue;
+    const j = out.findIndex((c) => c.t < t && t < c.t + c.d);
+    if (j >= 0) { // added inside a chord: it takes the rest of that chord's time
+      const c = out[j], end = c.t + c.d;
+      c.d = t - c.t;
+      out.splice(j + 1, 0, named({ t, d: end - t }, label));
+    } else {
+      const next = out.find((c) => c.t > t);
+      out.push(named({ t, d: next ? Math.min(4, next.t - t) : 2 }, label));
+      out.sort((a, b) => a.t - b.t);
+    }
+  }
+  return out;
+}
+/** The chord whose name tag is at (x, y) on the right edge, or null. Same layout as render.js. */
+function chordAtPoint(x, y) {
+  if (!engine.score.chords || x < W - 120) return null;
+  const rollH = H - keyH, pps = rollH / lookahead;
+  let best = null, bestD = 16;
+  for (const c of engine.score.chords) {
+    const cy = Math.min(rollH - 4, rollH - (c.t - engine.time) * pps) - 9;
+    const d = Math.abs(cy - y);
+    if (d < bestD) { best = c; bestD = d; }
+  }
+  return best;
+}
+function changeChords(fn, selChord = null) {
+  editing.undo.push(snapshot());
+  const ce = loadChordEdits();
+  fn(ce);
+  saveChordEdits(ce);
+  editing.chord = selChord; editing.sel = null; editing.ghost = null;
+  restoreLayer();
+  refresh(compose());
+  editUI();
+}
+const snapshot = () => JSON.stringify({ n: loadEdits(), c: loadChordEdits() });
+function restoreSnapshot(json) {
+  const o = JSON.parse(json);
+  const chordsChanged = JSON.stringify(o.c) !== JSON.stringify(loadChordEdits());
+  saveEdits(o.n); saveChordEdits(o.c);
+  if (chordsChanged) restoreLayer();
+  refresh(compose());
+}
+function setChordFromInput() {
+  const name = $('editChordName').value.trim();
+  const target = editing?.chord ?? editing?.chordNew;
+  if (target == null) return;
+  if (!parseChord(name)) { toast(name ? `"${name}" isn't a chord name the player knows (try G, Em, D7, C/E).` : 'Type a chord name.'); return; }
+  changeChords((ce) => { ce[target.toFixed(3)] = name; }, target);
+  editing.chordNew = null;
 }
 /** Apply a chord sheet (UG page data or text) to the open song without the dialog; it is remembered for the song. */
 function setSheet(data, { keep = false } = {}) {
@@ -1404,7 +1519,7 @@ function frame(now) {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
-      sel: editing?.sel, editing: !!editing, ghost: editing?.ghost,
+      sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
     });
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
