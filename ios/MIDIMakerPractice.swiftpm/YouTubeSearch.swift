@@ -2,7 +2,7 @@ import SwiftUI
 import WebKit
 
 /// A YouTube video from the Mac's /api/search, best match for "the song itself" first.
-struct YTResult: Identifiable, Decodable, Equatable {
+struct YTResult: Identifiable, Decodable, Hashable {
     let id: String
     let title: String
     let channel: String
@@ -95,35 +95,62 @@ struct YTPreviewSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                YouTubeEmbed(id: video.id)
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                Text(video.title).font(.headline)
-                HStack(spacing: 4) {
-                    if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77)) }
-                    Text(video.details)
-                }
-                .font(.subheadline).foregroundStyle(.secondary)
-                .opacity(video.details.isEmpty && !video.official ? 0 : 1)
-                Button {
-                    dismiss()
-                    // start once the sheet is gone
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onMake() }
-                } label: {
-                    Label(action, systemImage: "pianokeys").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(Color(red: 0.18, green: 0.9, blue: 0.77))
-                .foregroundStyle(Color(red: 0.04, green: 0.06, blue: 0.13))
-                Spacer()
+            YTPreviewContent(video: video, action: action) {
+                dismiss()
+                // start once the sheet is gone
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onMake() }
             }
-            .padding()
-            .navigationTitle("Preview")
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
+    }
+}
+
+/// The preview itself: the video playing, its title and channel, and one big button to use it.
+struct YTPreviewContent: View {
+    let video: YTResult
+    var action = "Make this song"
+    var onUse: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            YouTubeEmbed(id: video.id)
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(video.title.isEmpty ? " " : video.title).font(.headline)
+            HStack(spacing: 4) {
+                if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77)) }
+                Text(video.details)
+            }
+            .font(.subheadline).foregroundStyle(.secondary)
+            .opacity(video.details.isEmpty && !video.official ? 0 : 1)
+            Button(action: onUse) {
+                Label(action, systemImage: "pianokeys").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .tint(Color(red: 0.18, green: 0.9, blue: 0.77))
+            .foregroundStyle(Color(red: 0.04, green: 0.06, blue: 0.13))
+            Spacer()
+        }
+        .padding()
+        .navigationTitle("Preview")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A video's title and channel from YouTube's oEmbed (no key needed), for videos picked in the YouTube browser.
+enum YouTubeOEmbed {
+    static func fetch(_ id: String) async -> YTResult {
+        let blank = YTResult(id: id, title: "", channel: "", views: nil, duration: nil,
+                             thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: false)
+        struct R: Decodable { let title: String?; let author_name: String? }
+        var c = URLComponents(string: "https://www.youtube.com/oembed")!
+        c.queryItems = [URLQueryItem(name: "url", value: blank.link), URLQueryItem(name: "format", value: "json")]
+        guard let url = c.url,
+              let (d, _) = try? await URLSession.shared.data(from: url),
+              let r = try? JSONDecoder().decode(R.self, from: d) else { return blank }
+        return YTResult(id: id, title: r.title ?? "", channel: r.author_name ?? "", views: nil, duration: nil,
+                        thumb: blank.thumb, official: false)
     }
 }
 

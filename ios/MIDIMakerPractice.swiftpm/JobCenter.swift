@@ -62,6 +62,8 @@ final class JobCenter: ObservableObject {
     @Published var justFinished: SongJob?
     /// A song to open in the player (tapped in a notification or the banner).
     @Published var openRequest: Song?
+    /// Set when a song was just started from a tab: Songs closes the tab browser so it shows under Making now.
+    @Published var showSongsRequest: UUID?
 
     var active: [SongJob] { jobs.filter(\.isActive) }
 

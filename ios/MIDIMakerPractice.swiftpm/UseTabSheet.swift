@@ -122,7 +122,7 @@ struct UseTabSheet: View {
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                 } header: { Text("Recording") } footer: {
                     Text(picked.videos.isEmpty
-                         ? "Tap Find it on YouTube, then pick the recording. Tap ▶ to watch one first."
+                         ? "Tap Find it on YouTube, then tap a video to watch it before you make the song."
                          : "The videos Ultimate Guitar shows for this song; the first is usually the original recording. Tap ▶ to watch one first.")
                 }
                 Section {
@@ -135,8 +135,8 @@ struct UseTabSheet: View {
                     }
                     if onMac { Toggle("Skip the video's intro", isOn: $trimIntro) }
                     if added {
-                        Label(onMac ? "Added. Your Mac is making it: keep browsing or go and play. It'll be in Songs, and you'll get a notice when it's ready."
-                                    : "Added. This iPad is making it: keep browsing or go and play (keep the app open). It'll be in Songs when it's ready.",
+                        Label(onMac ? "Added. Your Mac is making it. Taking you to Songs, where you can watch it get made."
+                                    : "Added. This iPad is making it (keep the app open). Taking you to Songs, where you can watch it get made.",
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
                     } else {
@@ -170,7 +170,9 @@ struct UseTabSheet: View {
             }
             .sheet(isPresented: $picking) {
                 YouTubePicker(query: [picked.artist, picked.title].filter { !$0.isEmpty }.joined(separator: " "), title: "Tap the recording") { link in
+                    // picked from its preview with "Make this song": make it once the browser sheet is gone
                     pasted = link
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { make() }
                 }
             }
             .sheet(item: $preview) { v in
@@ -197,9 +199,12 @@ struct UseTabSheet: View {
             JobCenter.shared.makeOnDevice(youtube: link, fast: fastModels, title: name, tab: picked.data)
         }
         added = true
-        Task {
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
             dismiss()
+            // then go back to Songs, where it shows under Making now (not back to the tab's page)
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            JobCenter.shared.showSongsRequest = UUID()
         }
     }
 }

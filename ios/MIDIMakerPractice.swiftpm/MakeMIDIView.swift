@@ -20,6 +20,7 @@ struct MakeMIDIView: View {
     @State private var error: String?
     @State private var added: String?
     @ObservedObject private var center = JobCenter.shared
+    @State private var showTabs = false
     @AppStorage("lastReport") private var report = ""
     @State private var library: [Song] = []
     @State private var ugLibrary: [UGTab] = []
@@ -120,11 +121,15 @@ struct MakeMIDIView: View {
                     }
                 }
                 Section {
-                    NavigationLink {
-                        UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong)
-                    } label: {
-                        Label(ugLibrary.isEmpty ? "Find a tab" : "Find a tab or pick from My Tabs (\(ugLibrary.count))", systemImage: "guitars")
+                    Button { showTabs = true } label: {
+                        HStack {
+                            Label(ugLibrary.isEmpty ? "Find a tab" : "Find a tab or pick from My Tabs (\(ugLibrary.count))", systemImage: "guitars")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .foregroundStyle(.primary)
                 } header: { Text("Ultimate Guitar") } footer: {
                     Text("Search Ultimate Guitar or pick from your saved tabs, tap one, then tap Make this song. Your Mac makes the song with the tab's chords and lyrics lined up. Part in the player switches between Chords, Chords + fills and Full song.")
                 }
@@ -286,6 +291,16 @@ struct MakeMIDIView: View {
             .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs() }
             // a song that just got made shows up in the list
             .onChange(of: center.justFinished?.id) { library = SongLibrary.all() }
+            .navigationDestination(isPresented: $showTabs) {
+                UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong)
+            }
+            // a song was just started from a tab: come back here, where it shows under Making now
+            .onChange(of: center.showSongsRequest) {
+                guard center.showSongsRequest != nil else { return }
+                center.showSongsRequest = nil
+                showTabs = false
+                library = SongLibrary.all()
+            }
             .navigationTitle("Songs")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
