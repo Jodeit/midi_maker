@@ -20,7 +20,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-9';
+export const PLAYER_VERSION = '2026.12.14-10';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1056,6 +1056,27 @@ function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note, notes)
   row.append(lvl);
   return row;
 }
+// Songs made on the iPad before Dec 14 (and on the Mac before Dec 8) kept only the whole recording. The app can split
+// it into instruments on the iPad (Demucs, about as long as making the song's first step); the notes stay as they are.
+const split = { title: null, p: 0, err: '' };
+function splitUI() {
+  const can = !!(song && window.__appCanSplit && !backing.canMix && backing.urls?.song);
+  const el = $('mixSplit');
+  el.hidden = !can && split.title !== song?.title;
+  if (el.hidden) return;
+  const busy = split.title === song.title;
+  $('splitBtn').disabled = busy;
+  $('splitBtn').textContent = busy ? `Splitting… ${Math.round(split.p * 100)}%` : 'Split into instruments';
+  $('splitMsg').textContent = split.err || (busy
+    ? 'You can keep playing. The tracks show up here when it\'s done.'
+    : 'This song only has the whole recording. Split it on this iPad to get vocals, drums, bass, guitar, piano and other. Your notes stay as they are.');
+}
+window.__splitProgress = (title, p) => { if (split.title === title) { split.p = p; splitUI(); } };
+window.__splitDone = (title, err) => {
+  if (split.title !== title) return;
+  split.title = null; split.err = err || ''; splitUI();
+  if (!err) say('Split into instruments: the tracks are in Mix');
+};
 function mixerUI() {
   const counts = song ? sourceCounts(song.notes) : {};
   const notesBtn = (p) => {
@@ -1070,16 +1091,24 @@ function mixerUI() {
   const rows = backing.rows.map((p) => mixRow(p, PARTS[p] || TRACKS[p], 'part', () => !!backing.muted[p],
     (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v), '', notesBtn(p)));
   $('mixSrcNote').hidden = !Object.keys(counts).length;
+  splitUI();
   const hands = ['R', 'L'].map((h) => mixRow('hand' + h, HAND_CH[h], 'hand' + h, () => !!hmix.muted[h],
     (m) => { hmix.muted[h] = m; if (m) piano.stopAll(); }, () => hmix.levels[h] ?? 1, (v) => { hmix.levels[h] = v; },
     engine && engine.hands[h] === 'you' ? 'You play this hand, so the app doesn\'t' : ''));
   $('mixSong').hidden = !backing.rows.length;
+  $('mixSong').querySelector('.master').hidden = backing.rows.length < 2; // one track: its own row is the volume
   $('mixRows').replaceChildren(...rows);
   $('mixHands').replaceChildren(...hands);
   if ($('mixer').style.left) placeMixer(mixPos()); // it may have grown: keep it on screen
 }
 $('mixBtn').onclick = () => { pop('mixer', $('mixer').hidden); backing.unlock(); mixerUI(); placeMixer(mixPos()); };
 $('mixClose').onclick = () => pop('mixer', false);
+$('splitBtn').onclick = () => {
+  if (!song || split.title) return;
+  Object.assign(split, { title: song.title, p: 0, err: '' });
+  window.webkit?.messageHandlers?.midi?.postMessage({ type: 'split', title: song.title });
+  splitUI();
+};
 // The mixer can be dragged by its grab handle (or its title) to anywhere over the notes; the spot is kept.
 // Double-tap the handle to put it back in the corner.
 function placeMixer(pos) {
