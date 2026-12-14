@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.14-1"
+let appBuild = "2026.12.14-2"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -193,9 +193,47 @@ struct PlayerWebView: UIViewRepresentable {
             }
         }
 
-        /// The player sends the song's vocal track; the Mac's server hears the words (speech recognition) and the
-        /// player lines the lyrics up with them. Uses the same Mac address and key as Make MIDI's Link mode.
+        /// The player sends the song's vocal track; speech recognition hears the words and the player lines the
+        /// lyrics up with them. On iPadOS 26 the iPad hears them itself (SungWords, about a second), then the Mac.
+        /// Before iPadOS 26 the Mac's whisper goes first (the Mac address and key of Make MIDI's Link mode), and
+        /// the iPad's older recognizer only when the Mac can't be reached, so songs made away from home still line up.
         func sungWords(title: String, wavBase64: String) {
+            guard SungWords.available, let audio = Data(base64Encoded: wavBase64) else {
+                macWords(title: title, wavBase64: wavBase64); return
+            }
+            if SungWords.good {
+                onIPad(title: title, audio: audio) { [weak self] in self?.macWords(title: title, wavBase64: wavBase64) }
+            } else {
+                macWords(title: title, wavBase64: wavBase64) { [weak self] in
+                    self?.onIPad(title: title, audio: audio) { [weak self] in
+                        self?.heardReply(title, "{\"error\":\"Mac not reachable and nothing heard on the iPad\"}")
+                    }
+                }
+            }
+        }
+
+        private func heardReply(_ title: String, _ json: String) {
+            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
+            DispatchQueue.main.async { [weak self] in
+                _ = self?.webView?.evaluateJavaScript("window.__heardWords && window.__heardWords(\(titleJS)[0], \(json))")
+            }
+        }
+
+        private func onIPad(title: String, audio: Data, otherwise: @escaping () -> Void) {
+            Task { [weak self] in
+                do {
+                    let words = try await SungWords.words(wav: audio)
+                    guard !words.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ["words": words, "by": "ipad"]),
+                          let json = String(data: data, encoding: .utf8) else { throw SungWords.Failure.unavailable }
+                    self?.heardReply(title, json)
+                } catch {
+                    DispatchQueue.main.async { otherwise() }
+                }
+            }
+        }
+
+        /// `failed`, if given, runs instead of reporting that the Mac couldn't be reached.
+        func macWords(title: String, wavBase64: String, failed: (() -> Void)? = nil) {
             let d = UserDefaults.standard
             let backend = (d.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -208,7 +246,8 @@ struct PlayerWebView: UIViewRepresentable {
             }
             guard !backend.isEmpty, var comps = URLComponents(string: backend + "/api/words"),
                   let audio = Data(base64Encoded: wavBase64) else {
-                reply("{\"error\":\"no Mac set up\"}"); return
+                if let failed { DispatchQueue.main.async(execute: failed) } else { reply("{\"error\":\"no Mac set up\"}") }
+                return
             }
             comps.queryItems = [URLQueryItem(name: "key", value: key)]
             var r = URLRequest(url: comps.url!, timeoutInterval: 900)
@@ -218,6 +257,7 @@ struct PlayerWebView: UIViewRepresentable {
             r.httpBody = audio
             URLSession.shared.dataTask(with: r) { data, resp, err in
                 if let data, (resp as? HTTPURLResponse)?.statusCode == 200, let s = String(data: data, encoding: .utf8) { reply(s) }
+                else if let failed { DispatchQueue.main.async(execute: failed) }
                 else if let data, let s = String(data: data, encoding: .utf8), s.hasPrefix("{") { reply(s) }
                 else { reply("{\"error\":\"Mac not reachable\"}") }
             }.resume()

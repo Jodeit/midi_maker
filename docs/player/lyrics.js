@@ -113,6 +113,7 @@ export function refineLyrics(lyrics, env) {
   // chord-timed lines keep the times their chords give them: measured against the words speech recognition
   // hears (Dec 10, two real songs), snapping them to phrase starts (placeLines) made them later, not better.
   // The heard words (alignToWords) are what fixes them; placeLines stays for reference.
+  out = leadIn(out, env);
   // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
   // a syllable onset close by
   return out.map((l, i) => {
@@ -142,6 +143,29 @@ export function refineLyrics(lyrics, env) {
     });
     return { ...l, parts, spread: true };
   });
+}
+
+/**
+ * A chord sheet without the recording's intro lines its first chords up with the intro, so its first lines
+ * show before anyone sings (Untitled Hymn: 16 s early). Lines that start well before the singer's first phrase
+ * move, in order, onto the phrase starts from there on that come before the next line.
+ */
+export function leadIn(lyrics, env) {
+  const S = phraseStarts(env, 0.25);
+  if (!S.length) return lyrics;
+  const idx = lyrics.map((l, i) => (l.text && l.t != null ? i : -1)).filter((i) => i >= 0);
+  const early = idx.filter((i) => lyrics[i].t < S[0] - 1);
+  if (!early.length) return lyrics;
+  const nextT = lyrics[idx[early.length]]?.t ?? Infinity;
+  const free = S.filter((x) => x < nextT - 0.5);
+  const out = lyrics.slice();
+  early.forEach((i, k) => {
+    // more early lines than phrases: the rest share the time left before the next line
+    const t = k < free.length ? free[k] : (free[free.length - 1] ?? S[0]) + 1.5 * (k - free.length + 1);
+    const { parts, spread, ...rest } = lyrics[i];
+    out[i] = { ...rest, t: +Math.min(t, nextT - 0.3).toFixed(3) };
+  });
+  return out;
 }
 
 /**
