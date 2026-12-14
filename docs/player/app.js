@@ -20,7 +20,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-10';
+export const PLAYER_VERSION = '2026.12.14-11';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -58,6 +58,7 @@ let song = null, layer = null, part = 'full';
 const partKey = () => song && 'player.part:' + song.title;
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
+  if (!score.demo) $('welcome').hidden = true;
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
@@ -1230,6 +1231,11 @@ if (window.__nativeMIDI) {
   $('appSettings').hidden = false;
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
+  // first time in the app: say what the warm-up is and where your songs are
+  if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
+  const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; };
+  $('welcomeOk').onclick = welcomed;
+  $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
   $('appSettings').onclick = () => { pop('opts', false); tell('settings'); };
   tell('appUI'); // lets the app hide its own fallback buttons
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
