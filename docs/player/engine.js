@@ -93,7 +93,7 @@ export class Engine {
     // sound computer-played notes the clock passes
     while (this.next < notes.length && notes[this.next].t <= target) {
       const n = notes[this.next++];
-      if (this.hands[n.hand] === 'auto' && !n.sounded) { n.sounded = true; this.play(n.p, n.d / this.speed, n.v); }
+      if (this.hands[n.hand] === 'auto' && !n.sounded) { n.sounded = true; this.play(n.p, n.d / this.speed, n.v, n.hand); }
     }
     // without wait mode, your notes that went by unplayed count as misses
     if (!this.wait) for (const n of notes) {

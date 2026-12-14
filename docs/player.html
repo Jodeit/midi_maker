@@ -77,12 +77,20 @@
  #opts input[type=range]{flex:1}
  #opts .acts.left{justify-content:flex-start}
  #appSettings{margin-top:6px}
- #mixer .mixrow.master{grid-template-columns:4.5em 1fr;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:3px}
- #mixer .mixrow{display:grid;grid-template-columns:4.5em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
+ #mixer .mixrow.master{grid-template-columns:6.2em 1fr;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:3px}
+ #mixer .mixrow{display:grid;grid-template-columns:6.2em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
  #mixer .mixrow button{padding:3px 0;font-size:12px}
  #mixer .mixrow button.on{background:var(--coral);color:#fff;border-color:var(--coral)}
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
+ #mixer #mixHands{border-bottom:1px solid var(--line);padding-bottom:5px;margin-bottom:5px}
+ #mixer #mixHands:has(+#mixSong[hidden]){border-bottom:0}
+ #mixer .mixrow.handR>span{color:var(--accent)}
+ #mixer .mixrow.handL>span{color:var(--coral)}
+ #mixer .mixrow>span{white-space:nowrap}
+ #mixer .mixrow small{color:var(--dim);font-size:11px}
+ #mixer .mixrow.handR input[type=range]{accent-color:var(--accent)}
+ #mixer .mixrow.handL input[type=range]{accent-color:var(--coral)}
  #lyric .track{position:absolute;left:0;top:0;height:100%;will-change:transform}
  #lyric .w{position:absolute;top:10px;white-space:nowrap;font-size:20px;font-weight:600;color:var(--dim)}
  #lyric .w.sung{color:var(--text)}
@@ -165,7 +173,7 @@
     <option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select></label>
   <label title="Wait for me: the song stops at each of your notes until you play it. Play along: the song keeps going and you get a score"><select id="mode" aria-label="Mode">
     <option value="wait">Wait for me</option><option value="along">Play along</option></select></label>
-  <span id="backingGrp" hidden><button id="mixBtn" type="button" title="The song plays along with the notes: volume, mute and solo for each part (vocals, drums, bass, guitar, piano, other)">Mix</button></span>
+  <span id="backingGrp"><button id="mixBtn" type="button" title="Volume, mute and solo for the app's right and left hand, and for each part of the recording (vocals, drums, bass, guitar, piano, other)">Mix</button></span>
   <span class="grp step" title="Playback speed: tap − or +, tap the number for 100%">Speed
     <button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" title="Back to 100%">100%</button><button id="faster" type="button" aria-label="Faster">+</button>
     <input id="speed" type="range" min="25" max="150" step="5" value="100" hidden></span>
@@ -202,8 +210,11 @@
   </div>
   <div id="mixer" class="pop" hidden>
     <div class="mixhead"><b>Mix</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
-    <div class="mixrow master"><span>Volume</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole song"></div>
-    <div id="mixRows"></div>
+    <div id="mixHands"></div>
+    <div id="mixSong">
+      <div class="mixrow master"><span>Song</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole recording"></div>
+      <div id="mixRows"></div>
+    </div>
   </div>
   <div id="opts" class="pop" hidden>
     <div class="mixhead"><b>Practice</b><button id="optsClose" type="button" title="Close">✕</button></div>
