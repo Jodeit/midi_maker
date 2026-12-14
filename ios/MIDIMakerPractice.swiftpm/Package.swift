@@ -18,7 +18,7 @@ let package = Package(
             targets: ["AppModule"],
             bundleIdentifier: "io.github.jodeit.midimaker.practice",
             displayVersion: "1.0",
-            bundleVersion: "3",
+            bundleVersion: "4",
             appIcon: .asset("AppIcon"),
             supportedDeviceFamilies: [
                 .pad,
