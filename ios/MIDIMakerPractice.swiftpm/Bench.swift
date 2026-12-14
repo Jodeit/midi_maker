@@ -15,15 +15,10 @@ enum Bench {
         UserDefaults.standard.string(forKey: key) ?? ProcessInfo.processInfo.environment[key]
     }
 
-    /// A variant is "standard" (what songs use), "fast" (Faster, rougher), or changes to standard joined with "+":
+    /// A variant is "standard" (what songs use), or changes to standard joined with "+":
     /// together (Transkun alongside Demucs), apart (Transkun after Demucs), fp32 (the old full quality), lowprec (Demucs fp32 with fp16 sums on
     /// the GPU), gpu16 (Demucs fp16 on the GPU), tkgpu16 (Transkun fp16 on the GPU). E.g. gpu16+tkgpu16.
     static func options(_ name: String) -> (Pipeline.Options, fast: Bool)? {
-        if name == "fast" {
-            var f = Pipeline.Options.standard(fast: true)
-            f.saveToSongs = false
-            return (f, true)
-        }
         var o = Pipeline.Options.standard(fast: false)
         o.saveToSongs = false
         for part in name.split(separator: "+") {

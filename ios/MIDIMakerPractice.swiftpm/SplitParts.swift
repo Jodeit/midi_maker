@@ -26,7 +26,8 @@ enum SplitParts {
         /// fp16 on the GPU: about 1.5x faster than fp32 on the iPad Air 4, and the notes made from it match.
         static let full = Engine(model: "HTDemucs6s_fp16", units: .cpuAndGPU)
         static let fp32 = Engine()
-        static let fast = Engine(model: "HTDemucs6s_fp16", units: .all)
+        /// fp16 on the Neural Engine (2.5x slower than `full` on the iPad Air 4; kept for the Demucs test screen)
+        static let ane = Engine(model: "HTDemucs6s_fp16", units: .all)
     }
 
     /// Separates the stereo audio and writes the tracks to `song`'s backing files. With `mix`, the mix Transkun
@@ -77,6 +78,6 @@ enum SplitParts {
     /// Splits a saved song's whole recording into its parts (the notes stay as they are).
     static func split(_ song: Song, fast: Bool, progress: @escaping (Double) -> Void) async throws -> Bool {
         let (l, r) = try AudioIO.load(song.backingURL("song"))
-        return try await run(left: l, right: r, into: song, engine: fast ? .fast : .full, progress: progress).parts
+        return try await run(left: l, right: r, into: song, engine: .full, progress: progress).parts
     }
 }

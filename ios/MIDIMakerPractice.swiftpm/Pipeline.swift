@@ -25,23 +25,17 @@ enum Pipeline {
         /// false: leave the made song in the work folder (the speed test).
         var saveToSongs = true
 
-        static func standard(fast: Bool) -> Options {
-            // Transkun fp16 on the GPU (fp32 on the GPU trips an MPSGraph assertion), fp32 on the CPU if that fails
-            // or finds nothing.
-            let gpuThenCPU: [(model: String, units: MLComputeUnits)] = [("Transkun_fp16", .cpuAndGPU), ("Transkun_fp32", .cpuOnly)]
-            if fast {
-                // fp16 on the Neural Engine came back with no notes on Tom's iPad Air 4 (A14): after that happens
-                // once, this iPad skips it.
-                let skip = UserDefaults.standard.bool(forKey: fp16EmptyKey)
-                return Options(demucs: .fast, transkun: (skip ? [] : [("Transkun_fp16", .all)]) + gpuThenCPU)
-            }
-            // fp16 on the GPU for both: on the iPad Air 4 the Nocturne took 148 s instead of 212 s with fp32
-            // (Demucs GPU, Transkun CPU), peak memory 1.7 GB instead of 2.2 GB, and 1409 of 1409 notes the same
-            // (onsets within 7 ms, velocities within 3) plus one extra (speed test, Dec 14).
-            return Options(demucs: .full, transkun: gpuThenCPU)
+        /// `fast` (the old "Faster, rougher" switch, now gone from the app) gets the same: with fp16 on the GPU
+        /// for both models full quality became the fastest. Demucs on the Neural Engine took 2.5x as long.
+        static func standard(fast: Bool = false) -> Options {
+            // fp16 on the GPU for both: on the iPad Air 4 the Nocturne took 132 s instead of 212 s with fp32
+            // (Demucs GPU, Transkun CPU), and Scandal Of Grace 124 s instead of 176 s; peak memory ~1.6 GB instead
+            // of ~2.1 GB; notes: Nocturne 1409 of 1409 the same plus one, Scandal 99% within 50 ms (speed test,
+            // Dec 14). Transkun falls back to fp32 on the CPU (fp32 on the GPU trips an MPSGraph assertion) if fp16
+            // fails or finds nothing.
+            Options(demucs: .full, transkun: [("Transkun_fp16", .cpuAndGPU), ("Transkun_fp32", .cpuOnly)])
         }
     }
-    static let fp16EmptyKey = "transkunFP16Empty"
 
     /// Makes the song in `workDir` (its audio is the file named input.*) and saves it in Songs as `title`.
     /// After the split into parts it saves a checkpoint (mix.f32 and the backing tracks), so a run that gets cut
@@ -140,7 +134,7 @@ enum Pipeline {
             }
 
             let total = CFAbsoluteTimeGetCurrent() - t0
-            let report = (["\(fast ? "Faster, rougher" : "Full quality") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)",
+            let report = (["\(opt.demucs.model == "HTDemucs6s_fp32" ? "fp32" : "fp16 GPU") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)",
                            "Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes",
                            "Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)"]
                           + lines + ["Peak memory \(Int(peak.value)) MB"]).joined(separator: "\n")
@@ -175,7 +169,6 @@ enum Pipeline {
                     return Transcribed(notes: notes, timing: timing, model: engine.model, units: engine.units,
                                        seconds: CFAbsoluteTimeGetCurrent() - t)
                 }
-                if engine.model.hasSuffix("fp16") && engine.units == .all { UserDefaults.standard.set(true, forKey: fp16EmptyKey) }
             } catch {
                 if error is CancellationError || last { throw error }
                 // a build that fails here: try the next one

@@ -147,12 +147,11 @@ struct MakeMIDIView: View {
                 if source == "file" {
                     Section {
                         Button(song == nil ? "Pick a song from Files" : song!.lastPathComponent) { showImporter = true }
-                        Toggle("Faster, rougher models (Neural Engine)", isOn: $fastModels)
                         Button("Make MIDI") { start() }
                             .disabled(song == nil)
                         if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                     } footer: {
-                        Text("Everything runs on this iPad, a few minutes for a 4 minute song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
+                        Text("Everything runs on this iPad, about half as long as the song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
                     }
                 } else if source == "ipad" {
                     Section {
