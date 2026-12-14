@@ -19,7 +19,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-1';
+export const PLAYER_VERSION = '2026.12.14-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -101,8 +101,11 @@ async function useParts() {
 /** The score to play: the song, the chord part, or both layered (see layers.js). */
 function compose() {
   if (!song) return original;
-  return withEdits(composeRaw());
+  return composeRaw();
 }
+/** What the engine plays: Simplify first, then your edits on top, so a note you move to the other hand or
+ *  remove never makes Simplify drop or bring back other notes. */
+const playable = (score) => withEdits(simplify(score, +$('simplify').value));
 function composeRaw() {
   if (!layer) return song;
   const notes = layerNotes(part, layer.notes, song.notes, layer.chords);
@@ -120,7 +123,7 @@ function composeRaw() {
 // empty spot to add a note there. Save keeps the changes, Cancel puts back what you had when you started.
 // Edits are kept per song and per Part (in localStorage) on top of the original, which is never changed:
 // Notes: Original in the gear switches back to it (and My edits to the edited version) at any time.
-const noteKey = (n) => n.p + '@' + n.t.toFixed(3);
+const noteKey = (n) => n.key || n.p + '@' + n.t.toFixed(3); // key: the edit that moved this note to the other hand
 const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? part : 'full');
 function loadEdits() {
   try {
@@ -137,9 +140,16 @@ function saveEdits(e) {
 function withEdits(sc) {
   const e = song ? loadEdits() : null;
   if (!e || e.off || !hasEdits(e)) return sc;
-  const del = new Set(e.del);
-  const notes = sc.notes.filter((n) => !del.has(noteKey(n)))
-    .map((n) => (e.hand[noteKey(n)] ? { ...n, hand: e.hand[noteKey(n)] } : n))
+  // an edit finds its note by pitch and time, give or take 60 ms (a chord part rebuilt from the recording
+  // can move its notes a little)
+  const near = (keys) => {
+    const m = new Map();
+    for (const k of keys) { const [p, t] = k.split('@'); (m.get(+p) || m.set(+p, []).get(+p)).push({ t: +t, k }); }
+    return (n) => m.get(n.p)?.find((x) => Math.abs(x.t - n.t) < 0.06)?.k;
+  };
+  const isDel = near(e.del), handOf = near(Object.keys(e.hand));
+  const notes = sc.notes.filter((n) => !n.added && !isDel(n))
+    .map((n) => { const k = handOf(n); return k ? { ...n, hand: e.hand[k], key: k } : n; })
     .concat(e.add.map((n) => ({ ...n, added: true })));
   notes.sort((a, b) => a.t - b.t || a.p - b.p);
   const out = { ...sc, notes };
@@ -151,15 +161,21 @@ function withEdits(sc) {
 }
 /** The note drawn at (x, y) in the falling-notes area, or null. Same geometry as render.js. */
 function noteAtPoint(x, y) {
-  const rollH = H - keyH, pps = rollH / lookahead;
-  const t = engine.time + (rollH - y) / pps;
-  let best = null;
+  // a finger is wide: a tap up to 16 px off a note (8 px to the side) still picks it, the nearest one wins
+  const rollH = H - keyH, pps = rollH / lookahead, yOf = (t) => rollH - (t - engine.time) * pps;
+  const TY = 16, TX = 8;
+  let best = null, bestD = Infinity;
   for (const n of engine.score.notes) {
-    if (n.t > t + 0.05) break;
-    if (n.t + n.d < t - 0.05 || engine.hands[n.hand] === 'hide') continue;
+    const bot = yOf(n.t), top = Math.min(bot - 4, yOf(n.t + n.d));
+    if (bot < y - TY) break; // later notes are all higher up
+    if (top > y + TY || engine.hands[n.hand] === 'hide') continue;
     const k = lay.keys.get(n.p);
-    if (!k || x < k.x - 2 || x > k.x + k.w + 2) continue;
-    if (!best || k.black) best = n; // black-key notes are drawn on top
+    if (!k) continue;
+    const dx = x < k.x ? k.x - x : x > k.x + k.w ? x - k.x - k.w : 0;
+    const dy = y < top ? top - y : y > bot ? y - bot : 0;
+    if (dx > TX || dy > TY) continue;
+    const d = dx + dy - (k.black && !dx && !dy ? 0.5 : 0); // black-key notes are drawn on top
+    if (d < bestD) { best = n; bestD = d; }
   }
   return best;
 }
@@ -203,8 +219,10 @@ function change(fn, sel = editing.sel) {
 const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
 function editTap(x, y) {
   const n = noteAtPoint(x, y);
+  editing.ghost = null;
   if (n) { editing.sel = editing.sel === noteKey(n) ? null : noteKey(n); editUI(); return; }
   if (editing.sel) { editing.sel = null; editUI(); return; } // a tap off the selected note just lets go of it
+  // an empty spot: show where the new note would go; it's only added when you press Add note
   const p = laneAt(x);
   if (p == null) return;
   const rollH = H - keyH, pps = rollH / lookahead;
@@ -220,10 +238,15 @@ function editTap(x, y) {
     d = len;
   }
   t = Math.max(0, +t.toFixed(3));
-  const a = { t, d, p, v: 0.7, hand: p >= 60 ? 'R' : 'L' };
-  change((e) => e.add.push(a), noteKey(a));
+  editing.ghost = { t, d, p, v: 0.7, hand: p >= 60 ? 'R' : 'L' };
   piano.play(p, 0.4, 0.7);
+  editUI();
 }
+$('editAdd').onclick = () => {
+  const a = editing?.ghost; if (!a) return;
+  editing.ghost = null;
+  change((e) => e.add.push(a), noteKey(a));
+};
 $('editRemove').onclick = () => {
   const n = selected(); if (!n) return;
   const k = noteKey(n);
@@ -238,7 +261,7 @@ $('editHand').onclick = () => {
   change((e) => {
     if (n.added) { const a = e.add.find((x) => noteKey(x) === k); if (a) a.hand = to; }
     else {
-      const orig = composeRaw().notes.find((x) => noteKey(x) === k);
+      const orig = composeRaw().notes.find((x) => x.p === n.p && Math.abs(x.t - n.t) < 0.06);
       if (orig && orig.hand === to) delete e.hand[k]; else e.hand[k] = to;
     }
   });
@@ -246,6 +269,7 @@ $('editHand').onclick = () => {
 $('editUndo').onclick = () => {
   if (!editing?.undo.length) return;
   saveEdits(JSON.parse(editing.undo.pop()));
+  editing.ghost = null;
   editing.sel = null;
   refresh(compose()); editUI();
 };
@@ -257,10 +281,12 @@ function editUI() {
   $('editBtn').classList.toggle('on', !!editing);
   document.body.classList.toggle('editing', !!editing);
   if (!editing) return;
-  const n = selected();
+  const n = selected(), gh = editing.ghost;
   $('editWhat').textContent = n
     ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : ''}`
+    : gh ? `New note ${noteName(gh.p)} (${HANDS[gh.hand]}) here?`
     : 'Tap a note to change it, or an empty spot to add one. Drag to move through the song.';
+  $('editAdd').hidden = !gh;
   $('editRemove').hidden = !n;
   $('editHand').hidden = !n;
   if (n) $('editHand').textContent = 'Move to ' + HANDS[n.hand === 'R' ? 'L' : 'R'];
@@ -301,7 +327,7 @@ function refresh(score) {
   if (!engine) return present(score);
   original = score;
   const t = engine.time, playing = engine.playing, loop = engine.loop;
-  const sc = simplify(original, +$('simplify').value);
+  const sc = playable(original);
   assignFingers(sc.notes);
   piano.stopAll();
   engine.load(sc);
@@ -315,7 +341,7 @@ function refresh(score) {
 }
 function present(score) {
   original = score;
-  score = simplify(score, +$('simplify').value);
+  score = playable(score);
   assignFingers(score.notes);
   simpLabel(score);
   piano.stopAll();
@@ -633,7 +659,7 @@ $('chGo').onclick = () => {
   } catch (e) { $('chordInfo').textContent = e.message; }
 };
 $('chSave').onclick = () => {
-  try { saveMidi(song && layer ? { ...compose(), title: song.title + ' (' + MODES[part] + ')' } : makeFromChords()); } catch (e) { $('chordInfo').textContent = e.message; }
+  try { saveMidi(song && layer ? { ...withEdits(compose()), title: song.title + ' (' + MODES[part] + ')' } : makeFromChords()); } catch (e) { $('chordInfo').textContent = e.message; }
 };
 /** Score -> .mid download (two named tracks, so midi_maker and other players keep the hands). */
 function saveMidi(score) {
@@ -1114,7 +1140,7 @@ function alongResult(p, what) {
 let lastHitSeen = null, timingUntil = 0;
 function scoreFrame(s) {
   const mine = engine.hands.R === 'you' || engine.hands.L === 'you';
-  const on = !engine.wait && mine && !editing && (engine.playing || s.acc != null);
+  const on = !engine.wait && mine && !editing && $('coach').hidden && (engine.playing || s.acc != null); // a lesson shows its own score
   if ($('score').hidden === on) $('score').hidden = !on;
   if (!on) return;
   const p = engine.pass(engine.runFrom, Math.max(engine.runFrom, engine.time - engine.window * engine.speed));
@@ -1178,6 +1204,10 @@ function coachUI() {
     tip.append(document.createElement('br'), lab, dots);
     if (coach.last != null) tip.append(Object.assign(document.createElement('span'), { id: 'coachLast', textContent: `last pass ${coach.last}%` }));
   }
+  const mini = $('coachMini');
+  mini.textContent = coach.finished ? `${s.name}: done ✓` : `${s.name} · ${coach.step + 1}/${coach.steps.length} ${st.title}`;
+  if (!coach.finished) for (let i = 0; i < 3; i++) mini.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
+  if (coach.last != null && !coach.finished) mini.append(` ${coach.last}%`);
   $('coachNext').hidden = coach.finished || coach.step + 1 >= coach.steps.length;
   const done = loadLearned().has(s.group);
   $('coachDone').textContent = done ? 'Untick this part' : '✓ I can play this';
@@ -1189,7 +1219,18 @@ $('coachDone').onclick = () => {
   if (set.has(g)) set.delete(g); else set.add(g);
   saveLearned(set); stripUI(); coachUI();
 };
-$('coachTitle').onclick = () => $('coach').classList.toggle('mini');
+// ▾ shrinks the lesson to one small line (step, clean passes, last score) so it stays out of the falling notes;
+// tap the line (or ▴) to open it again. Remembered for next time.
+function coachMini(on) {
+  $('coach').classList.toggle('mini', on);
+  $('coachMin').textContent = on ? '▴' : '▾';
+  $('coachMin').title = on ? 'Show the lesson steps' : 'Make this smaller (the lesson keeps going)';
+  localStorage['player.coachMini'] = on ? '1' : '';
+}
+coachMini(!!localStorage['player.coachMini']);
+$('coachMin').onclick = () => coachMini(!$('coach').classList.contains('mini'));
+$('coachTitle').onclick = () => coachMini(true);
+$('coachMini').onclick = () => coachMini(false);
 
 // Before you start: key, counting, the parts and how to practise them
 function aboutUI() {
@@ -1265,7 +1306,7 @@ function frame(now) {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, fingers, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
-      sel: editing?.sel, editing: !!editing,
+      sel: editing?.sel, editing: !!editing, ghost: editing?.ghost,
     });
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
