@@ -15,11 +15,12 @@ import { layout, draw, keyAt, THEMES } from './render.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
+import { attributeSources, sourceCounts } from './sources.js';
 import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-5';
+export const PLAYER_VERSION = '2026.12.14-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -60,6 +61,7 @@ function show(score) {
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
+    srcOff = loadSrcOff(); srcFor = null;
     restoreLayer();
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
   }
@@ -98,6 +100,23 @@ async function useParts() {
   songOnsets = { comp, bass };
   if (layer && chordOpts().style === 'song') { restoreLayer(); refresh(compose()); }
 }
+// Which instrument each of the song's notes came from (sources.js), once the mixer has decoded the parts.
+// The ♪ on a part's row in Mix leaves that instrument's notes out (kept per song).
+let srcOff = new Set(), srcFor = null;
+const srcKey = () => song && 'player.srcOff:' + song.title;
+function loadSrcOff() { try { return new Set(JSON.parse(localStorage[srcKey()] || '[]')); } catch { return new Set(); } }
+function saveSrcOff() { if (song) localStorage[srcKey()] = JSON.stringify([...srcOff]); }
+async function useSources() {
+  const parts = backing.parts, s = song;
+  if (!parts || !s || srcFor === parts) return;
+  srcFor = parts;
+  const ok = await attributeSources(s.notes, parts, RATE, () => backing.parts !== parts || song !== s);
+  if (!ok || song !== s) return;
+  refresh(compose());
+  mixerUI();
+}
+const withoutSources = (score) => (srcOff.size && song
+  ? { ...score, notes: score.notes.filter((n) => !n.src || !srcOff.has(n.src)) } : score);
 /** The score to play: the song, the chord part, or both layered (see layers.js). */
 function compose() {
   if (!song) return original;
@@ -105,7 +124,7 @@ function compose() {
 }
 /** What the engine plays: Simplify first, then your edits on top, so a note you move to the other hand or
  *  remove never makes Simplify drop or bring back other notes. */
-const playable = (score) => withEdits(simplify(score, +$('simplify').value));
+const playable = (score) => withEdits(simplify(withoutSources(score), +$('simplify').value));
 function composeRaw() {
   if (!layer) return song;
   const notes = layerNotes(part, layer.notes, song.notes, layer.chords);
@@ -283,7 +302,7 @@ function editUI() {
   if (!editing) return;
   const n = selected(), gh = editing.ghost;
   $('editWhat').textContent = n
-    ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : ''}`
+    ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : n.src ? ' · from ' + PARTS[n.src] : ''}`
     : gh ? `New note ${noteName(gh.p)} (${HANDS[gh.hand]}) here?`
     : 'Tap a note to change it, or an empty spot to add one. Drag to move through the song.';
   $('editAdd').hidden = !gh;
@@ -864,6 +883,7 @@ $('optsClose').onclick = () => pop('opts', false);
 backing.onchange = () => {
   useVocals();
   useParts();
+  useSources();
   $('mixBtn').textContent = backing.status === 'decoding' ? 'Mix (loading…)' : 'Mix';
   if (backing.choice !== 'mix') backing.select('mix');
   mixerUI();
@@ -898,7 +918,7 @@ function soloChannel(id) {
   if (me.muted) me.set(false);
   if (hmix.muted.R || hmix.muted.L) piano.stopAll(); // a hand may just have gone quiet: don't leave its notes ringing
 }
-function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note) {
+function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note, notes) {
   const row = document.createElement('div');
   row.className = 'mixrow ' + cls + (isMuted() ? ' muted' : '');
   const name = Object.assign(document.createElement('span'), { textContent: label });
@@ -914,12 +934,26 @@ function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note) {
     if (isMuted() && lvl.value > 0) { setMuted(false); row.classList.remove('muted'); mute.classList.remove('on'); }
     backing.unlock(); saveMix();
   };
-  row.append(name, mute, solo, lvl);
+  row.append(name, mute, solo);
+  if (notes) row.append(notes);
+  else if (cls === 'part') row.append(document.createElement('i'));
+  row.append(lvl);
   return row;
 }
 function mixerUI() {
+  const counts = song ? sourceCounts(song.notes) : {};
+  const notesBtn = (p) => {
+    if (!counts[p]) return null;
+    const off = srcOff.has(p), b = document.createElement('button');
+    b.textContent = '♪';
+    b.className = 'notes' + (off ? '' : ' in');
+    b.title = `${counts[p]} notes to learn came from ${PARTS[p]}: ${off ? 'left out, tap to put them back' : 'tap to leave them out'}`;
+    b.onclick = () => { if (off) srcOff.delete(p); else srcOff.add(p); saveSrcOff(); refresh(compose()); mixerUI(); };
+    return b;
+  };
   const rows = backing.rows.map((p) => mixRow(p, PARTS[p] || TRACKS[p], 'part', () => !!backing.muted[p],
-    (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v)));
+    (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v), '', notesBtn(p)));
+  $('mixSrcNote').hidden = !Object.keys(counts).length;
   const hands = ['R', 'L'].map((h) => mixRow('hand' + h, HAND_CH[h], 'hand' + h, () => !!hmix.muted[h],
     (m) => { hmix.muted[h] = m; if (m) piano.stopAll(); }, () => hmix.levels[h] ?? 1, (v) => { hmix.levels[h] = v; },
     engine && engine.hands[h] === 'you' ? 'You play this hand, so the app doesn\'t' : ''));
@@ -1334,7 +1368,7 @@ function frame(now) {
     backing.follow(engine);
     draw(g, W, H, {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
-      pressed, active: engine.active(), loop: engine.loop, labels, fingers, waiting: engine.waiting, theme: THEMES[theme],
+      pressed, active: engine.active(), loop: engine.loop, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost,
     });

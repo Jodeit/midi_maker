@@ -1,5 +1,6 @@
 // Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
 import { isBlack, noteName } from './score.js';
+import { SOURCE_LETTER as SRC_LETTER } from './sources.js';
 
 // Notes that have reached the keys fade to OLD_ALPHA over FADE_SEC; a held key settles to KEY_HELD of its colour.
 const FADE_SEC = 0.45, OLD_ALPHA = 0.28, KEY_HELD = 0.35;
@@ -140,6 +141,12 @@ export function draw(g, W, H, v) {
         g.fillStyle = T.label; g.globalAlpha = n.t > v.time ? 0.9 : 0.5; g.fill(); g.globalAlpha = 1;
         g.fillStyle = col; g.textBaseline = 'middle'; g.fillText(String(n.f), k.x + k.w / 2, cy + 0.5); g.textBaseline = 'alphabetic';
         base = cy - r - 4;
+      }
+      if (v.sources && n.src && base - top > 12 && k.w > 10) { // Mix open: which instrument the note came from
+        const f0 = g.font;
+        g.fillStyle = T.label; g.font = '700 10px system-ui, sans-serif';
+        g.fillText(SRC_LETTER[n.src] || '', k.x + k.w / 2, base);
+        g.font = f0; base -= 13;
       }
       if (v.labels && base - top > 12 && k.w > 12) {
         g.fillStyle = T.label;
