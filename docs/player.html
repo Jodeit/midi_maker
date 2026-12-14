@@ -87,6 +87,10 @@
  #mixer #mixCols>div{flex:1 1 250px;min-width:250px}
  #mixer #mixSong[hidden]{display:none}
  #mixer #mixHands .mixrow{grid-template-columns:7.6em 2em 2em 1fr}
+ #mixer #mixRows .mixrow{grid-template-columns:6.2em 2em 2em 2em 1fr}
+ #mixer .mixrow button.notes{color:var(--dim)}
+ #mixer .mixrow button.notes.in{background:var(--on);color:var(--accent);border-color:var(--accent)}
+ #mixer .mixnote{color:var(--dim);font-size:11px;line-height:1.35;margin-top:6px;max-width:300px}
  #mixer .mixsec{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:4px 0 2px}
  @media (min-width:700px){#mixer:has(#mixSong:not([hidden])){width:560px}}
  #mixer .mixrow.handR>span{color:var(--accent)}
@@ -219,6 +223,7 @@
       <div id="mixSong"><div class="mixsec">Recording</div>
         <div class="mixrow master"><span>Whole song</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole recording"></div>
         <div id="mixRows"></div>
+        <div id="mixSrcNote" class="mixnote" hidden>♪ = this instrument's notes are in the part you learn. Tap to leave them out. While Mix is open, each note shows its instrument's first letter.</div>
       </div>
     </div>
   </div>
