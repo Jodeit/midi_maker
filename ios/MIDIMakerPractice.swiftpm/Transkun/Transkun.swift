@@ -59,10 +59,21 @@ public final class Transkun {
     // MARK: - Whole song
 
     public func transcribe(left: [Float], right: [Float], progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
+        try left.withUnsafeBufferPointer { l in
+            try right.withUnsafeBufferPointer { r in
+                try transcribe(count: l.count, left: l.baseAddress!, right: r.baseAddress!, progress: progress)
+            }
+        }
+    }
+
+    /// `waitFor(n)` returns once the first n samples of `left` / `right` are there (they can still be arriving
+    /// from Demucs while the start of the song is transcribed), or throws to stop.
+    public func transcribe(count n: Int, left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                           waitFor: (Int) throws -> Void = { _ in },
+                           progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
         var timing = Timing()
         let padBegin = Self.segSeconds - Self.stepSeconds
         let padN = Int((padBegin * Self.fs).rounded(.up))
-        let n = left.count
         let nSample = n + 2 * padN
         let stepSize = Int((Self.stepSeconds * Self.fs / Double(Self.hop)).rounded(.up)) * Self.hop
         let segmentSize = Int((Self.segSeconds * Self.fs).rounded(.up))
@@ -78,11 +89,10 @@ public final class Transkun {
             var seg = [[Float]](repeating: [Float](repeating: 0, count: segmentSize), count: 2)
             let lo = max(i, padN), hi = min(i + segmentSize, padN + n)
             if hi > lo {
+                try waitFor(hi - padN)
                 for (c, src) in [left, right].enumerated() {
                     seg[c].withUnsafeMutableBufferPointer { d in
-                        src.withUnsafeBufferPointer { s in
-                            (d.baseAddress! + (lo - i)).update(from: s.baseAddress! + (lo - padN), count: hi - lo)
-                        }
+                        (d.baseAddress! + (lo - i)).update(from: src + (lo - padN), count: hi - lo)
                     }
                 }
             }
@@ -147,41 +157,54 @@ public final class Transkun {
         t0 = CFAbsoluteTimeGetCurrent()
         let input = try MLDictionaryFeatureProvider(dictionary: ["features": MLFeatureValue(multiArray: features)])
         let out = try model.prediction(from: input)
-        func arr(_ name: String) throws -> [Float] {
+        func arr(_ name: String) throws -> MLMultiArray {
             guard let a = out.featureValue(for: name)?.multiArrayValue else {
                 throw NSError(domain: "Transkun", code: 2, userInfo: [NSLocalizedDescriptionKey: "Model output \(name) missing"])
             }
-            return DemucsSeparator.floats(a)
+            return a
         }
-        let ctx = try arr("ctx"), q = try arr("q"), k = try arr("k"), diag = try arr("diag")
+        let ctxA = try arr("ctx"), qA = try arr("q"), kA = try arr("k"), diagA = try arr("diag")
         timing.model += CFAbsoluteTimeGetCurrent() - t0
 
         t0 = CFAbsoluteTimeGetCurrent()
         let D = Self.dim, nSym = Self.pitches.count
         var intervals: [[(Int, Int)]] = []
+        // |e - b| for row b of S is ramp[T - 1 - b ..< 2T - 1 - b]
+        let ramp = (0..<(2 * T - 1)).map { Float(abs($0 - (T - 1))) }
         var S = [Float](repeating: 0, count: T * T)
-        for s in 0..<nSym {
-            // S[e][b] = (q_e . k_b) * |e - b| + diag_e on the diagonal, in fp32
-            q.withUnsafeBufferPointer { qp in
-                k.withUnsafeBufferPointer { kp in
-                    cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(T), Int32(T), Int32(D), 1,
-                                qp.baseAddress! + s * T * D, Int32(D), kp.baseAddress! + s * T * D, Int32(D), 0, &S, Int32(T))
+        // Core ML's own buffers when they are dense fp32 (no ~190 MB of copies per segment)
+        try DemucsSeparator.withFloats(qA) { q in
+            try DemucsSeparator.withFloats(kA) { k in
+                try DemucsSeparator.withFloats(diagA) { diag in
+                    for s in 0..<nSym {
+                        try Task.checkCancellation()
+                        // S[b][e] = (k_b . q_e) * |e - b| + diag_e on the diagonal, in fp32 (begin-major, so the
+                        // decode below reads rows)
+                        S.withUnsafeMutableBufferPointer { sp in
+                            let sb = sp.baseAddress!
+                            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(T), Int32(T), Int32(D), 1,
+                                        k + s * T * D, Int32(D), q + s * T * D, Int32(D), 0, sb, Int32(T))
+                            ramp.withUnsafeBufferPointer { rp in
+                                for b in 0..<T {
+                                    vDSP_vmul(sb + b * T, 1, rp.baseAddress! + (T - 1 - b), 1, sb + b * T, 1, vDSP_Length(T))
+                                    sb[b * T + b] += diag[s * T + b]
+                                }
+                            }
+                        }
+                        intervals.append(Self.viterbiBackward(S, T: T, forcedStart: forcedStart[s]))
+                    }
                 }
             }
-            for e in 0..<T {
-                for b in 0..<T { S[e * T + b] *= Float(abs(e - b)) }
-                S[e * T + e] += diag[s * T + e]
-            }
-            intervals.append(Self.viterbiBackward(S, T: T, forcedStart: forcedStart[s]))
         }
-
         // attribute heads on every decoded interval
         var attrs: [Float] = []
-        for (s, list) in intervals.enumerated() {
-            for (b, e) in list {
-                let a = Array(ctx[(s * T + b) * D ..< (s * T + b + 1) * D])
-                let c = Array(ctx[(s * T + e) * D ..< (s * T + e + 1) * D])
-                attrs += a; attrs += c; attrs += vDSP.multiply(a, c)
+        DemucsSeparator.withFloats(ctxA) { ctx in
+            for (s, list) in intervals.enumerated() {
+                for (b, e) in list {
+                    let a = UnsafeBufferPointer(start: ctx + (s * T + b) * D, count: D)
+                    let c = UnsafeBufferPointer(start: ctx + (s * T + e) * D, count: D)
+                    attrs += a; attrs += c; attrs += vDSP.multiply(a, c)
+                }
             }
         }
         let nI = attrs.count / (3 * D)
@@ -243,22 +266,29 @@ public final class Transkun {
         return y
     }
 
-    /// transkun.CRF.viterbiBackward for one symbol. score is [end][begin], noise scores are zero.
+    /// transkun.CRF.viterbiBackward for one symbol. score is [begin][end], noise scores are zero.
     static func viterbiBackward(_ score: [Float], T: Int, forcedStart: Int) -> [(Int, Int)] {
         var q = [Float](repeating: 0, count: T)
         var ptr = [Int](repeating: -1, count: T)   // ptr[j]: -1 skip, else end index
+        var tmp = [Float](repeating: 0, count: T)
         let dT = score[(T - 1) * T + (T - 1)]
         q[T - 1] = dT > 0 ? dT : 0
-        for j in stride(from: T - 2, through: 0, by: -1) {
-            var best = q[j + 1]   // skip (noise score 0)
-            var sel = -1
-            for e in (j + 1)..<T {
-                let v = q[e] + score[e * T + j]
-                if v > best { best = v; sel = e }
+        score.withUnsafeBufferPointer { sp in
+            q.withUnsafeMutableBufferPointer { qp in
+                for j in stride(from: T - 2, through: 0, by: -1) {
+                    // best end e > j: q[e] + score[j][e], the first one on ties (vDSP_maxvi gives the lowest index)
+                    let m = vDSP_Length(T - 1 - j)
+                    vDSP_vadd(qp.baseAddress! + j + 1, 1, sp.baseAddress! + j * T + j + 1, 1, &tmp, 1, m)
+                    var mx: Float = 0, at: vDSP_Length = 0
+                    vDSP_maxvi(tmp, 1, &mx, &at, m)
+                    var best = qp[j + 1]   // skip (noise score 0)
+                    var sel = -1
+                    if mx > best { best = mx; sel = j + 1 + Int(at) }
+                    ptr[j] = sel
+                    let d = sp[j * T + j]
+                    qp[j] = best + (d > 0 ? d : 0)
+                }
             }
-            ptr[j] = sel
-            let d = score[j * T + j]
-            q[j] = best + (d > 0 ? d : 0)
         }
         var result: [(Int, Int)] = []
         var j = forcedStart
@@ -300,24 +330,42 @@ public final class Transkun {
         let std = ((sumSq - N * mean * mean) / (N - 1)).squareRoot()
         let a = Float(1 / (std + 1e-8)), b = Float(-mean / (std + 1e-8))
 
-        // power spectra, averaged over the 2 channels: power[(t*6 + w) * 2049 + k]
+        // power spectra, averaged over the 2 channels: power[(t*6 + w) * 2049 + k]. Both channels go through one
+        // complex FFT (left real, right imaginary); for real signals |L[k]|^2 + |R[k]|^2 = (|Z[k]|^2 + |Z[n-k]|^2) / 2.
         var power = [Float](repeating: 0, count: T * Self.nWins * Self.nBins)
-        var frame = [Float](repeating: 0, count: n), inRe = frame, inIm = frame, outRe = frame, outIm = frame
-        let scale = 1 / Float(n)   // ortho norm squared, times 0.5 for the channel mean is applied below
-        for t in 0..<T {
-            for c in 0..<2 {
-                p[c].withUnsafeBufferPointer { src in
-                    var aa = a, bb = b
-                    vDSP_vsmsa(src.baseAddress! + t * hop, 1, &aa, &bb, &frame, 1, vDSP_Length(n))
-                }
-                for w in 0..<Self.nWins {
-                    windows.withUnsafeBufferPointer { wp in
-                        vDSP_vmul(frame, 1, wp.baseAddress! + w * n, 1, &inRe, 1, vDSP_Length(n))
-                    }
-                    dft.transform(inputReal: inRe, inputImaginary: inIm, outputReal: &outRe, outputImaginary: &outIm)
-                    let base = (t * Self.nWins + w) * Self.nBins
-                    for k in 0..<Self.nBins {
-                        power[base + k] += 0.5 * scale * (outRe[k] * outRe[k] + outIm[k] * outIm[k])
+        var frameL = [Float](repeating: 0, count: n), frameR = frameL, inRe = frameL, inIm = frameL
+        var outRe = frameL, outIm = frameL, mags = frameL
+        let scale = 1 / Float(n)   // ortho norm squared
+        var quarter = 0.25 * scale  // channel mean 0.5 times the 0.5 above
+        let half = Self.nBins - 1   // n / 2
+        p[0].withUnsafeBufferPointer { srcL in
+            p[1].withUnsafeBufferPointer { srcR in
+                windows.withUnsafeBufferPointer { wp in
+                    power.withUnsafeMutableBufferPointer { pw in
+                        for t in 0..<T {
+                            var aa = a, bb = b
+                            vDSP_vsmsa(srcL.baseAddress! + t * hop, 1, &aa, &bb, &frameL, 1, vDSP_Length(n))
+                            vDSP_vsmsa(srcR.baseAddress! + t * hop, 1, &aa, &bb, &frameR, 1, vDSP_Length(n))
+                            for w in 0..<Self.nWins {
+                                vDSP_vmul(frameL, 1, wp.baseAddress! + w * n, 1, &inRe, 1, vDSP_Length(n))
+                                vDSP_vmul(frameR, 1, wp.baseAddress! + w * n, 1, &inIm, 1, vDSP_Length(n))
+                                dft.transform(inputReal: inRe, inputImaginary: inIm, outputReal: &outRe, outputImaginary: &outIm)
+                                outRe.withUnsafeMutableBufferPointer { re in
+                                    outIm.withUnsafeMutableBufferPointer { im in
+                                        var z = DSPSplitComplex(realp: re.baseAddress!, imagp: im.baseAddress!)
+                                        vDSP_zvmags(&z, 1, &mags, 1, vDSP_Length(n))
+                                    }
+                                }
+                                let dst = pw.baseAddress! + (t * Self.nWins + w) * Self.nBins
+                                mags.withUnsafeBufferPointer { mg in
+                                    let m = mg.baseAddress!
+                                    dst[0] = 2 * quarter * m[0]
+                                    // k = 1...n/2 with n - k = n-1 down to n/2
+                                    vDSP_vadd(m + 1, 1, m + n - 1, -1, dst + 1, 1, vDSP_Length(half))
+                                    vDSP_vsmul(dst + 1, 1, &quarter, dst + 1, 1, vDSP_Length(half))
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -327,13 +375,17 @@ public final class Transkun {
         cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasNoTrans, Int32(T * Self.nWins), Int32(Self.nMels), Int32(Self.nBins), 1,
                     power, Int32(Self.nBins), mel, Int32(Self.nMels), 0, &melOut, Int32(Self.nMels))
         let eps: Float = 1e-5, logEps = log(eps)
+        var count = Int32(melOut.count)
+        melOut = vDSP.add(eps, melOut)
+        melOut.withUnsafeMutableBufferPointer { vvlogf($0.baseAddress!, $0.baseAddress!, &count) }
         let features = try! MLMultiArray(shape: [1, NSNumber(value: T), NSNumber(value: Self.nMels), NSNumber(value: Self.nWins)], dataType: .float32)
         let fp = features.dataPointer.bindMemory(to: Float.self, capacity: T * Self.nMels * Self.nWins)
-        for t in 0..<T {
-            for w in 0..<Self.nWins {
-                for m in 0..<Self.nMels {
-                    let v = melOut[(t * Self.nWins + w) * Self.nMels + m]
-                    fp[(t * Self.nMels + m) * Self.nWins + w] = (log(v + eps) - logEps) / -logEps
+        melOut.withUnsafeBufferPointer { lg in
+            for t in 0..<T {
+                for w in 0..<Self.nWins {
+                    for m in 0..<Self.nMels {
+                        fp[(t * Self.nMels + m) * Self.nWins + w] = (lg[(t * Self.nWins + w) * Self.nMels + m] - logEps) / -logEps
+                    }
                 }
             }
         }

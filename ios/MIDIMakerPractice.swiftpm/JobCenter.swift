@@ -365,12 +365,17 @@ final class JobCenter: ObservableObject {
 
     /// One bar for the whole song (it used to start over at each step, so 100% wasn't the end): splitting into
     /// parts is about two thirds of the work, writing down the notes the rest. Plus a rough time left.
+    /// Demucs and Transkun now run side by side: Pipeline.Steps reports their shared progress as it is.
     static func overall(_ stage: String, _ p: Double) -> Double? {
         if stage.hasPrefix("Getting the song") { return nil }
+        if isCombined(stage) { return p }
         if stage.hasPrefix("Writing") { return 0.65 + 0.33 * p }
         if stage.hasPrefix("Splitting hands") || stage.hasPrefix("Saving") { return 0.98 + 0.02 * p }
         if stage.hasPrefix("Splitting") { return 0.65 * p }
         return 0
+    }
+    static func isCombined(_ stage: String) -> Bool {
+        stage.hasPrefix("Splitting the song into parts and") || stage.hasPrefix("Finishing")
     }
     private var runStart: [UUID: (t: CFAbsoluteTime, p: Double)] = [:]
     private func deviceProgress(_ id: UUID, stage: String, progress: Double) {
@@ -383,7 +388,8 @@ final class JobCenter: ObservableObject {
         // time left from the pace since this run started (a resumed run starts part way)
         if runStart[id] == nil || all < runStart[id]!.p { runStart[id] = (now, all) }
         let s0 = runStart[id]!, done = all - s0.p, spent = now - s0.t
-        var label = (stage.hasPrefix("Writing") || stage.hasPrefix("Splitting hands") ? "Step 2 of 2: " : "Step 1 of 2: ") + stage
+        var label = Self.isCombined(stage) ? stage
+            : (stage.hasPrefix("Writing") || stage.hasPrefix("Splitting hands") ? "Step 2 of 2: " : "Step 1 of 2: ") + stage
         if done > 0.03 && spent > 10 && all < 0.99 {
             let left = spent / done * (1 - all)
             label += left < 90 ? " · about \(max(10, Int(left / 10) * 10)) s left" : " · about \(Int((left / 60).rounded())) min left"
@@ -461,7 +467,7 @@ final class JobCenter: ObservableObject {
 
     private func continuedProgress(stage: String, progress: Double) {
         if #available(iOS 26.0, *), let t = continued as? BGContinuedProcessingTask {
-            let overall = stage.hasPrefix("Writing") || stage.hasPrefix("Splitting hands") ? 0.6 + 0.4 * progress : 0.6 * progress
+            let overall = Self.overall(stage, progress) ?? progress
             t.progress.completedUnitCount = Int64(overall * 1000)
             t.updateTitle(continuedTitle, subtitle: stage)
         }
