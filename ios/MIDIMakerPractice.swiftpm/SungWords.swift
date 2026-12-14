@@ -3,27 +3,93 @@ import Foundation
 import Speech
 
 /// The words sung in a vocal track, with their times, heard on the iPad itself (Apple's on-device speech
-/// recognition, iPadOS 26). The player lines a chord sheet's lyrics up with them, so songs made on the iPad
+/// recognition: SpeechAnalyzer on iPadOS 26, SFSpeechRecognizer on-device before that). The player lines a chord sheet's lyrics up with them, so songs made on the iPad
 /// get lyrics in time without the Mac. Same shape as the Mac's /api/words: [{w, t, end}].
 ///
-/// Measured on "Untitled Hymn" (Dec 14): ~1 s for a 4-minute vocal track; line starts within ~0.5 s of the
+/// Measured on "Untitled Hymn" (Dec 14, SpeechAnalyzer): ~1 s for a 4-minute vocal track; line starts within ~0.5 s of the
 /// Mac's whisper words, and closer than whisper to where the singing actually starts.
 enum SungWords {
     static var available: Bool {
         if #available(iOS 26.0, *) { return true }
-        return false
+        return SFSpeechRecognizer(locale: Locale(identifier: "en-US"))?.supportsOnDeviceRecognition ?? false
     }
 
-    /// Words in a WAV file's bytes. Throws when recognition isn't possible here (old iPadOS, no model).
+    /// Words in a WAV file's bytes. Throws when recognition isn't possible here (no model, not allowed).
     static func words(wav: Data) async throws -> [[String: Any]] {
-        guard #available(iOS 26.0, *) else { throw Failure.unavailable }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         try wav.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        return try await recognize(url)
+        if #available(iOS 26.0, *) {
+            if let w = try? await recognize(url), !w.isEmpty { return w }
+        }
+        return try await recognizeOld(url)
     }
 
-    enum Failure: Error { case unavailable, noLanguage }
+    enum Failure: Error { case unavailable, noLanguage, notAllowed }
+
+    // ---------- before iPadOS 26: SFSpeechRecognizer, on the device, in pieces ----------
+
+    /// Pieces of about a minute (the recognizer is made for short requests), overlapping so no word is cut;
+    /// each word is kept from the piece where it is furthest from an edge.
+    private static let piece = 50.0, overlap = 5.0
+
+    private static func recognizeOld(_ url: URL) async throws -> [[String: Any]] {
+        guard let rec = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), rec.supportsOnDeviceRecognition else {
+            throw Failure.unavailable
+        }
+        let status = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
+            SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
+        }
+        guard status == .authorized else { throw Failure.notAllowed }
+        let file = try AVAudioFile(forReading: url)
+        let rate = file.processingFormat.sampleRate
+        let total = Double(file.length) / rate
+        var out: [[String: Any]] = []
+        var start = 0.0
+        while start < total {
+            let len = min(piece + overlap, total - start)
+            let keepFrom = start == 0 ? 0 : start + overlap / 2
+            let keepTo = start + piece + overlap / 2
+            let part = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+            defer { try? FileManager.default.removeItem(at: part) }
+            file.framePosition = AVAudioFramePosition(start * rate)
+            let frames = AVAudioFrameCount(len * rate)
+            guard let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { break }
+            try file.read(into: buf, frameCount: frames)
+            do {
+                let w = try AVAudioFile(forWriting: part, settings: file.processingFormat.settings)
+                try w.write(from: buf)
+            }
+            for seg in try await segments(rec, part) {
+                let t = start + seg.timestamp
+                guard t >= keepFrom, t < keepTo else { continue }
+                let word = seg.substring.trimmingCharacters(in: .whitespacesAndNewlines)
+                if word.isEmpty { continue }
+                out.append(["w": word, "t": (t * 1000).rounded() / 1000, "end": ((t + seg.duration) * 1000).rounded() / 1000])
+            }
+            start += piece
+        }
+        return out
+    }
+
+    private static func segments(_ rec: SFSpeechRecognizer, _ url: URL) async throws -> [SFTranscriptionSegment] {
+        let req = SFSpeechURLRecognitionRequest(url: url)
+        req.requiresOnDeviceRecognition = true
+        req.shouldReportPartialResults = false
+        req.taskHint = .dictation
+        return try await withCheckedThrowingContinuation { c in
+            var done = false
+            rec.recognitionTask(with: req) { result, error in
+                if done { return }
+                if let result, result.isFinal { done = true; c.resume(returning: result.bestTranscription.segments) }
+                else if let error {
+                    done = true
+                    // "no speech detected" in a piece without singing is not a failure
+                    if (error as NSError).code == 1110 { c.resume(returning: []) } else { c.resume(throwing: error) }
+                }
+            }
+        }
+    }
 
     @available(iOS 26.0, *)
     private static func recognize(_ url: URL) async throws -> [[String: Any]] {
