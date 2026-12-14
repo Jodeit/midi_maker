@@ -5,8 +5,8 @@ import UIKit
 /// Song file -> Demucs (each part, and the mix of bass + other + guitar + piano) -> Transkun -> hand split ->
 /// two-hand MIDI, all on the device.
 ///
-/// Demucs (GPU) and Transkun (CPU) run at the same time: Transkun follows Demucs through the song (MixStream),
-/// writing down the notes of each stretch as soon as it is split, so the song is ready about when the split is.
+/// Options.together runs Demucs (GPU) and Transkun (CPU) at the same time, Transkun following Demucs through the
+/// song (MixStream). It is off: on the iPad Air 4 that made both slower, not the whole faster.
 enum Pipeline {
     struct Output {
         var song: Song
@@ -19,8 +19,9 @@ enum Pipeline {
         var demucs: SplitParts.Engine
         /// Transkun builds to try in order, until one finds notes.
         var transkun: [(model: String, units: MLComputeUnits)]
-        /// Transkun alongside Demucs (false: one after the other, as before).
-        var together = true
+        /// Transkun alongside Demucs. Off: on the iPad Air 4 both networks ran ~2.5x slower side by side (they
+        /// share the chip's memory), so the total was no better than one after the other (speed test, Dec 14).
+        var together = false
         /// false: leave the made song in the work folder (the speed test).
         var saveToSongs = true
 
