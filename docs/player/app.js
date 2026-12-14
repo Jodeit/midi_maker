@@ -20,7 +20,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-6';
+export const PLAYER_VERSION = '2026.12.14-7';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -826,7 +826,7 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   mapOn = $('mapOn').checked;
   mapShow();
-  $('speedOut').textContent = $('speed').value + '%';
+  $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     fingers, nowOn, mapOn,
@@ -884,7 +884,8 @@ backing.onchange = () => {
   useVocals();
   useParts();
   useSources();
-  $('mixBtn').textContent = backing.status === 'decoding' ? 'Mix (loading…)' : 'Mix';
+  $('mixBtn').classList.toggle('busy', backing.status === 'decoding');
+  $('mixTxt').textContent = backing.status === 'decoding' ? 'Mix…' : 'Mix';
   if (backing.choice !== 'mix') backing.select('mix');
   mixerUI();
 };
@@ -1384,7 +1385,7 @@ function frame(now) {
     scoreFrame(s);
     const loopOn = !!engine.loop || engine._a != null;
     if ($('loop').classList.contains('on') !== loopOn) $('loop').classList.toggle('on', loopOn);
-    setText('loop', engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop');
+    setText('loopTxt', engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop');
     const hideWait = !(engine.waiting && engine.playing);
     if ($('waitNote').hidden !== hideWait) $('waitNote').hidden = hideWait;
     showLyrics(engine.score, engine.time);
