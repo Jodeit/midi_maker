@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.14-1"
+let appBuild = "2026.12.14-2"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -193,9 +193,29 @@ struct PlayerWebView: UIViewRepresentable {
             }
         }
 
-        /// The player sends the song's vocal track; the Mac's server hears the words (speech recognition) and the
-        /// player lines the lyrics up with them. Uses the same Mac address and key as Make MIDI's Link mode.
+        /// The player sends the song's vocal track; speech recognition hears the words and the player lines the
+        /// lyrics up with them. On iPadOS 26 the iPad hears them itself (SungWords, about a second); otherwise, or
+        /// if that fails, the Mac's server does, with the same Mac address and key as Make MIDI's Link mode.
         func sungWords(title: String, wavBase64: String) {
+            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
+            guard SungWords.available, let audio = Data(base64Encoded: wavBase64) else {
+                macWords(title: title, wavBase64: wavBase64); return
+            }
+            Task { [weak self] in
+                do {
+                    let words = try await SungWords.words(wav: audio)
+                    guard !words.isEmpty, let data = try? JSONSerialization.data(withJSONObject: ["words": words, "by": "ipad"]),
+                          let json = String(data: data, encoding: .utf8) else { throw SungWords.Failure.unavailable }
+                    await MainActor.run {
+                        _ = self?.webView?.evaluateJavaScript("window.__heardWords && window.__heardWords(\(titleJS)[0], \(json))")
+                    }
+                } catch {
+                    await MainActor.run { self?.macWords(title: title, wavBase64: wavBase64) }
+                }
+            }
+        }
+
+        func macWords(title: String, wavBase64: String) {
             let d = UserDefaults.standard
             let backend = (d.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
