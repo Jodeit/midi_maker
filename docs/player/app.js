@@ -19,7 +19,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-1';
+export const PLAYER_VERSION = '2026.12.14-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1140,7 +1140,7 @@ function alongResult(p, what) {
 let lastHitSeen = null, timingUntil = 0;
 function scoreFrame(s) {
   const mine = engine.hands.R === 'you' || engine.hands.L === 'you';
-  const on = !engine.wait && mine && !editing && (engine.playing || s.acc != null);
+  const on = !engine.wait && mine && !editing && $('coach').hidden && (engine.playing || s.acc != null); // a lesson shows its own score
   if ($('score').hidden === on) $('score').hidden = !on;
   if (!on) return;
   const p = engine.pass(engine.runFrom, Math.max(engine.runFrom, engine.time - engine.window * engine.speed));
@@ -1204,6 +1204,10 @@ function coachUI() {
     tip.append(document.createElement('br'), lab, dots);
     if (coach.last != null) tip.append(Object.assign(document.createElement('span'), { id: 'coachLast', textContent: `last pass ${coach.last}%` }));
   }
+  const mini = $('coachMini');
+  mini.textContent = coach.finished ? `${s.name}: done ✓` : `${s.name} · ${coach.step + 1}/${coach.steps.length} ${st.title}`;
+  if (!coach.finished) for (let i = 0; i < 3; i++) mini.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
+  if (coach.last != null && !coach.finished) mini.append(` ${coach.last}%`);
   $('coachNext').hidden = coach.finished || coach.step + 1 >= coach.steps.length;
   const done = loadLearned().has(s.group);
   $('coachDone').textContent = done ? 'Untick this part' : '✓ I can play this';
@@ -1215,7 +1219,18 @@ $('coachDone').onclick = () => {
   if (set.has(g)) set.delete(g); else set.add(g);
   saveLearned(set); stripUI(); coachUI();
 };
-$('coachTitle').onclick = () => $('coach').classList.toggle('mini');
+// ▾ shrinks the lesson to one small line (step, clean passes, last score) so it stays out of the falling notes;
+// tap the line (or ▴) to open it again. Remembered for next time.
+function coachMini(on) {
+  $('coach').classList.toggle('mini', on);
+  $('coachMin').textContent = on ? '▴' : '▾';
+  $('coachMin').title = on ? 'Show the lesson steps' : 'Make this smaller (the lesson keeps going)';
+  localStorage['player.coachMini'] = on ? '1' : '';
+}
+coachMini(!!localStorage['player.coachMini']);
+$('coachMin').onclick = () => coachMini(!$('coach').classList.contains('mini'));
+$('coachTitle').onclick = () => coachMini(true);
+$('coachMini').onclick = () => coachMini(false);
 
 // Before you start: key, counting, the parts and how to practise them
 function aboutUI() {
