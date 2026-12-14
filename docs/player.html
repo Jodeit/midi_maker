@@ -126,7 +126,14 @@
  body.light #now{text-shadow:0 1px 4px #fff}
  #coach{min-width:0;width:min(330px,calc(100% - 20px));padding:10px 12px 12px}
  #coach #coachTitle{cursor:pointer}
- #coach.mini ol,#coach.mini #coachTip,#coach.mini .acts{display:none}
+ #coach.mini ol,#coach.mini #coachTip,#coach.mini .acts,#coach.mini #coachSub,#coach.mini #coachTitle{display:none}
+ #coach.mini{width:auto;top:8px;padding:4px 6px 4px 12px;border-radius:999px}
+ #coach.mini .mixhead{margin:0}
+ #coachMini{display:none;cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap}
+ #coach.mini #coachMini{display:inline}
+ #coachMini i{display:inline-block;width:8px;height:8px;border-radius:50%;border:1px solid var(--accent);margin-left:3px;vertical-align:middle}
+ #coachMini i.f{background:var(--accent)}
+ #coachMin{padding:4px 9px}
  #coach ol{list-style:none;margin:6px 0 8px;padding:0;display:flex;flex-direction:column;gap:3px}
  #coach li button{width:100%;display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;text-align:left;padding:5px 8px;background:transparent}
  #coach li button:hover{background:var(--btn)}
@@ -183,7 +190,7 @@
   <div id="lyric"></div>
   <div id="now" aria-live="polite"></div>
   <div id="coach" class="pop" hidden>
-    <div class="mixhead"><b id="coachTitle"></b><button id="coachClose" type="button" title="Stop learning this part (the loop goes too)">✕</button></div>
+    <div class="mixhead"><b id="coachTitle"></b><span id="coachMini"></span><button id="coachMin" type="button" title="Make this smaller (the lesson keeps going)" aria-label="Collapse">▾</button><button id="coachClose" type="button" title="Stop learning this part (the loop goes too)">✕</button></div>
     <div id="coachSub"></div>
     <ol id="coachSteps"></ol>
     <p id="coachTip"></p>
