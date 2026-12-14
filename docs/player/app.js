@@ -19,7 +19,7 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-2';
+export const PLAYER_VERSION = '2026.12.14-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -346,7 +346,7 @@ function present(score) {
   simpLabel(score);
   piano.stopAll();
   backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
-  if (!engine) engine = new Engine(score, { play: (p, d, v) => piano.play(p, d, v), click: (down) => piano.click(down) });
+  if (!engine) engine = new Engine(score, { play: handPlay, click: (down) => piano.click(down) });
   else engine.load(score);
   applyControls();
   $('title').textContent = score.title;
@@ -794,6 +794,7 @@ function applyControls() {
   if (!engine) return;
   engine.hands.R = $('rh').value;
   engine.hands.L = $('lh').value;
+  if (!$('mixer').hidden) mixerUI();
   engine.speed = +$('speed').value / 100;
   engine.wait = $('wait').checked;
   engine.metronome = $('metro').checked;
@@ -863,44 +864,73 @@ $('optsClose').onclick = () => pop('opts', false);
 backing.onchange = () => {
   useVocals();
   useParts();
-  $('backingGrp').hidden = !backing.rows.length;
   $('mixBtn').textContent = backing.status === 'decoding' ? 'Mix (loading…)' : 'Mix';
   if (backing.choice !== 'mix') backing.select('mix');
   mixerUI();
 };
 
-// the mixer: a level, mute and solo for each separated part
+// the mixer: a level, mute and solo for each separated part, plus the app's own piano part as two channels,
+// Right hand and Left hand (which notes are which follows the hand edits, since the score already has them)
+const HAND_CH = { R: 'Right hand', L: 'Left hand' };
+const hmix = { levels: { R: 1, L: 1 }, muted: {} };
 try {
   const m = JSON.parse(localStorage['player.mix'] || '{}');
   Object.assign(backing.levels, m.levels || {});
   Object.assign(backing.muted, m.muted || {});
+  Object.assign(hmix.levels, m.hands?.levels || {});
+  Object.assign(hmix.muted, m.hands?.muted || {});
 } catch {}
-const saveMix = () => { localStorage['player.mix'] = JSON.stringify({ levels: backing.levels, muted: backing.muted }); };
+const saveMix = () => { localStorage['player.mix'] = JSON.stringify({ levels: backing.levels, muted: backing.muted, hands: hmix }); };
+/** The app playing a note of the song: through that hand's channel. */
+function handPlay(p, d, v, hand) {
+  const lvl = hmix.muted[hand] ? 0 : hmix.levels[hand] ?? 1;
+  if (lvl > 0) piano.play(p, d, v * lvl);
+}
+// every channel, backing parts and hands, as { muted, setMuted } so Solo works across all of them
+const channels = () => [
+  ...backing.rows.map((p) => ({ id: p, muted: !!backing.muted[p], set: (m) => backing.setMuted(p, m) })),
+  ...['R', 'L'].map((h) => ({ id: 'hand' + h, muted: !!hmix.muted[h], set: (m) => { hmix.muted[h] = m; } })),
+];
+function soloChannel(id) {
+  const all = channels(), me = all.find((c) => c.id === id), others = all.filter((c) => c !== me);
+  const soloed = !me.muted && others.every((c) => c.muted);
+  for (const c of others) if (c.muted === soloed) c.set(!soloed);
+  if (me.muted) me.set(false);
+  if (hmix.muted.R || hmix.muted.L) piano.stopAll(); // a hand may just have gone quiet: don't leave its notes ringing
+}
+function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note) {
+  const row = document.createElement('div');
+  row.className = 'mixrow ' + cls + (isMuted() ? ' muted' : '');
+  const name = Object.assign(document.createElement('span'), { textContent: label });
+  if (note) { name.title = note; name.append(Object.assign(document.createElement('small'), { textContent: ' (you)' })); }
+  const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + label });
+  mute.className = 'mute' + (isMuted() ? ' on' : '');
+  mute.onclick = () => { setMuted(!isMuted()); backing.unlock(); saveMix(); mixerUI(); };
+  const solo = Object.assign(document.createElement('button'), { textContent: 'S', title: 'Only ' + label });
+  solo.onclick = () => { soloChannel(id); backing.unlock(); saveMix(); mixerUI(); };
+  const lvl = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, value: Math.round(level() * 100) });
+  lvl.oninput = () => {
+    setLevel(lvl.value / 100);
+    if (isMuted() && lvl.value > 0) { setMuted(false); row.classList.remove('muted'); mute.classList.remove('on'); }
+    backing.unlock(); saveMix();
+  };
+  row.append(name, mute, solo, lvl);
+  return row;
+}
 function mixerUI() {
-  const rows = backing.rows.map((p) => {
-    const row = document.createElement('div');
-    row.className = 'mixrow' + (backing.muted[p] ? ' muted' : '');
-    const name = Object.assign(document.createElement('span'), { textContent: PARTS[p] || TRACKS[p] });
-    const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + (PARTS[p] || TRACKS[p]) });
-    mute.className = 'mute' + (backing.muted[p] ? ' on' : '');
-    mute.onclick = () => { backing.setMuted(p, !backing.muted[p]); backing.unlock(); saveMix(); mixerUI(); };
-    const solo = Object.assign(document.createElement('button'), { textContent: 'S', title: 'Only ' + (PARTS[p] || TRACKS[p]) });
-    solo.onclick = () => { backing.solo(p); backing.unlock(); saveMix(); mixerUI(); };
-    const lvl = Object.assign(document.createElement('input'), { type: 'range', min: 0, max: 100, value: Math.round((backing.levels[p] ?? 1) * 100) });
-    lvl.oninput = () => {
-      backing.setLevel(p, lvl.value / 100);
-      if (backing.muted[p] && lvl.value > 0) { backing.setMuted(p, false); row.classList.remove('muted'); mute.classList.remove('on'); }
-      backing.unlock(); saveMix();
-    };
-    row.append(name, mute, solo, lvl);
-    return row;
-  });
+  const rows = backing.rows.map((p) => mixRow(p, PARTS[p] || TRACKS[p], 'part', () => !!backing.muted[p],
+    (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v)));
+  const hands = ['R', 'L'].map((h) => mixRow('hand' + h, HAND_CH[h], 'hand' + h, () => !!hmix.muted[h],
+    (m) => { hmix.muted[h] = m; if (m) piano.stopAll(); }, () => hmix.levels[h] ?? 1, (v) => { hmix.levels[h] = v; },
+    engine && engine.hands[h] === 'you' ? 'You play this hand, so the app doesn\'t' : ''));
+  $('mixSong').hidden = !backing.rows.length;
   $('mixRows').replaceChildren(...rows);
+  $('mixHands').replaceChildren(...hands);
 }
 $('mixBtn').onclick = () => { pop('mixer', $('mixer').hidden); backing.unlock(); mixerUI(); };
 $('mixClose').onclick = () => pop('mixer', false);
 $('mixReset').onclick = () => {
-  backing.reset(); saveMix(); mixerUI();
+  backing.reset(); hmix.levels = { R: 1, L: 1 }; hmix.muted = {}; saveMix(); mixerUI();
 };
 
 async function togglePlay() {
