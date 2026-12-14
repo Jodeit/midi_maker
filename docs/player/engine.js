@@ -13,6 +13,7 @@ export class Engine {
     this.window = 0.18;        // seconds (wall clock) a press may be early or late
     this.grace = 0.2;          // wait mode: seconds (wall clock) the song keeps going past a note before it stops for it,
                                // so a press that's just a little late doesn't pause (and stutter) the song
+    this.early = 0.6;          // wait mode: seconds (wall clock) a key of your next chord may come early
     this.loop = null;          // { a, b } in song seconds
     this.onLoop = null;        // ({ total, hit, miss, wrong }) -> called each time the loop goes round
     this.onEnd = null;         // ({ total, hit, miss, wrong }) -> called when the song plays to its end
@@ -121,11 +122,20 @@ export class Engine {
   /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
   press(p) {
     const win = this.window * this.speed + (this.wait ? this.grace * this.speed : 0) + (this.waiting ? 0.05 : 0);
+    // Wait for me never gives up on a late note (the song stops for it), so be as easy on an early one:
+    // a key of your next chord counts up to `early` seconds (wall clock) before it's due
+    let ahead = win;
+    if (this.wait) {
+      const next = this.score.notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win);
+      if (next) ahead = Math.max(win, Math.min(next.t + 0.03 - this.time, this.early * this.speed));
+    }
     let best = null;
     for (const n of this.score.notes) {
-      if (n.t > this.time + win) break;
+      if (n.t > this.time + ahead) break;
       if (n.p !== p || !this.mine(n) || n.hit || n.miss || n.t < this.time - win) continue;
-      if (!best || Math.abs(n.t - this.time) < Math.abs(best.t - this.time)) best = n;
+      // waiting: the oldest note of that key first (a late press is for the note the song stopped on,
+      // not a repeat of it just after); otherwise the nearest
+      if (!best || (this.wait ? n.t < best.t : Math.abs(n.t - this.time) < Math.abs(best.t - this.time))) best = n;
     }
     if (best) {
       best.hit = true;

@@ -69,6 +69,23 @@ e6.hands = { R: 'you', L: 'auto' }; e6.countIn = false; e6.seek(0); e6.playing =
 for (let i = 0; i < 40; i++) e6.tick(0.016);
 assert.equal(e6.waiting, true); assert.equal(e6.waitAt, 0);
 e6.press(60); e6.tick(0.016); assert.equal(e6.waitAt, null);
+// wait mode: a key of your next chord counts well before it's due (the song waits for late ones too),
+// but not a later chord's while an earlier one is still unplayed
+const e8 = new Engine(sc, { play() {} });
+e8.hands = { R: 'you', L: 'auto' }; e8.countIn = false; e8.seek(0); e8.playing = true;
+e8.tick(0.016); assert.equal(e8.press(60), 'hit');
+while (e8.time < 0.5) e8.tick(0.016);
+assert.equal(e8.press(62), 'hit', 'half a second early'); assert.ok(e8.lastHit.off < -0.4);
+const e9 = new Engine(sc, { play() {} });
+e9.hands = { R: 'you', L: 'auto' }; e9.countIn = false; e9.seek(0.5); e9.time = 0.2; e9.playing = true;
+assert.equal(e9.press(62), 'miss', 'too early: 0.8 s'); e9.seek(0); e9.tick(0.016);
+assert.equal(e9.press(62), 'miss', 'the t=0 chord comes first');
+// wait mode: a late press is for the note the song stopped on, not the same key repeated just after
+const rep = buildScore([{ name: 'Right', notes: [{ t: 0, d: .2, p: 60, v: 1 }, { t: 0.35, d: .2, p: 60, v: 1 }] }]);
+const e10 = new Engine(rep, { play() {} });
+e10.countIn = false; e10.seek(0); e10.playing = true;
+for (let i = 0; i < 60; i++) e10.tick(0.016);
+assert.equal(e10.waitAt, 0); assert.equal(e10.press(60), 'hit'); assert.equal(rep.notes[0].hit, true);
 // play along: streaks, misses end them, onEnd reports the run
 const e7 = new Engine(sc, { play() {} });
 let end = null; e7.onEnd = (p) => { end = p; };
