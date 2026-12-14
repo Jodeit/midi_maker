@@ -83,8 +83,12 @@
  #mixer .mixrow button.on{background:var(--coral);color:#fff;border-color:var(--coral)}
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
- #mixer #mixHands{border-bottom:1px solid var(--line);padding-bottom:5px;margin-bottom:5px}
- #mixer #mixHands:has(+#mixSong[hidden]){border-bottom:0}
+ #mixer #mixCols{display:flex;flex-wrap:wrap;gap:4px 22px}
+ #mixer #mixCols>div{flex:1 1 250px;min-width:250px}
+ #mixer #mixSong[hidden]{display:none}
+ #mixer #mixHands .mixrow{grid-template-columns:7.6em 2em 2em 1fr}
+ #mixer .mixsec{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin:4px 0 2px}
+ @media (min-width:700px){#mixer:has(#mixSong:not([hidden])){width:560px}}
  #mixer .mixrow.handR>span{color:var(--accent)}
  #mixer .mixrow.handL>span{color:var(--coral)}
  #mixer .mixrow>span{white-space:nowrap}
@@ -210,10 +214,12 @@
   </div>
   <div id="mixer" class="pop" hidden>
     <div class="mixhead"><b>Mix</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
-    <div id="mixHands"></div>
-    <div id="mixSong">
-      <div class="mixrow master"><span>Song</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole recording"></div>
-      <div id="mixRows"></div>
+    <div id="mixCols">
+      <div><div class="mixsec">Piano part (the app)</div><div id="mixHands"></div></div>
+      <div id="mixSong"><div class="mixsec">Recording</div>
+        <div class="mixrow master"><span>Whole song</span><input id="backVol" type="range" min="0" max="100" value="80" title="The whole recording"></div>
+        <div id="mixRows"></div>
+      </div>
     </div>
   </div>
   <div id="opts" class="pop" hidden>
