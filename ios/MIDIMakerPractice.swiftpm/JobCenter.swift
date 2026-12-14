@@ -727,7 +727,9 @@ struct JobsSection: View {
                     .padding(.vertical, 2)
                 }
             } header: { Text("Making now") } footer: {
-                Text("Keep practising or start more songs while these are made. Songs from your Mac carry on even if you close the app; you get a notice when one is ready. Songs made on this iPad pause if you leave the app and carry on when you come back.")
+                Text(MacLink.on
+                     ? "Keep practising or start more songs while these are made. Songs from your Mac carry on even if you close the app; you get a notice when one is ready. Songs made on this iPad pause if you leave the app and carry on when you come back."
+                     : "Keep practising or start more songs while these are made. They pause if you leave the app and carry on when you come back.")
             }
         }
     }

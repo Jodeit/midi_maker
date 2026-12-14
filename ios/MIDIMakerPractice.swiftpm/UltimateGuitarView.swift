@@ -303,7 +303,7 @@ struct UGLibraryView: View {
                     ForEach(shown) { t in tabRow(t) }
                 } header: { Text(q.isEmpty ? "My Tabs (\(tabs.count))" : "In My Tabs") } footer: {
                     if q.isEmpty {
-                        Text("Tap a tab to make it a song: the app reads its chords and lyrics, and your Mac makes the song from its recording. Songs you've made have a check and open straight away. Touch and hold a tab for more.")
+                        Text("Tap a tab to make it a song: the app reads its chords and lyrics, and makes the song from its recording. Songs you've made have a check and open straight away. Touch and hold a tab for more.")
                     }
                 }
             } else if q.isEmpty {

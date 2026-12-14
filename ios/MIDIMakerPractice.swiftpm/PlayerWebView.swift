@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.14-2"
+let appBuild = "2026.12.14-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -235,7 +235,7 @@ struct PlayerWebView: UIViewRepresentable {
         /// `failed`, if given, runs instead of reporting that the Mac couldn't be reached.
         func macWords(title: String, wavBase64: String, failed: (() -> Void)? = nil) {
             let d = UserDefaults.standard
-            let backend = (d.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces)
+            let backend = (MacLink.on ? d.string(forKey: "backend") ?? "" : "").trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
             let key = d.string(forKey: "backendKey") ?? ""
             let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"

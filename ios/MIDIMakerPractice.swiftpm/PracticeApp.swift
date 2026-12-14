@@ -140,6 +140,7 @@ struct SettingsView: View {
     var onSpike: () -> Void
     var onReload: () -> Void
     @State private var draft = ""
+    @AppStorage(MacLink.key) private var useMac = false
 
     var body: some View {
         NavigationStack {
@@ -167,6 +168,9 @@ struct SettingsView: View {
                         }
                         Button("Reset player address") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
                         Button("Test on-device stem split", action: onSpike)
+                        Toggle("Use my Mac to make songs", isOn: $useMac)
+                        Text("Off: everything is made on this iPad. On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running).")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -174,4 +178,11 @@ struct SettingsView: View {
             .onAppear { draft = playerURL }
         }
     }
+}
+
+/// Keys is iPad-only for now (Dec 2026): the Mac server options are hidden unless "Use my Mac to make songs" is on
+/// under Settings > Advanced. The Mac code is all still here; this one switch brings it back.
+enum MacLink {
+    static let key = "useMac"
+    static var on: Bool { UserDefaults.standard.bool(forKey: key) }
 }
