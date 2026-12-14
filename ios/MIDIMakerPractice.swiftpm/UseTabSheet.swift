@@ -39,7 +39,10 @@ struct UseTabSheet: View {
     var onUseTab: (String) -> Void
     var onOpenSong: (Song) -> Void
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("backend") private var backend = ""
+    @AppStorage("backend") private var savedBackend = ""
+    @AppStorage(MacLink.key) private var useMac = false
+    /// The Mac's address, or "" while Keys is iPad-only (see MacLink).
+    private var backend: String { useMac ? savedBackend : "" }
     @AppStorage("backendKey") private var backendKey = ""
     @State private var video = ""
     @State private var pasted = ""

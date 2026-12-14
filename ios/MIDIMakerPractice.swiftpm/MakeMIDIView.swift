@@ -11,7 +11,10 @@ struct MakeMIDIView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("fastModels") private var fastModels = false
     @AppStorage("source") private var source = "file"
-    @AppStorage("backend") private var backend = ""
+    @AppStorage("backend") private var savedBackend = ""
+    @AppStorage(MacLink.key) private var useMac = false
+    /// The Mac's address, or "" while Keys is iPad-only (see MacLink).
+    private var backend: String { useMac ? savedBackend : "" }
     @AppStorage("backendKey") private var backendKey = ""
     @State private var link = ""
     @State private var song: URL?
@@ -131,13 +134,13 @@ struct MakeMIDIView: View {
                     }
                     .foregroundStyle(.primary)
                 } header: { Text("Ultimate Guitar") } footer: {
-                    Text("Search Ultimate Guitar or pick from your saved tabs, tap one, then tap Make this song. Your Mac makes the song with the tab's chords and lyrics lined up. Part in the player switches between Chords, Chords + fills and Full song.")
+                    Text("Search Ultimate Guitar or pick from your saved tabs, tap one, then tap Make this song. The song is made with the tab's chords and lyrics lined up. Part in the player switches between Chords, Chords + fills and Full song.")
                 }
                 Section("Make a new one") {
                     Picker("From", selection: $source) {
                         Text("Song file").tag("file")
                         Text("YouTube").tag("ipad")
-                        Text("YouTube via Mac").tag("link")
+                        if useMac { Text("YouTube via Mac").tag("link") }
                     }
                     .pickerStyle(.segmented)
                 }
@@ -173,7 +176,7 @@ struct MakeMIDIView: View {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
                         }
                     } footer: {
-                        Text("No Mac needed: the song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here.")
+                        Text("The song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here.")
                     }
                     Section {
                         DisclosureGroup("Backup way, if YouTube stops working: a-Shell") {
@@ -197,7 +200,7 @@ struct MakeMIDIView: View {
                             .padding(.vertical, 4)
                         }
                     }
-                } else {
+                } else if source == "link" {
                     Section {
                         if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                         HStack {
@@ -262,7 +265,7 @@ struct MakeMIDIView: View {
                         }
                         DisclosureGroup("Connection details") {
                             Button("Paste setup link") { pasteSetupLink() }.buttonStyle(.borderless)
-                            TextField("Backend address", text: $backend)
+                            TextField("Backend address", text: $savedBackend)
                                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                             TextField("Access key", text: $backendKey)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -288,7 +291,10 @@ struct MakeMIDIView: View {
                     }
                 }
             }
-            .onAppear { library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs() }
+            .onAppear {
+                if source == "link" && !useMac { source = "ipad" }
+                library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
+            }
             // a song that just got made shows up in the list
             .onChange(of: center.justFinished?.id) { library = SongLibrary.all() }
             .navigationDestination(isPresented: $showTabs) {
@@ -343,7 +349,7 @@ struct MakeMIDIView: View {
             error = "Copy the setup link from ./mac-service.sh link first."; return
         }
         let items = comps.queryItems ?? []
-        if let b = items.first(where: { $0.name == "backend" })?.value { backend = b }
+        if let b = items.first(where: { $0.name == "backend" })?.value { savedBackend = b }
         if let k = items.first(where: { $0.name == "key" })?.value { backendKey = k }
         if items.contains(where: { $0.name == "backend" }) { error = nil } else { error = "That isn't the setup link from your Mac." }
     }
