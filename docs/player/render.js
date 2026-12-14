@@ -49,7 +49,7 @@ export function layout(lo, hi, width) {
  * view = { score, time, lookahead, lay, keyH, hands, pressed: Map(p -> 'hit'|'miss'|'free'),
  *          active: Map(p -> hand), loop, labels, fingers, waiting,
  *          waitAt: time of the chord the song is waiting for (or null), pulse: 0..1 (animates the wait glow),
- *          sel: key ('p@t') of the note selected in Edit mode }
+ *          sel: key ('p@t') of the note selected in Edit mode, selChord: start time of the chord selected there }
  */
 export function draw(g, W, H, v) {
   const { lay, keyH } = v;
@@ -187,11 +187,21 @@ export function draw(g, W, H, v) {
       if (c.t + c.d < v.time - 0.05) continue;
       if (c.t > v.time + v.lookahead) break;
       const y = Math.min(rollH - 4, yOf(c.t));
-      if (y < 18 || prevY - y < 18) continue;
+      const sel = v.selChord != null && Math.abs(c.t - v.selChord) < 0.01;
+      if (y < 18 || (prevY - y < 18 && !sel)) continue;
       prevY = y;
-      const w = g.measureText(c.name).width + 12;
+      // the chord as the tab writes it; with a capo the piano plays it higher, so that name follows, smaller
+      const label = c.label || c.name, sound = c.label && c.label !== c.name ? c.name : '';
+      g.font = '700 15px system-ui, sans-serif';
+      const lw = g.measureText(label).width;
+      g.font = '600 11px system-ui, sans-serif';
+      const sw = sound ? g.measureText('(' + sound + ')').width + 5 : 0;
+      const w = lw + sw + 12;
       g.fillStyle = T.bg; g.globalAlpha = 0.85; g.fillRect(W - w - 4, y - 18, w, 17); g.globalAlpha = 1;
-      g.fillStyle = T.chord || T.num; g.fillText(c.name, W - 10, y - 5);
+      if (sel || c.edited) { g.strokeStyle = sel ? '#ffc94d' : T.chord || T.num; g.lineWidth = sel ? 2 : 1; g.strokeRect(W - w - 4, y - 18, w, 17); }
+      g.font = '700 15px system-ui, sans-serif';
+      g.fillStyle = T.chord || T.num; g.fillText(label, W - 10 - sw, y - 5); // e.g. "C (C#)": tab's C, sounds C#
+      if (sound) { g.font = '600 11px system-ui, sans-serif'; g.globalAlpha = 0.7; g.fillText('(' + sound + ')', W - 10, y - 5); g.globalAlpha = 1; }
     }
     g.textAlign = 'left';
   }

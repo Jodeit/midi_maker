@@ -2,7 +2,7 @@
 // song plays chords, broken chords only where the song picks out chord tones.
 import assert from 'node:assert/strict';
 import { analyzeGroove, onsetEnvelope } from '../docs/player/comp.js';
-import { arrangeTimed } from '../docs/player/import-chords.js';
+import { arrangeTimed, arrange, parseSheet, transposeName } from '../docs/player/import-chords.js';
 
 // 4/4 at 120 bpm, 16 bars; bar k starts at 2k s
 const beats = []; for (let i = 0; i < 64; i++) beats.push({ t: i * 0.5, down: i % 4 === 0 });
@@ -43,4 +43,11 @@ for (const t of [0.5, 1.0, 1.5]) for (let i = 0; i < 200; i++) x[Math.round(t * 
 const e = onsetEnvelope(x, rate);
 const peak = (t) => Math.max(...e.env.slice(Math.round(t / e.hop) - 3, Math.round(t / e.hop) + 3));
 assert.ok(peak(1.0) > 0.5 && peak(0.75) < 0.1, 'onset at the click, quiet between');
+// chord names: the tab's own (label) next to what the piano plays with the capo (name)
+assert.equal(transposeName('C/E', 2), 'D/F#');
+assert.equal(transposeName('Am7', 0), 'Am7');
+const capo = arrange(parseSheet('Capo: 2\nG  D  Em  C\nla la la'), {});
+assert.deepEqual(capo.chords.map((c) => c.label + '/' + c.name), ['G/A', 'D/E', 'Em/F#m', 'C/D']);
+const lab = arrangeTimed([{ name: 'G', t: 0, d: 2 }], { capo: 2, useCapo: true });
+assert.equal(lab.chords[0].label, 'G'); assert.equal(lab.chords[0].name, 'A');
 console.log('player-comp ok');
