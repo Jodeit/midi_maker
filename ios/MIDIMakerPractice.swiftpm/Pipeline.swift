@@ -26,14 +26,19 @@ enum Pipeline {
         var saveToSongs = true
 
         static func standard(fast: Bool) -> Options {
+            // Transkun fp16 on the GPU (fp32 on the GPU trips an MPSGraph assertion), fp32 on the CPU if that fails
+            // or finds nothing.
+            let gpuThenCPU: [(model: String, units: MLComputeUnits)] = [("Transkun_fp16", .cpuAndGPU), ("Transkun_fp32", .cpuOnly)]
             if fast {
                 // fp16 on the Neural Engine came back with no notes on Tom's iPad Air 4 (A14): after that happens
-                // once, this iPad goes straight to fp32 on the CPU.
+                // once, this iPad skips it.
                 let skip = UserDefaults.standard.bool(forKey: fp16EmptyKey)
-                return Options(demucs: .fast, transkun: (skip ? [] : [("Transkun_fp16", .all)]) + [("Transkun_fp32", .cpuOnly)])
+                return Options(demucs: .fast, transkun: (skip ? [] : [("Transkun_fp16", .all)]) + gpuThenCPU)
             }
-            // Transkun: fp32 on the CPU. fp32 on the GPU trips an MPSGraph assertion.
-            return Options(demucs: .full, transkun: [("Transkun_fp32", .cpuOnly)])
+            // fp16 on the GPU for both: on the iPad Air 4 the Nocturne took 148 s instead of 212 s with fp32
+            // (Demucs GPU, Transkun CPU), peak memory 1.7 GB instead of 2.2 GB, and 1409 of 1409 notes the same
+            // (onsets within 7 ms, velocities within 3) plus one extra (speed test, Dec 14).
+            return Options(demucs: .full, transkun: gpuThenCPU)
         }
     }
     static let fp16EmptyKey = "transkunFP16Empty"
@@ -170,7 +175,7 @@ enum Pipeline {
                     return Transcribed(notes: notes, timing: timing, model: engine.model, units: engine.units,
                                        seconds: CFAbsoluteTimeGetCurrent() - t)
                 }
-                if engine.model.hasSuffix("fp16") { UserDefaults.standard.set(true, forKey: fp16EmptyKey) }
+                if engine.model.hasSuffix("fp16") && engine.units == .all { UserDefaults.standard.set(true, forKey: fp16EmptyKey) }
             } catch {
                 if error is CancellationError || last { throw error }
                 // a build that fails here: try the next one

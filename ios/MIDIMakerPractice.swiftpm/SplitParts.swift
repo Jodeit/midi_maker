@@ -19,11 +19,13 @@ enum SplitParts {
 
     /// Which Core ML build of htdemucs_6s, and where it runs.
     struct Engine {
-        var model = "HTDemucs6s_fp32"
+        var model = "HTDemucs6s_fp32"   // the default is fp32 on the GPU; songs use `full`
         var units: MLComputeUnits = .cpuAndGPU
         /// Core ML's allowLowPrecisionAccumulationOnGPU (fp16 sums on the GPU).
         var lowPrecisionGPU = false
-        static let full = Engine()
+        /// fp16 on the GPU: about 1.5x faster than fp32 on the iPad Air 4, and the notes made from it match.
+        static let full = Engine(model: "HTDemucs6s_fp16", units: .cpuAndGPU)
+        static let fp32 = Engine()
         static let fast = Engine(model: "HTDemucs6s_fp16", units: .all)
     }
 
