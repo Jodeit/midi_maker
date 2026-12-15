@@ -8,7 +8,10 @@ struct MakeMIDIView: View {
     var onOpen: (Song) -> Void
     /// A tab picked in the Ultimate Guitar browser: its page data, for the player's Chords dialog.
     var onUseTab: (String) -> Void = { _ in }
-    @Environment(\.dismiss) private var dismiss
+    /// Shown in the app's Songs drawer: closes it (else this is a sheet and closes itself).
+    var onClose: (() -> Void)? = nil
+    @Environment(\.dismiss) private var envDismiss
+    private func dismiss() { if let onClose { onClose() } else { envDismiss() } }
     @AppStorage("fastModels") private var fastModels = false
     @AppStorage("source") private var source = "file"
     @AppStorage("backend") private var savedBackend = ""
@@ -114,7 +117,7 @@ struct MakeMIDIView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            Form { Group {
                 JobsSection()
                 if !library.isEmpty {
                     // each song opens with its backing tracks (vocals, band, song) when it has them
@@ -339,7 +342,8 @@ struct MakeMIDIView: View {
                         }
                     }
                 }
-            }
+            }.keysRows() }
+            .keysFormStyle()
             .onAppear {
                 if source == "link" && !useMac { source = "ipad" }
                 library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
@@ -357,6 +361,8 @@ struct MakeMIDIView: View {
                 library = SongLibrary.all()
             }
             .navigationTitle("Songs")
+            // in the drawer its own header has the title and the close button
+            .toolbar(onClose == nil ? .automatic : .hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Label("Player", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon)

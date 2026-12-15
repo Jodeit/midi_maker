@@ -26,12 +26,12 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-26';
+export const PLAYER_VERSION = '2026.12.15-27';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
-let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
+let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
 let fingers = false, nowOn = true, mapOn = true, keyDots = true;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
 let sheetView = false, bothView = false, sheetEng = null, sheetHits = [];
@@ -1105,6 +1105,8 @@ function applyControls() {
   engine.countIn = $('count').checked;
   theme = $('theme').checked ? 'light' : 'dark';
   document.body.classList.toggle('light', theme === 'light');
+  // the app's own Songs drawer follows the player's Light setting
+  if (window.__nativeMIDI && postedTheme !== theme) { postedTheme = theme; window.webkit?.messageHandlers?.midi?.postMessage({ type: 'theme', light: theme === 'light' }); }
   lookahead = +$('zoom').value;
   labels = $('labels').checked;
   fingers = $('fingers').checked;
@@ -1572,6 +1574,13 @@ if (window.__nativeMIDI) {
   $('appSec').hidden = false;
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
+  // the Songs button: the app opens its Songs drawer with its close button right over this one
+  $('songsBtn').hidden = false;
+  $('songsBtn').onclick = () => {
+    pop('opts', false);
+    const r = $('songsBtn').getBoundingClientRect();
+    window.webkit?.messageHandlers?.midi?.postMessage({ type: 'songs', rect: [r.left, r.top, r.width, r.height] });
+  };
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
