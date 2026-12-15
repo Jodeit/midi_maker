@@ -119,27 +119,31 @@ export class Engine {
     }
   }
 
-  /** A key went down on the player's keyboard. Returns 'hit' or 'miss'. */
-  press(p) {
+  /**
+   * A key went down on the player's keyboard. Returns 'hit' or 'miss'. ago: wall-clock seconds since the key really
+   * went down, for presses that arrive late (a piano heard through the mic is recognised about 0.1 s after).
+   */
+  press(p, ago = 0) {
+    const now = this.waiting ? this.time : this.time - Math.max(0, ago) * this.speed; // (a held clock stood still)
     const win = this.window * this.speed + (this.wait ? this.grace * this.speed : 0) + (this.waiting ? 0.05 : 0);
     // Wait for me never gives up on a late note (the song stops for it), so be as easy on an early one:
     // a key of your next chord counts up to `early` seconds (wall clock) before it's due
     let ahead = win;
     if (this.wait) {
-      const next = this.score.notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win);
-      if (next) ahead = Math.max(win, Math.min(next.t + 0.03 - this.time, this.early * this.speed));
+      const next = this.score.notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= now - win);
+      if (next) ahead = Math.max(win, Math.min(next.t + 0.03 - now, this.early * this.speed));
     }
     let best = null;
     for (const n of this.score.notes) {
-      if (n.t > this.time + ahead) break;
-      if (n.p !== p || !this.mine(n) || n.hit || n.miss || n.t < this.time - win) continue;
+      if (n.t > now + ahead) break;
+      if (n.p !== p || !this.mine(n) || n.hit || n.miss || n.t < now - win) continue;
       // waiting: the oldest note of that key first (a late press is for the note the song stopped on,
       // not a repeat of it just after); otherwise the nearest
-      if (!best || (this.wait ? n.t < best.t : Math.abs(n.t - this.time) < Math.abs(best.t - this.time))) best = n;
+      if (!best || (this.wait ? n.t < best.t : Math.abs(n.t - now) < Math.abs(best.t - now))) best = n;
     }
     if (best) {
       best.hit = true;
-      best.off = this.time - best.t; // how early (<0) or late (>0) you were, in song seconds
+      best.off = now - best.t; // how early (<0) or late (>0) you were, in song seconds
       this.lastHit = best;
       this.best = Math.max(this.best, ++this.streak);
       return 'hit';

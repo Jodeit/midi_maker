@@ -11,6 +11,7 @@ import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
+import { Mic } from './mic.js';
 import { layout, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
 import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
@@ -26,7 +27,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-31';
+export const PLAYER_VERSION = '2026.12.15-32';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1578,13 +1579,79 @@ const QWERTY = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 
 let octave = 60;
 
 // ---------- playing keys (MIDI keyboard, touch, mouse, computer keys) ----------
-function keyDown(p, vel, fromKeyboard = false) {
-  piano.down(p, vel, fromKeyboard);
-  const r = engine ? engine.press(p) : 'free';
+// fromKeyboard: true for a MIDI keyboard, 'mic' for an acoustic piano heard through the mic (it sounds by itself,
+// and is heard `ago` seconds after the key went down)
+function keyDown(p, vel, fromKeyboard = false, ago = 0) {
+  if (fromKeyboard !== 'mic') piano.down(p, vel, fromKeyboard);
+  const r = engine ? engine.press(p, ago) : 'free';
   if (drill && engine.score.drill) drill.score.press(r);
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
 }
 function keyUp(p) { piano.up(p); pressed.delete(p); }
+
+// ---------- Listen with mic: an acoustic piano heard through the iPad's microphone ----------
+// The notes it hears count like a MIDI keyboard's: Wait for me, scoring, the reading drill.
+const micHeld = new Set();
+const mic = new Mic({
+  onDown: (p, vel, info) => {
+    if (micHeld.has(p)) { micHeld.delete(p); keyUp(p); }
+    micHeld.add(p);
+    keyDown(p, vel, 'mic', info.ago);
+    micSeen(p);
+  },
+  onUp: (p) => { if (micHeld.delete(p)) keyUp(p); },
+  // the keys the song wants from you now: the chord it waits for or is about to reach (these are easier to hear)
+  expected: () => {
+    if (!engine || !(engine.hands.R === 'you' || engine.hands.L === 'you')) return null;
+    const notes = engine.score.notes, t = engine.time, sp = engine.speed;
+    const set = new Set();
+    let next = null;
+    for (const n of notes) {
+      if (n.t > t + 1.5 * sp) break;
+      if (!engine.mine(n) || n.hit || n.miss || n.t < t - 0.4 * sp) continue;
+      if (!next) next = n;
+      if (n.t - next.t < 0.05 || Math.abs(n.t - t) < 0.3 * sp) set.add(n.p);
+    }
+    return set;
+  },
+  // the iPad's own notes (the other hand, the metronome) coming out of its speaker aren't you playing
+  ignore: (p, expected) => { const s = piano.soundedNear(p); return s === 'same' || (s === 'overtone' && !expected); },
+});
+function micSeen(p) {
+  const el = $('micState');
+  if (el) el.textContent = '🎤 Heard ' + noteName(p);
+}
+function micUI() {
+  $('micOn').checked = mic.on;
+  $('micOpts').hidden = !mic.on;
+  if (!mic.on) $('micState').textContent = mic.supported ? 'Play an acoustic piano and Keys hears which keys you press' : 'No microphone in this browser';
+  else if (!$('micState').textContent.startsWith('🎤')) $('micState').textContent = '🎤 Listening… play a key';
+}
+async function micStart() {
+  try {
+    await mic.start({ cancelEcho: $('micEcho').checked });
+    localStorage['player.mic'] = '1';
+    $('micState').textContent = '🎤 Listening… play a key';
+  } catch (e) {
+    localStorage['player.mic'] = '';
+    $('micState').textContent = 'The microphone is off: ' + (e.name === 'NotAllowedError' ? 'allow Keys to use it in Settings > Privacy > Microphone' : e.message);
+  }
+  micUI();
+}
+mic.onEnded = () => { micUI(); say('The microphone stopped (another app may be using it)', 1); };
+$('micOn').onchange = () => { if ($('micOn').checked) micStart(); else { mic.stop(); micHeld.clear(); localStorage['player.mic'] = ''; micUI(); } };
+$('micEcho').checked = localStorage['player.micEcho'] !== '0';
+$('micEcho').onchange = () => { localStorage['player.micEcho'] = $('micEcho').checked ? '1' : '0'; if (mic.on) { mic.stop(); micStart(); } };
+// an older iPad app can't use the mic (it has no permission to ask for it): no switch there until it's updated
+const micAllowed = mic.supported && (!window.__nativeMIDI || window.__appCanMic);
+$('micOn').closest('label').hidden = $('micBox').hidden = !micAllowed;
+micUI();
+if (localStorage['player.mic'] === '1' && micAllowed) micStart();
+// the input level, as a bar under the switch
+(function micMeter() {
+  if (mic.on) $('micLevel').style.width = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
+  requestAnimationFrame(micMeter);
+})();
 
 // a keyboard that echoes what it's sent (MIDI thru) would look like you playing the song's notes: skip those
 const echoed = new Set();
@@ -1642,7 +1709,7 @@ if (window.__nativeMIDI) {
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-15c';
+  const NEWS = '2026-12-15d';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
@@ -2218,6 +2285,6 @@ loadFromQuery();
 requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
-window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show, loopEdges,
+window.__player = { get engine() { return engine; }, get backing() { return backing; }, get mic() { return mic; }, openFile, show, loopEdges,
   setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
   press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)

@@ -31,6 +31,7 @@ export class Piano {
     this.sounding = new Map(); // pitch -> { gen, timer } for notes sent to the keyboard
     this.sentAt = new Map();   // pitch -> performance.now() of the last note-on sent (to spot a keyboard echoing it back)
     this.gen = 0;
+    this.sounded = new Map();  // pitch -> performance.now() the iPad last started it (so the mic can ignore the iPad)
     this.tick = new Tone.Synth({
       oscillator: { type: 'square' }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 }, volume: -14,
     }).toDestination();
@@ -70,7 +71,13 @@ export class Piano {
   }
   /** The audio clock right now (no look-ahead). */
   now() { return this.Tone.immediate ? this.Tone.immediate() : this.Tone.now(); }
-  click(down) { try { this.tick.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.now()); } catch {} }
+  click(down) { this.sounded.set(down ? 84 : 79, performance.now()); try { this.tick.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.now()); } catch {} }
+  /** True when the iPad's speaker started key p (or a note whose overtone p could be) in the last `ms`. */
+  soundedNear(p, ms = 400) {
+    const now = performance.now();
+    for (const q of [p, p - 12, p - 19, p - 24]) { const t = this.sounded.get(q); if (t != null && now - t < ms) return q === p ? 'same' : 'overtone'; }
+    return null;
+  }
   async start() { await this.Tone.start(); }
   get voice() { return this.ready ? this.sampler : this.synth; }
   get toKeyboard() { return !!this.port && this.route !== 'ipad'; }
@@ -81,6 +88,7 @@ export class Piano {
     if (this.sounding.has(p)) this.noteOff(p); // same key again before it ended: restart it
     this.send([0x90, p, v]);
     this.sentAt.set(p, performance.now());
+    this.sounded.set(p, performance.now()); // the keyboard's speaker plays it: the mic hears that too
     const entry = { gen: ++this.gen, timer: 0 };
     this.sounding.set(p, entry);
     return entry;
@@ -96,6 +104,7 @@ export class Piano {
   isEcho(p) { const t = this.sentAt.get(p); return t != null && performance.now() - t < 60; }
   /** Play a note for a fixed time (computer-played notes). */
   play(p, dur, vel = 0.7) {
+    if (this.onIpad) this.sounded.set(p, performance.now());
     if (this.onIpad) try { this.voice.triggerAttackRelease(freq(p), Math.max(0.05, dur), this.now(), vel); } catch {}
     if (this.toKeyboard) {
       const e = this.noteOn(p, vel);
@@ -106,6 +115,7 @@ export class Piano {
    *  when the song plays there too, so the iPad stays quiet and nothing is sent back. */
   down(p, vel = 0.7, fromKeyboard = false) {
     const ipad = fromKeyboard ? !this.toKeyboard : this.onIpad;
+    if (ipad) this.sounded.set(p, performance.now());
     if (ipad) try {
       this.sustained.delete(p); // struck again under the pedal: this key-down's release takes care of it
       this.voice.triggerAttack(freq(p), this.now(), vel); this.held.set(p, this.voice);

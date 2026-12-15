@@ -191,6 +191,7 @@
  #notesRow select,#notesRow button{margin-left:0}
  #simpOut{color:var(--dim)}
  #opts button.wide{width:100%;margin:8px 0}
+ #micBox{margin:0 0 8px} #micMeter{height:4px;border-radius:2px;background:rgba(127,127,127,.25);overflow:hidden;margin:4px 0} #micLevel{display:block;height:100%;width:0;background:#2ee6c5;transition:width .08s} #micBox small,.micTip{display:block;opacity:.75;font-size:12px;line-height:1.35} #micOpts{margin:0 0 6px} #micOpts label{font-size:14px;color:var(--text);display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0}
  #opts .acts{padding:8px 0}
  #opts .acts.left{justify-content:flex-start}
  #opts details{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);padding:10px 0 4px}
@@ -365,6 +366,7 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Acoustic piano</b>: ⚙︎ &gt; Keyboard &gt; <b>Listen with mic</b> lets Keys hear a real piano through the iPad's microphone, for Wait for me and your score. Single notes work best.</li>
       <li><b>Drag your loop</b>: once a loop is on, drag its <b>Start</b> and <b>End</b> tabs on the notes, or the purple tabs on the seek bar, to make it longer or shorter. They snap to the beat.</li>
       <li><b>Learning path</b>: ⚙︎ &gt; Learning path takes you from middle C through every key, one sharp or flat at a time: its scale with the right fingering, its main chords, then reading in it. <b>ⓘ Song</b> links to the steps for the song's key.</li>
       <li><b>Key's notes on the keyboard</b>: a dot on each key of the song's scale, so you can see which black keys it uses. Note names now show the flat or sharp (A♭, not A).</li>
@@ -479,6 +481,12 @@
       <button id="midiState" type="button" class="wide">Connect keyboard</button>
       <label id="soundRow" hidden title="Where the song's piano notes play">Song sound <select id="soundOut"><option value="ipad">iPad</option><option value="keyboard">Keyboard</option><option value="both">Both</option></select></label>
       <label id="soundPortRow" hidden>Send to <select id="soundPort"></select></label>
+      <label title="For an acoustic piano (no MIDI): Keys listens through the microphone and counts the keys it hears, for Wait for me and your score. Single notes work best; big chords and very fast runs can be missed. Put the iPad on the music stand"><input id="micOn" type="checkbox"> Listen with mic (acoustic piano)</label>
+      <div id="micBox"><div id="micMeter"><i id="micLevel"></i></div><small id="micState"></small></div>
+      <div id="micOpts" hidden>
+        <label title="Lets the iPad take its own sound (the song, the other hand, the metronome) out of what the mic hears. Turn off if your piano sounds muffled to Keys"><input id="micEcho" type="checkbox" checked> Ignore the iPad's own sound</label>
+        <small class="micTip">Tip: keep the song quiet or use headphones, so Keys hears just your piano.</small>
+      </div>
     </section>
     <section>
       <h3>Song</h3>

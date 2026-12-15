@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-10"
+let appBuild = "2026.12.15-11"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -55,7 +55,7 @@ struct PlayerWebView: UIViewRepresentable {
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -70,6 +70,7 @@ struct PlayerWebView: UIViewRepresentable {
         webView.scrollView.delegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator // lets the player hear an acoustic piano through the mic without asking every time
         context.coordinator.webView = webView
         context.coordinator.loaded = (url, reloadToken)
         Self.load(webView, url)
@@ -90,7 +91,14 @@ struct PlayerWebView: UIViewRepresentable {
         Self.load(webView, url)
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, UIScrollViewDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
+        /// "Listen with mic" in the player (hearing an acoustic piano): iOS asks once for the microphone (the app's
+        /// NSMicrophoneUsageDescription); the page itself doesn't need to ask again on every launch.
+        func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                     type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+            decisionHandler(type == .microphone ? .grant : .prompt)
+        }
+
         weak var webView: WKWebView?
         var loaded: (URL, UUID)?
         var songID: UUID?
