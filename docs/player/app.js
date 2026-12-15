@@ -11,7 +11,8 @@ import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
-import { layout, draw, drawKeys, keyAt, THEMES } from './render.js';
+import { layout, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
+import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
@@ -1296,6 +1297,50 @@ $('loop').onclick = () => {
     engine.loop = { a: Math.min(a, b), b: Math.max(a, b) }; engine._a = null;
   } else { engine.loop = null; engine._a = null; }
 };
+// Once a loop is set, its start and end can be dragged: the Start/End handles on the notes, or the
+// purple tabs on the seek bar. Edges snap to the nearest beat.
+const loopEdges = { axis: 'y', a: null, b: null }; // filled in by draw()/drawStaff() each frame
+let loopGrab = null; // 'a' | 'b' while one is held (drawn brighter)
+function setLoopEdge(edge, t) {
+  if (!engine?.loop) return;
+  loopGrab = edge;
+  engine.loop = moveEdge(engine.loop, edge, t, { duration: engine.score.duration, beats: engine.score.beats });
+  if (coach) coach.a = engine.loop.a; // the coach keeps teaching the part you widened or narrowed
+}
+function loopDone() {
+  loopGrab = null;
+  const l = engine?.loop;
+  if (l && (engine.time < l.a - 0.05 || engine.time >= l.b)) { engine.seek(l.a); piano.stopAll(); }
+}
+for (const edge of ['a', 'b']) {
+  const tab = $(edge === 'a' ? 'loopA' : 'loopB');
+  tab.addEventListener('pointerdown', (e) => {
+    if (!engine?.loop) return;
+    e.preventDefault(); tab.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const r = $('seek').getBoundingClientRect();
+      setLoopEdge(edge, rangeT(ev.clientX - r.left, engine.score.duration, r.width));
+    };
+    const up = () => {
+      tab.removeEventListener('pointermove', move); tab.removeEventListener('pointerup', up); tab.removeEventListener('pointercancel', up);
+      loopDone();
+    };
+    tab.addEventListener('pointermove', move); tab.addEventListener('pointerup', up); tab.addEventListener('pointercancel', up);
+  });
+}
+/** The loop's band and tabs on the seek bar (only touched when the loop or the bar's width changed). */
+function loopBarUI() {
+  const l = engine.loop, w = $('seek').clientWidth;
+  const key = l ? `${l.a.toFixed(2)}-${l.b.toFixed(2)}-${w}-${loopGrab}` : '';
+  if (loopBarUI.key === key) return;
+  loopBarUI.key = key;
+  $('loopBar').hidden = !l;
+  if (!l) return;
+  const max = engine.score.duration, xa = rangeX(l.a, max, w), xb = rangeX(l.b, max, w);
+  $('loopBand').style.left = xa + 'px'; $('loopBand').style.width = Math.max(2, xb - xa) + 'px';
+  $('loopA').style.left = xa + 'px'; $('loopB').style.left = xb + 'px';
+  $('loopA').classList.toggle('held', loopGrab === 'a'); $('loopB').classList.toggle('held', loopGrab === 'b');
+}
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.target.tagName === 'TEXTAREA' || $('chordDlg').open) return;
@@ -1368,7 +1413,7 @@ if (window.__nativeMIDI) {
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-15b';
+  const NEWS = '2026-12-15c';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
@@ -1389,6 +1434,15 @@ const touches = new Map();
 // drag the falling notes up and down to move through the song (down = later, as if pulling the notes onto the keys)
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => {
+  if (engine?.loop && !editing && !drag && e.offsetY < H - keyH) { // a loop's start or end line: drag it
+    const E = loopEdges, vis = (k) => E[k] != null && E[k] >= E.min && E[k] <= E.max;
+    const edge = edgeAt({ a: vis('a') ? E.a : null, b: vis('b') ? E.b : null }, E.axis === 'x' ? e.offsetX : e.offsetY, e.pointerType === 'mouse' ? 10 : 22);
+    if (edge) {
+      canvas.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, edge, x: e.offsetX, y0: e.offsetY, t0: engine.loop[edge] };
+      return;
+    }
+  }
   const p = keyAt(lay, keyH, H, e.offsetX, e.offsetY);
   if (p == null) {
     if (!engine || drag) return;
@@ -1403,6 +1457,15 @@ canvas.addEventListener('pointerdown', (e) => {
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
   const dy = e.offsetY - drag.y0, dx = e.offsetX - drag.x;
+  if (drag.edge) { // moving the loop's start or end (the notes stay where they are)
+    let t;
+    if (sheetView) {
+      const beats = engine.score.beats, L = staffLayout(W, H - keyH, lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+      t = timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) + dx / L.s));
+    } else t = drag.t0 - dy / ((H - keyH) / lookahead);
+    setLoopEdge(drag.edge, t);
+    return;
+  }
   if (!drag.moved && Math.abs(sheetView ? dx : dy) < 6) return;
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   if (sheetView) { // sheet music: drag left to move on through the song, right to go back
@@ -1411,6 +1474,7 @@ canvas.addEventListener('pointermove', (e) => {
   } else engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
 const lift = (e) => {
+  if (drag && e.pointerId === drag.id && drag.edge) { drag = null; loopDone(); return; }
   if (drag && e.pointerId === drag.id) {
     if (!drag.moved && editing && e.type === 'pointerup') editTap(drag.x, drag.y0);
     if (drag.moved && drag.playing) engine.playing = true;
@@ -1443,7 +1507,7 @@ function buildMap(keep) {
   if (!was) { if (coach || sel >= 0) closeCoach(false); return; }
   sel = map.findIndex((s) => s.barA === was.barA && s.barB === was.barB);
   if (sel < 0) closeCoach(true);
-  else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); }
+  else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.a = map[sel].a; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); }
 }
 function mapShow() { $('map').hidden = !mapOn || map.length < 2 || !!engine?.score.drill; // a drill has no parts to learn
   if ($('map').hidden) pop('about', false); }
@@ -1493,7 +1557,7 @@ function selectPart(i) {
   const s = map[i];
   engine._a = null;
   engine.loop = { a: s.a, b: s.b };
-  Object.assign(coach, { steps: stepsFor(s), step: 0, streak: 0, last: null, finished: false });
+  Object.assign(coach, { a: s.a, steps: stepsFor(s), step: 0, streak: 0, last: null, finished: false });
   applyStep();
   $('coach').hidden = false;
   stripUI();
@@ -1504,13 +1568,13 @@ function applyStep() {
   handsToRL();
   setSpeed(st.speed);
   coach.streak = 0;
-  engine.seek(map[sel].a);
+  engine.seek(engine.loop ? engine.loop.a : map[sel].a);
   piano.stopAll();
   coachUI();
 }
 function closeCoach(restore) {
   if (coach?.prev && restore) { $('hands').value = coach.prev.hands; handsToRL(); setSpeed(+coach.prev.speed); }
-  if (sel >= 0 && engine?.loop && engine.loop.a === map[sel]?.a) engine.loop = null;
+  if (sel >= 0 && engine?.loop && engine.loop.a === coach?.a) engine.loop = null;
   coach = null; sel = -1;
   $('coach').hidden = true;
   stripUI();
@@ -1662,7 +1726,7 @@ $('aboutClose').onclick = () => pop('about', false);
 
 /** Every frame: the play-now notes, the part you're in, and the coach losing its loop. */
 function learnFrame() {
-  if (sel >= 0 && (!engine.loop || Math.abs(engine.loop.a - map[sel].a) > 1e-3)) closeCoach(true); // Loop was cleared by hand
+  if (sel >= 0 && (!engine.loop || Math.abs(engine.loop.a - coach.a) > 1e-3)) closeCoach(true); // Loop was cleared by hand
   let html = '';
   if (nowOn && !sheetView) { // (sheet music is for reading the notes yourself)
     const h = engine.hands, mine = h.R === 'you' || h.L === 'you';
@@ -1835,7 +1899,7 @@ function frame(now) {
     backing.follow(engine);
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
-      pressed, active: engine.active(), loop: engine.loop, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
+      pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
       ...keyView(),
@@ -1849,6 +1913,19 @@ function frame(now) {
       g.restore();
       drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
     } else draw(g, W, H, view);
+    if (engine.loop && !editing) { // the loop's drag handles, over the notes (one you hold stays in view at the edge)
+      const rollH = H - keyH, E = loopEdges;
+      const at = (k) => E[k] != null && (loopGrab === k || (E[k] >= E.min && E[k] <= E.max));
+      const cl = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+      if (E.axis === 'x') { // sheet music: tabs at the top of the start and end lines
+        if (at('a')) loopHandle(g, cl(E.a + 29, E.min + 29, W - 30), 14, 'Start', loopGrab === 'a');
+        if (at('b')) loopHandle(g, cl(E.b - 29, E.min + 29, W - 30), 14, 'End', loopGrab === 'b');
+      } else { // falling notes: tabs at the right end of the lines
+        if (at('b')) loopHandle(g, W - 40, cl(E.b, 11, rollH - 11), 'End', loopGrab === 'b');
+        if (at('a')) loopHandle(g, W - 40, cl(E.a, 11, rollH - 11), 'Start', loopGrab === 'a');
+      }
+    }
+    loopBarUI();
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
     setText('play', engine.playing ? '❚❚' : '▶');
@@ -1876,6 +1953,6 @@ loadFromQuery();
 requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
-window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show,
+window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show, loopEdges,
   setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
   press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)

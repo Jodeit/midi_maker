@@ -59,7 +59,13 @@
  input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-10px;border-radius:50%;background:var(--accent);border:2px solid var(--panel);box-shadow:0 1px 4px #0006}
  input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:var(--line)}
  input[type=range]::-moz-range-thumb{width:24px;height:24px;border-radius:50%;background:var(--accent);border:2px solid var(--panel)}
- #seek{flex:1;min-width:140px}
+ #seekBox{flex:1;min-width:140px;position:relative;height:28px}
+ #seek{width:100%;margin:0;display:block}
+ #loopBar{position:absolute;inset:0;pointer-events:none}
+ #loopBand{position:absolute;top:11px;height:6px;background:rgba(160,140,255,0.55);border-radius:3px}
+ #loopA,#loopB{position:absolute;top:0;width:12px;height:28px;margin-left:-6px;border-radius:5px;background:#a08cff;box-shadow:0 1px 4px #0006;pointer-events:auto;touch-action:none;cursor:ew-resize}
+ #loopA::before,#loopB::before{content:"";position:absolute;inset:-8px -14px} /* a bigger target for fingers */
+ #loopA.held,#loopB.held{background:#c9bcff}
  .row2{display:flex;gap:12px;align-items:center;height:28px}
  #seek{height:28px}
  #clock,#stats{color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -250,7 +256,7 @@
   <div class="grp transport">
     <button id="restart" class="ghost icon" title="Back to start (or loop start)" aria-label="Back to start"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z"/></svg></button>
     <button id="play" title="Play / pause (Space)">▶</button>
-    <button id="loop" class="ghost" title="Press at the loop start, again at the end, again to clear (L)"><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M4 12V10a4 4 0 0 1 4-4h12M7 21l-3-3 3-3M20 12v2a4 4 0 0 1-4 4H4"/></svg><span id="loopTxt">Loop</span></button>
+    <button id="loop" class="ghost" title="Press at the loop start, again at the end, again to clear (L). Then drag its Start and End to adjust it."><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M4 12V10a4 4 0 0 1 4-4h12M7 21l-3-3 3-3M20 12v2a4 4 0 0 1-4 4H4"/></svg><span id="loopTxt">Loop</span></button>
   </div>
   <div class="ctl">
   <label id="partGrp" class="chip" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden><small>Part</small><select id="part"></select></label>
@@ -267,7 +273,7 @@
   <button id="gear" type="button" class="icon" title="Practice settings" aria-label="Practice settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.6"/></svg></button>
   </div>
   </div>
-  <div class="row2"><span id="clock">0:00 / 0:00</span><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><span id="stats"></span></div>
+  <div class="row2"><span id="clock">0:00 / 0:00</span><div id="seekBox"><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><div id="loopBar" hidden><i id="loopBand"></i><b id="loopA" title="Drag to move the loop start" aria-label="Loop start"></b><b id="loopB" title="Drag to move the loop end" aria-label="Loop end"></b></div></div><span id="stats"></span></div>
   <div id="map" hidden><button id="aboutBtn" type="button" title="Key, counting and how to practise this song">ⓘ Song</button><div id="strip" role="group" aria-label="Song map: tap a part to loop and learn it"></div></div>
   <!-- the hands as the engine sees them; set from Hands + "The other hand" -->
   <select id="rh" hidden><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select>
@@ -285,6 +291,7 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Drag your loop</b>: once a loop is on, drag its <b>Start</b> and <b>End</b> tabs on the notes, or the purple tabs on the seek bar, to make it longer or shorter. They snap to the beat.</li>
       <li><b>Learning path</b>: ⚙︎ &gt; Learning path takes you from middle C through every key, one sharp or flat at a time: its scale with the right fingering, its main chords, then reading in it. <b>ⓘ Song</b> links to the steps for the song's key.</li>
       <li><b>Key's notes on the keyboard</b>: a dot on each key of the song's scale, so you can see which black keys it uses. Note names now show the flat or sharp (A♭, not A).</li>
       <li><b>Sheet music</b>: ⚙︎ &gt; View &gt; Sheet music shows the notes on a treble and bass staff that scrolls past a play line, with ties and triplets. Rhythm next to it: <i>Easier to read</i> or <i>Exact</i>.</li>

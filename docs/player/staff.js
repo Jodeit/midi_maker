@@ -541,6 +541,10 @@ export function drawStaff(g, W, H, v) {
     g.fillStyle = 'rgba(160,140,255,0.08)'; g.fillRect(xa, 0, xb - xa, H);
     g.fillStyle = 'rgba(160,140,255,0.6)'; g.fillRect(xa, 0, 2, H); g.fillRect(xb - 2, 0, 2, H);
   }
+  if (v.loopEdges) {
+    const xa = v.loop ? xOf(beatPos(beats, v.loop.a)) : null, xb = v.loop ? xOf(beatPos(beats, v.loop.b)) : null;
+    Object.assign(v.loopEdges, { axis: 'x', a: xa, b: xb, min: panel, max: W + 30 }); // (not behind the clefs)
+  }
 
   // staff lines
   g.fillStyle = faint;
