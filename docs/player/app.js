@@ -23,7 +23,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-7';
+export const PLAYER_VERSION = '2026.12.15-8';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1317,7 +1317,11 @@ if (window.__nativeMIDI) {
   $('title').onclick = () => tell('songs');
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
-  const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; };
+  // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
+  const NEWS = '2026-12-15';
+  if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
+  $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
+  const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
   $('welcomeOk').onclick = welcomed;
   $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
   $('appSettings').onclick = () => { pop('opts', false); tell('settings'); };

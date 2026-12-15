@@ -69,6 +69,9 @@
  #msg{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--btn);padding:8px 14px;border-radius:10px;pointer-events:none;box-shadow:0 4px 18px #0006}
  #welcome{position:absolute;top:24px;left:50%;transform:translateX(-50%);width:min(460px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 8px 30px #0008;z-index:5}
  #welcome h2{margin:0 0 8px;font-size:18px;color:var(--accent)}#welcome p{margin:6px 0;line-height:1.4}
+ #news{position:absolute;top:24px;left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 8px 30px #0008;z-index:5}
+ #news h2{margin:0 0 8px;font-size:18px;color:var(--accent)}#news ul{margin:6px 0;padding-left:18px;line-height:1.4}#news li{margin:5px 0}
+ #news .btns{display:flex;justify-content:flex-end;margin-top:10px}#news .go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:600}
  #welcome .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}#welcome .btns .go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:600}
  body.light #welcome{background:#fff;border-color:#dde3f0}
  #msg:empty{display:none}#msg.err{background:#4a1f26;color:#ffd5d9}
@@ -252,6 +255,18 @@
     <p>This is a short warm-up. Press ▶ and play the teal notes on a MIDI keyboard (USB or Bluetooth) or on the keys on screen. With <b>Wait for me</b> on, the song waits until you play the right note.</p>
     <p>For your own songs, tap the title at the top left. In <b>Songs</b> you can turn a song file into a two-hand piano part, right here on the iPad, or start from an Ultimate Guitar tab.</p>
     <div class="btns"><button id="welcomeOk" type="button">Got it</button><button id="welcomeSongs" type="button" class="go">Open Songs</button></div>
+  </div>
+  <div id="news" hidden>
+    <h2>New in Keys</h2>
+    <ul>
+      <li><b>Sheet music</b>: ⚙︎ &gt; View &gt; Sheet music shows the notes on a treble and bass staff that scrolls past a play line.</li>
+      <li><b>Continue where you left off</b>: open a song again and tap the pill above the keys to jump back to your spot, with your loop and speed.</li>
+      <li><b>Practice time</b>: <b>ⓘ Song</b> shows how long you've practiced a song; the Songs list shows this week and days in a row.</li>
+      <li><b>Sustain pedal</b>: your keyboard's pedal now holds the notes on the iPad's piano sound too.</li>
+      <li><b>Songs</b>: the ones you played last come first, with what each one has and a search box.</li>
+      <li>The piano sound is ready the moment the player opens.</li>
+    </ul>
+    <div class="btns"><button id="newsOk" type="button" class="go">Nice</button></div>
   </div>
   <div id="editBar" hidden><span id="editWhat"></span>
     <button id="editAdd" type="button" hidden>Add note</button><button id="editRemove" type="button" hidden>Remove</button><button id="editHand" type="button" hidden></button>
