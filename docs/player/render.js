@@ -253,7 +253,7 @@ export function drawKeys(g, W, H, v) {
     if (p % 12 === 0) {
       g.fillStyle = T.keyName;
       g.font = `${Math.max(8, Math.min(11, k.w * 0.4))}px system-ui, sans-serif`;
-      g.fillText(noteName(p), k.x + k.w / 2, H - 6);
+      g.fillText(noteName(p), Math.max(k.x + k.w / 2, 11), H - 6); // the lowest C's name stays on screen
     }
   }
   for (const [p, k] of lay.keys) {
