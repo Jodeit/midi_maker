@@ -80,4 +80,26 @@ for (const sc2 of [sc, one([1 / 6, 2 / 6, 0.9, 1.3, 2.1].map((t, i) => ({ t, d: 
     assert.ok(Math.abs(sum - 4) < 1e-3, `bar ${bar.n} adds to ${sum}`);
   }
 }
+
+// key change: 8 bars of C major then 8 bars of D major -> the signature changes at bar 9
+const scaleBars = (tonic, from, bars) => {
+  const steps = [0, 2, 4, 5, 7, 9, 11, 12, 11, 9, 7, 5, 4, 2, 0, 4];
+  const out = [];
+  for (let i = 0; i < bars * 4; i++) out.push({ t: (from * 4 + i) * 0.5, d: 0.45, p: 60 + tonic + steps[i % 16] });
+  return out;
+};
+const mod = buildScore([{ name: 'Right hand', notes: [...scaleBars(0, 0, 8), ...scaleBars(2, 8, 8)] }]);
+const me = engrave(mod, null, 4);
+assert.deepEqual(me.keys.map((k) => [k.b, k.key.sig]), [[0, 0], [32, 2]], 'C major, then D major from bar 9');
+const fsharp = me.staves.R.find((i) => i.kind === 'chord' && i.b >= 32 && i.heads[0].p % 12 === 6);
+assert.equal(fsharp.heads[0].acc, null, 'F sharp is in the new key signature');
+// a passing accidental doesn't change the key
+const passing = buildScore([{ name: 'Right hand', notes: [...scaleBars(0, 0, 8), { t: 16.5, d: 0.4, p: 66 }, ...scaleBars(0, 9, 8)] }]);
+assert.equal(engrave(passing, null, 4).keys.length, 1);
+// clef change: a right hand that sits low for several bars gets the bass clef there, and back
+const low = [...scaleBars(0, 0, 2), ...scaleBars(-12, 2, 3).map((n) => ({ ...n, p: Math.min(n.p, 55) })), ...scaleBars(0, 5, 2)];
+const ce = engrave(buildScore([{ name: 'Right hand', notes: low }, { name: 'Left hand', notes: [{ t: 0, d: 1, p: 40 }] }]), C, 4);
+assert.deepEqual(ce.clefs.R.map((c) => [c.b, c.clef]), [[0, 'G'], [8, 'F'], [20, 'G']]);
+assert.equal(ce.staves.R.find((i) => i.kind === 'chord' && i.b === 8).clef, 'F');
+assert.deepEqual(ce.clefs.L.map((c) => c.clef), ['F']);
 console.log('player-staff ok');
