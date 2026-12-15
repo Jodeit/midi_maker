@@ -46,11 +46,12 @@ function line(pitches, n, rnd) {
 
 /**
  * One round: `bars` bars of quarter notes at `bpm`. Returns a score the player can open (score.drill = the level).
- * rnd: a random function (Math.random by default; tests pass a seeded one).
+ * levelId: a level's id, or a level object of your own ({ label, R, L, alternate, together }).
+ * rnd: a random function (Math.random by default; tests pass a seeded one). tonic: the key's pitch class.
  */
-export function makeDrill(levelId = 1, { bars = 8, bpm = 80, rnd = Math.random } = {}) {
-  const lv = LEVELS.find((l) => l.id === +levelId) || LEVELS[0];
-  const tonic = lv.keys ? KEYS[Math.floor(rnd() * KEYS.length)] : 0;
+export function makeDrill(levelId = 1, { bars = 8, bpm = 80, rnd = Math.random, tonic = null } = {}) {
+  const lv = typeof levelId === 'object' ? levelId : LEVELS.find((l) => l.id === +levelId) || LEVELS[0];
+  if (tonic == null) tonic = lv.keys ? KEYS[Math.floor(rnd() * KEYS.length)] : 0; // tonic: a fixed key (learning path)
   const beat = 60 / bpm, n = bars * 4;
   const R = [], L = [];
   const note = (arr, p, k) => arr.push({ t: (k + 4) * beat, d: beat * 0.9, p, v: 0.7 }); // one bar of count-in room

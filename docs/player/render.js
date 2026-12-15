@@ -153,7 +153,7 @@ export function draw(g, W, H, v) {
       }
       if (v.labels && base - top > 12 && k.w > 12) {
         g.fillStyle = T.label;
-        g.fillText(noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, base);
+        g.fillText(v.names ? v.names[n.p % 12] : noteName(n.p).replace(/-?\d+$/, ''), k.x + k.w / 2, base); // names: spelled for the key (D♭ not C♯)
       }
     }
   }
@@ -261,6 +261,17 @@ export function drawKeys(g, W, H, v) {
     g.fillStyle = lit(p) || T.black;
     roundRect(g, k.x, rollH + 1, k.w, keyH * 0.62, 2);
     g.fill();
+  }
+  // the key's notes: a small dot on every key of its scale (D♭ major: all five black keys, F and C)
+  if (v.scale) {
+    const r = Math.max(2.5, Math.min(4.5, lay.ww * 0.14));
+    for (const [p, k] of lay.keys) {
+      if (!v.scale.has(p % 12) || lit(p)) continue;
+      const y = k.black ? rollH + keyH * 0.62 - r - 5 : H - r - (p % 12 === 0 ? 20 : 7);
+      g.beginPath(); g.arc(k.x + k.w / 2, y, r, 0, Math.PI * 2);
+      g.fillStyle = p % 12 === v.tonic ? T.hitLine : k.black ? '#8792b0' : '#9aa3b8';
+      g.fill();
+    }
   }
 }
 

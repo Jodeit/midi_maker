@@ -13,12 +13,13 @@ import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, drawKeys, keyAt, THEMES } from './render.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
+import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
-import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
+import { assignFingers, detectKey, songMap, nextNotes, meter, spell } from './learn.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 
@@ -30,7 +31,7 @@ const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
-let fingers = false, nowOn = true, mapOn = true;
+let fingers = false, nowOn = true, mapOn = true, keyDots = true;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
 let sheetView = false, sheetEng = null, sheetHits = [];
 loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
@@ -1009,6 +1010,7 @@ function applyControls() {
   labels = $('labels').checked;
   fingers = $('fingers').checked;
   nowOn = $('nowOn').checked;
+  keyDots = $('keyDots').checked;
   mapOn = $('mapOn').checked;
   sheetView = $('view').value === 'sheet';
   $('rhythmRow').hidden = !sheetView;
@@ -1017,7 +1019,7 @@ function applyControls() {
   $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, nowOn, mapOn, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, nowOn, mapOn, keyDots, view: $('view').value, rhythm: $('rhythm').value,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   });
@@ -1026,7 +1028,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn', 'keyDots']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   if (s.view) $('view').value = s.view;
   if (s.rhythm) $('rhythm').value = s.rhythm;
@@ -1039,7 +1041,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'view']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('rhythm').onchange = applyControls;
 
@@ -1062,7 +1064,7 @@ $('other').onchange = handsToRL;
 
 // the gear: practice settings, in a panel over the notes (one panel open at a time)
 function pop(id, open) {
-  for (const k of ['opts', 'mixer', 'about']) $(k).hidden = k === id ? !open : true;
+  for (const k of ['opts', 'mixer', 'about', 'path']) $(k).hidden = k === id ? !open : true;
   $('gear').classList.toggle('on', !$('opts').hidden);
   $('mixBtn').classList.toggle('on', !$('mixer').hidden);
 }
@@ -1364,7 +1366,7 @@ if (window.__nativeMIDI) {
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-15';
+  const NEWS = '2026-12-15b';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
@@ -1630,6 +1632,13 @@ function aboutUI() {
       : `${n} ${k.flats ? 'flat' : 'sharp'}${n > 1 ? 's' : ''}: ${k.accidentals.join(' ')}. `
         + (n <= 5 ? `Those are black keys${n === 5 ? ': all five of them' : ''}, so expect them often.` : ''))));
   }
+  const pk = k && keyForSig(k.sig);
+  if (pk) { // this key on the learning path: its scale and chords make the song's sharps or flats feel natural
+    const p = P('Learning path', `${k.minor ? k.name + ' uses the same notes as ' + pk.name + '. ' : ''}Practising the ${pk.name} scale and chords first puts your fingers on the right black keys before you read a note. `);
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = pk.name + ' steps';
+    b.onclick = () => openPath(pk.id);
+    p.append(b); out.push(p);
+  }
   const pr = practice.summary(practice.loadLog(localStorage), song?.title);
   if (pr.song?.secs >= 60) {
     out.push(P('Your practice', `${practice.mins(pr.song.secs)} on this song, over ${pr.song.days} day${pr.song.days > 1 ? 's' : ''}. `
@@ -1678,26 +1687,31 @@ function learnFrame() {
 // ⚙ > Reading drill: rounds of random quarter notes on the sheet music that wait for you, scored on notes read
 // right the first time and notes a minute (best kept per level). Starting one switches to Sheet music, both hands
 // and Wait for me; opening a song puts your own settings back.
-let drill = null; // { level, score: DrillScore, saved: your settings before the drill }
+let drill = null; // { level, path: learning-path step id or null, score: DrillScore, saved: your settings before }
 for (const l of DRILL_LEVELS) $('drillLevel').add(new Option(l.id + '. ' + l.label, l.id));
 $('drillLevel').value = localStorage['player.drillLevel'] || '1';
 const drillBest = (lv) => +(localStorage['player.drillBest:' + lv] || 0);
-function startDrill() {
-  const level = +$('drillLevel').value;
-  localStorage['player.drillLevel'] = level;
-  const saved = drill?.saved || { view: $('view').value, hands: $('hands').value, other: $('other').value, wait: $('wait').checked };
-  const sc = makeDrill(level);
+/** A drill round, or a step of the learning path (pathId), as a score that waits for you. */
+function startDrill(pathId = null) {
+  const level = pathId ? 0 : +$('drillLevel').value;
+  if (!pathId) localStorage['player.drillLevel'] = level;
+  const saved = drill?.saved || { view: $('view').value, hands: $('hands').value, other: $('other').value, wait: $('wait').checked, fingers: $('fingers').checked };
+  const sc = pathId ? makeStep(pathId) : makeDrill(level);
   show(sc);
-  drill = { level, saved, score: new DrillScore(sc.notes.length) };
-  $('view').value = 'sheet'; $('hands').value = 'both'; $('wait').checked = true;
+  drill = { level, path: pathId, saved, score: new DrillScore(sc.notes.length) };
+  const st = pathId && PATH_STEPS.find((s) => s.id === pathId);
+  $('view').value = 'sheet'; $('hands').value = pathHands(st); $('wait').checked = true;
+  if (st && !st.drill && st.kind !== 'read') $('fingers').checked = true; // scales and chords: the fingering is the point
   handsToRL(); // applies the controls
   engine.onEnd = drillEnd;
   pop('opts', false);
   mapShow();
-  toast(`Reading drill, level ${level}: play each note as you read it; the music waits for you. Press ▶ to start.`);
+  toast(st ? `${sc.title}: ${st.how} Press ▶ to start.`
+    : `Reading drill, level ${level}: play each note as you read it; the music waits for you. Press ▶ to start.`);
 }
 function drillEnd() {
   const d = drill; if (!d) return;
+  if (d.path) return pathEnd(d);
   const pm = d.score.perMinute, best = drillBest(d.level);
   const good = d.score.pct >= 90;
   if (good && pm && pm > best) localStorage['player.drillBest:' + d.level] = pm; // a record only counts when you read them right
@@ -1713,14 +1727,90 @@ function drillEnd() {
   mapShow();
   say(line);
 }
+/** Which hands a step is for (a one-hand scale: just that hand). */
+const pathHands = (st) => (st?.kind === 'scaleR' ? 'right' : st?.kind === 'scaleL' ? 'left' : 'both');
+/** A learning-path step ended: keep your best, and on a pass go on to the next step. */
+function pathEnd(d) {
+  const pct = d.score.pct ?? 0;
+  const prog = saveResult(localStorage, d.path, pct);
+  const ok = pct >= PASS, nx = ok ? pathNext(prog) : null;
+  const id = ok && nx ? nx.id : d.path;
+  const sc = makeStep(id);
+  show(sc);
+  drill = { ...d, path: id, score: new DrillScore(sc.notes.length) };
+  const st = PATH_STEPS.find((s) => s.id === id);
+  if (!st.drill && st.kind !== 'read') $('fingers').checked = true;
+  $('hands').value = pathHands(st);
+  handsToRL();
+  engine.onEnd = drillEnd;
+  mapShow();
+  say(ok ? (nx ? `Passed with ${pct}% right first time. Next: ${sc.title}. ${st.how} Press ▶ to start.` : `Passed with ${pct}%: that's the whole path. Well done!`)
+    : `${pct}% right first time; ${PASS}% passes. Slow down and go again: press ▶.` + (pct >= 70 ? ' Nearly there.' : ''));
+}
 function endDrill() {
   if (!drill) return;
   const s = drill.saved;
   drill = null;
   $('view').value = s.view; $('hands').value = s.hands; $('other').value = s.other; $('wait').checked = s.wait;
+  if (s.fingers != null) $('fingers').checked = s.fingers;
   handsToRL();
 }
-$('drillGo').onclick = startDrill;
+$('drillGo').onclick = () => startDrill();
+
+// ---------- learning path ----------
+// ⚙ > Learning path (and ⓘ Song for the song's key): reading first, then each key's scale, chords and reading,
+// one sharp or flat more each time. Each step passes at 90% right first time; the next step loads by itself.
+function pathUI(openGroup) {
+  const prog = loadProgress(localStorage), nx = pathNext(prog);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const out = [];
+  const intro = el('p', 'tip');
+  intro.textContent = 'The order piano methods and exams use: read around middle C, then one key at a time, each adding one sharp or flat. '
+    + 'For each key you learn its scale and chords with your fingers, so its sharps or flats become where your hand already goes, not a list to remember. '
+    + `A step passes at ${PASS}% right the first time.`;
+  out.push(intro);
+  if (nx) {
+    const row = el('div', 'next');
+    const b = el('button', 'go', 'Start'); b.type = 'button'; b.onclick = () => startDrill(nx.id);
+    row.append(el('span', null, 'Next up: '), el('b', null, (nx.key ? nx.key.name + ' · ' : '') + nx.title), b);
+    out.push(row);
+  }
+  const groups = [{ id: 'reading', name: 'Reading the notes', steps: PATH_STEPS.filter((s) => s.group === 'reading') },
+    ...PATH_KEYS.map((k) => ({ id: k.id, name: k.name, key: k, steps: PATH_STEPS.filter((s) => s.group === k.id) }))];
+  for (const gr of groups) {
+    const det = el('details'), sum = el('summary');
+    const done = gr.steps.filter((s) => pathPassed(prog, s.id)).length;
+    sum.append(el('span', null, gr.name), el('small', null, gr.key ? (gr.key.sig ? `${Math.abs(gr.key.sig)} ${gr.key.sig > 0 ? '♯' : '♭'}` : 'no ♯ or ♭') : ''),
+      el('i', done === gr.steps.length ? 'ok' : '', `${done}/${gr.steps.length}`));
+    det.append(sum);
+    if (gr.key) det.append(el('p', 'lesson', keyLesson(gr.key)));
+    for (const s of gr.steps) {
+      const b = el('button', 'step' + (pathPassed(prog, s.id) ? ' ok' : '') + (nx?.id === s.id ? ' on' : '')); b.type = 'button';
+      b.title = s.how;
+      b.append(el('span', 'n', pathPassed(prog, s.id) ? '✓' : ''), el('span', null, s.title), el('small', null, prog[s.id] != null ? `best ${prog[s.id]}%` : ''));
+      b.onclick = () => startDrill(s.id);
+      det.append(b);
+    }
+    det.open = gr.id === (openGroup || nx?.group);
+    out.push(det);
+  }
+  $('pathBody').replaceChildren(...out);
+}
+function openPath(group) { pathUI(group); pop('path', true); $('pathBody').querySelector('details[open]')?.scrollIntoView({ block: 'nearest' }); }
+$('pathBtn').onclick = () => openPath();
+$('pathClose').onclick = () => pop('path', false);
+/** For drawing: the key's scale (dots on the keys) and note names spelled for the key. */
+let keyViewCache = null;
+function keyView() {
+  if (!keyInfo) return {};
+  if (keyViewCache?.k !== keyInfo) {
+    const major = keyInfo.minor ? (keyInfo.pc + 3) % 12 : keyInfo.pc;
+    keyViewCache = { k: keyInfo, scale: new Set([0, 2, 4, 5, 7, 9, 11].map((x) => (x + major) % 12)),
+      names: Array.from({ length: 12 }, (_, pc) => spell(pc, keyInfo.flats)) };
+  }
+  return { scale: keyDots ? keyViewCache.scale : null, tonic: keyInfo.pc, names: keyViewCache.names };
+}
+
 
 // ---------- frame loop ----------
 function resize() {
@@ -1746,6 +1836,7 @@ function frame(now) {
       pressed, active: engine.active(), loop: engine.loop, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
+      ...keyView(),
     };
     if (sheetView) {
       sheetHits = [];
