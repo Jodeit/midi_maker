@@ -73,10 +73,15 @@ export function speller(key) {
 // step numbers: C4 = 28 (octave 4 * 7). Treble lines E4 G4 B4 D5 F5 = 30..38, bass G2 B2 D3 F3 A3 = 18..26.
 export const TREBLE = { bottom: 30, mid: 34, top: 38 };
 export const BASS = { bottom: 18, mid: 22, top: 26 };
+const CLEFS = { G: TREBLE, F: BASS };
+const HOME = { R: 'G', L: 'F' };
+// key signature positions in treble clef (bass clef: two octaves = 14 steps lower)
+const SHARP_STEPS = [38, 35, 39, 36, 33, 37, 34], FLAT_STEPS = [34, 37, 33, 36, 32, 35, 31];
 
 // ---------- engraving ----------
 const VALUES = [4, 3, 2, 1.5, 1, 0.75, 0.5, 0.25]; // in beats (a beat is a quarter note)
 const EPS = 1e-6;
+const VAL = { keyGain: 0.15, keyRatio: 0.35 }; // how clearly a new key must fit before the signature changes
 const isGrid = (x, g) => Math.abs(x * g - Math.round(x * g)) < 1e-4;
 const T3 = 1 / 3;
 
@@ -130,8 +135,6 @@ export function tripletBeats(onsets) {
 export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opts = {}) {
   const beats = score.beats || [];
   key = notationKey(score.notes, key);
-  const spell = speller(key);
-  const alters = keyAlters(key?.sig || 0);
   const snap = snapper(!!opts.easy);
   // bar lines as beat positions
   let bars = (score.bars || []).map((b) => ({ b: Math.round(beatPos(beats, b.t)), n: b.n }));
@@ -146,6 +149,71 @@ export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opt
   };
   const barEnd = (i) => (i < 0 ? barStarts[0] : i + 1 < barStarts.length ? barStarts[i + 1] : barStarts[i] + bpb);
   const barStart = (i) => (i < 0 ? Math.floor(barStarts[0] - bpb) : barStarts[i]);
+
+  // key changes: bar by bar, the signature that needs the fewest accidentals over the next 8 bars, switched only
+  // when it clearly fits better (a modulation, a last chorus a step up), not for a passing chord
+  const nb = barStarts.length;
+  const hist = Array.from({ length: nb }, () => new Array(12).fill(0));
+  for (const n of score.notes) {
+    const bi = barOf(beatPos(beats, n.t));
+    if (bi >= 0) hist[bi][n.p % 12] += Math.min(n.d, 2) + 0.05;
+  }
+  const keyCost = (h, sig) => {
+    const a = keyAlters(sig);
+    const inKey = new Set(LETTER_PC.map((pc, l) => (pc + a[l] + 12) % 12));
+    return h.reduce((t, w, pc) => t + (inKey.has(pc) ? 0 : w), 0);
+  };
+  const barKey = new Array(nb).fill(key);
+  const keys = [{ b: barStarts[0], key }];
+  if (!opts.oneKey && !key?.fromSheet) {
+    let cur = key;
+    for (let i = 0; i < nb; i++) {
+      const win = new Array(12).fill(0);
+      for (let j = i; j < Math.min(nb, i + 8); j++) hist[j].forEach((w, pc) => (win[pc] += w));
+      const total = win.reduce((a, b) => a + b, 0);
+      let best = cur.sig || 0, bestCost = keyCost(win, best);
+      for (let sg = -6; sg <= 6; sg++) { const c = keyCost(win, sg) + Math.abs(sg - (cur.sig || 0)) * 1e-6; if (c < bestCost - 1e-9) { bestCost = c; best = sg; } }
+      const now = keyCost(win, cur.sig || 0);
+      // the first bars pick their own key freely; later a change has to be clear, start right here and last
+      const clear = (from) => {
+        const w2 = new Array(12).fill(0);
+        for (let j = from; j < Math.min(nb, from + 8); j++) hist[j].forEach((w, pc) => (w2[pc] += w));
+        const t2 = w2.reduce((a, b) => a + b, 0), n2 = keyCost(w2, cur.sig || 0), b2 = keyCost(w2, best);
+        return t2 > 4 && n2 - b2 > t2 * VAL.keyGain && b2 < n2 * VAL.keyRatio;
+      };
+      if (best !== (cur.sig || 0) && total > 4 && (i === 0 ? bestCost < now : clear(i) && clear(Math.min(nb - 1, i + 4)))
+        && keyCost(hist[i], best) <= keyCost(hist[i], cur.sig || 0)) {
+        cur = best === (key.sig || 0) ? key : { pc: (best * 7 % 12 + 12) % 12, minor: false, sig: best };
+        if (i > 0) keys.push({ b: barStarts[i], key: cur }); else keys[0].key = cur;
+      }
+      barKey[i] = cur;
+    }
+  }
+  const spellers = new Map();
+  const spellFor = (k) => { if (!spellers.has(k)) spellers.set(k, speller(k)); return spellers.get(k); };
+
+  // clefs: the top staff turns to bass clef when the right hand stays low for two bars or more (and the left hand
+  // to treble when it stays high), so the notes don't hang on a ladder of ledger lines
+  const clefs = { R: [], L: [] }, barClef = { R: [], L: [] };
+  for (const hand of ['R', 'L']) {
+    const home = hand === 'R' ? 'G' : 'F';
+    const med = new Array(nb).fill(null);
+    const byBar = Array.from({ length: nb }, () => []);
+    for (const n of score.notes) if (n.hand === hand) { const bi = barOf(beatPos(beats, n.t)); if (bi >= 0) byBar[bi].push(n.p); }
+    byBar.forEach((ps, i) => { if (ps.length) { ps.sort((a, b) => a - b); med[i] = { m: ps[ps.length >> 1], lo: ps[0], hi: ps[ps.length - 1] }; } });
+    const away = (x) => x && (hand === 'R' ? x.hi <= 60 && x.m <= 55 : x.lo >= 57 && x.m >= 65);
+    const back = (x) => x && (hand === 'R' ? x.m >= 60 : x.m <= 59);
+    let cur = home;
+    clefs[hand].push({ b: barStarts[0], clef: home });
+    for (let i = 0; i < nb; i++) {
+      if (cur === home && away(med[i]) && away(med[i + 1])) cur = home === 'G' ? 'F' : 'G';
+      else if (cur !== home && back(med[i])) cur = home;
+      if (clefs[hand][clefs[hand].length - 1].clef !== cur) {
+        if (i === 0) clefs[hand][0].clef = cur; else clefs[hand].push({ b: barStarts[i], clef: cur });
+      }
+      barClef[hand][i] = cur;
+    }
+  }
 
   const staves = {};
   let beamId = 0;
@@ -226,7 +294,9 @@ export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opt
       }
       if (z > pos + EPS) rests(items, pos, z, a, inTrip);
       const state = new Map();
+      const spell = spellFor(barKey[bi]), alters = keyAlters(barKey[bi]?.sig || 0);
       for (const c of inBar) {
+        c.clef = barClef[hand][bi];
         c.heads = c.ps.map((p) => {
           const sp = spell(p);
           const cur = state.has(sp.step) ? state.get(sp.step) : alters[sp.letter];
@@ -262,7 +332,7 @@ export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opt
     }
     for (const gr of merged) if (gr.length > 1) { beamId++; for (const c of gr) c.beam = beamId; }
   }
-  return { staves, bars, bpb, key, sig: key?.sig || 0, end };
+  return { staves, bars, bpb, key, sig: key?.sig || 0, end, keys, clefs };
 }
 
 /**
@@ -369,6 +439,11 @@ export function spacing(eng, k) {
     if (accs) put(left, it.b, 0.4 + 1.25 * Math.min(3, accs > 1 ? 2 : 1));
   }
   for (const bar of eng.bars) put(left, bar.b, 1.2);
+  const extra = new Map(); // a key or clef change at a bar line needs room of its own
+  const add = (b, w) => { const id = Math.round(b * 48); extra.set(id, (extra.get(id) || 0) + w); };
+  (eng.keys || []).forEach((k, i) => { if (i) add(k.b, Math.max(1, Math.abs(k.key.sig || 0), Math.abs(eng.keys[i - 1].key.sig || 0)) * 1.05 + 1.2); });
+  for (const st of Object.values(eng.clefs || {})) st.forEach((c, i) => { if (i) add(c.b, 2.6); });
+  for (const [id, w] of extra) left.set(id, (left.get(id) || 0) + w);
   const ids = [...new Set([...right.keys(), ...left.keys()])].sort((a, b) => a - b);
   const bs = [ids.length ? ids[0] / 48 : 0], us = [0];
   for (let i = 1; i < ids.length; i++) {
@@ -419,7 +494,9 @@ export function drawStaff(g, W, H, v) {
   const eng = v.eng;
   const beats = v.score.beats || [];
   const ink = T.ink, faint = T.staff;
-  const ksW = Math.abs(eng.sig) * s * 1.05;
+  const keys = eng.keys || [{ b: -1e9, key: eng.key }];
+  const maxSig = Math.max(...keys.map((k) => Math.abs(k.key?.sig || 0)));
+  const ksW = maxSig * s * 1.05;
   const panel = s * 1.8 + s * 3.4 + ksW + s * 2.6;
   const playX = Math.round(panel + Math.max(s * 3, Math.min(ppb * 1.2, W * 0.16)));
   const now = beatPos(beats, v.time);
@@ -427,7 +504,14 @@ export function drawStaff(g, W, H, v) {
   const uNow = sp.u(now);
   const xOf = (b) => playX + (sp.u(b) - uNow) * s;
   const bFrom = sp.b(uNow - (playX - panel) / s) - 1, bTo = sp.b(uNow + (W - playX) / s) + 1;
-  const yOf = (staff, step) => (staff === 'R' ? L.trebleTop + (TREBLE.top - step) * s / 2 : L.bassTop + (BASS.top - step) * s / 2);
+  const topOf = (staff) => (staff === 'R' ? L.trebleTop : L.bassTop);
+  const yIn = (staff, clef) => (_, step) => topOf(staff) + (CLEFS[clef].top - step) * s / 2; // y of a step on that staff in that clef
+  const yOf = (staff, step) => yIn(staff, HOME[staff])(staff, step);
+  // a bar that starts in a new key has its signature between the bar line and the first note
+  const keyW = new Map();
+  keys.forEach((k, i) => { if (i) keyW.set(Math.round(k.b * 48), Math.max(1, Math.abs(k.key.sig || 0), Math.abs(keys[i - 1].key.sig || 0)) * 1.05 + 1.2); });
+  const barX = (b) => xOf(b) - s * (0.6 + (keyW.get(Math.round(b * 48)) || 0));
+  const lastAt = (list, b) => { let r = list[0]; for (const x of list) if (x.b <= b + 1e-6) r = x; else break; return r; };
 
   g.fillStyle = T.bg; g.fillRect(0, 0, W, H);
   if (!fontReady) {
@@ -454,7 +538,7 @@ export function drawStaff(g, W, H, v) {
   g.textAlign = 'left';
   for (const bar of eng.bars) {
     if (bar.b < bFrom || bar.b > bTo) continue;
-    const x = xOf(bar.b) - s * 0.6;
+    const x = barX(bar.b);
     g.fillStyle = faint; g.fillRect(x, L.trebleTop, Math.max(1, s * 0.13), L.bassTop + 4 * s - L.trebleTop);
     g.fillStyle = T.num; g.fillText(String(bar.n), x + 2, L.trebleTop - s * 1.2);
   }
@@ -474,6 +558,26 @@ export function drawStaff(g, W, H, v) {
     }
   }
 
+  // key and clef changes in the music: the new signature just after the bar line (naturals when it goes to none),
+  // a small clef just before it
+  g.font = mf();
+  keys.forEach((k, i) => {
+    if (!i || k.b < bFrom || k.b > bTo) return;
+    const x = barX(k.b) + s * 0.5, prev = keys[i - 1].key?.sig || 0, sig = k.key?.sig || 0;
+    g.fillStyle = ink;
+    for (const staff of ['R', 'L']) {
+      const clef = lastAt((eng.clefs || {})[staff] || [{ clef: HOME[staff] }], k.b).clef;
+      drawSig(g, sig || prev, x, yIn(staff, clef), s, clef, !sig);
+    }
+  });
+  g.font = mf(0.72);
+  for (const staff of ['R', 'L']) ((eng.clefs || {})[staff] || []).forEach((c, i) => {
+    if (!i || c.b < bFrom || c.b > bTo) return;
+    g.fillStyle = ink;
+    const y = yIn(staff, c.clef)(staff, c.clef === 'G' ? 32 : 24);
+    g.fillText(c.clef === 'G' ? G.gClef : G.fClef, barX(c.b) - s * 2.3, y);
+  });
+
   // play line (under the notes, so the note you're on stays readable)
   g.fillStyle = v.waiting ? T.wait : T.hitLine;
   g.shadowColor = g.fillStyle; g.shadowBlur = 8;
@@ -485,8 +589,6 @@ export function drawStaff(g, W, H, v) {
   for (const staff of ['R', 'L']) {
     const items = eng.staves[staff];
     const mode = v.hands?.[staff] || 'you';
-    const mid = staff === 'R' ? TREBLE.mid : BASS.mid;
-    const lo = staff === 'R' ? TREBLE.bottom : BASS.bottom, hi = lo + 8;
     // first item on screen (binary search)
     let i0 = 0, i1 = items.length;
     while (i0 < i1) { const m = (i0 + i1) >> 1; if (items[m].b < bFrom - 4) i0 = m + 1; else i1 = m; }
@@ -504,17 +606,21 @@ export function drawStaff(g, W, H, v) {
         continue;
       }
       // stem direction: away from the head farthest from the middle line (beamed groups decide together)
-      const up = it.beam ? null : stemUp(it, mid);
-      const st = { it, x, up };
+      const C = CLEFS[it.clef || HOME[staff]], yC = yIn(staff, it.clef || HOME[staff]);
+      const up = it.beam ? null : stemUp(it, C.mid);
+      const st = { it, x, up, yC, mid: C.mid };
       drawn.push(st);
       if (it.beam) { if (!groups.has(it.beam)) groups.set(it.beam, []); groups.get(it.beam).push(st); }
-      else drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, true);
+      else drawChord(g, st, staff, v, L, s, mf, yC, C.bottom, C.top, mode, T, true);
     }
-    for (const grp of groups.values()) drawBeamed(g, grp, staff, v, L, s, mf, yOf, lo, hi, mode, T, mid);
+    for (const grp of groups.values()) {
+      const C = CLEFS[grp[0].it.clef || HOME[staff]];
+      drawBeamed(g, grp, staff, v, L, s, mf, grp[0].yC, C.bottom, C.top, mode, T, C.mid);
+    }
     // ties to the next piece of the same notes, and a 3 over each triplet
     for (const st of drawn) {
       const it = st.it;
-      if (it.tie) drawTies(g, st, xOf(it.tie.b), staff, yOf, s, mode, T);
+      if (it.tie) drawTies(g, st, xOf(it.tie.b), staff, st.yC, s, mode, T);
       if (it.trip != null) {
         const t = trips.get(it.trip) || { x0: 1e9, x1: -1e9, top: 1e9, bot: -1e9, up: 0 };
         t.x0 = Math.min(t.x0, st.x); t.x1 = Math.max(t.x1, st.x + (st.headW || s));
@@ -555,18 +661,14 @@ export function drawStaff(g, W, H, v) {
   g.save(); g.translate(s * 0.15, L.bassTop + 4 * s); g.scale(1.5, braceH / (4 * s)); g.font = mf(); g.fillText(G.brace, 0, 0); g.restore();
   g.font = mf();
   const clefX = s * 2.1;
-  g.fillText(G.gClef, clefX, yOf('R', 32));
-  g.fillText(G.fClef, clefX, yOf('L', 24));
-  let kx = clefX + s * 3.2;
-  if (eng.sig) {
-    const order = eng.sig > 0 ? [38, 35, 39, 36, 33, 37, 34] : [34, 37, 33, 36, 32, 35, 31];
-    const glyph = eng.sig > 0 ? G.sharp : G.flat;
-    order.slice(0, Math.abs(eng.sig)).forEach((step, i) => {
-      g.fillText(glyph, kx + i * s * 1.05, yOf('R', step));
-      g.fillText(glyph, kx + i * s * 1.05, yOf('L', step - 14));
-    });
-    kx += ksW;
+  // the clefs and key where the play line is
+  const curSig = lastAt(keys, now).key?.sig || 0;
+  for (const staff of ['R', 'L']) {
+    const clef = lastAt((eng.clefs || {})[staff] || [{ clef: HOME[staff] }], now).clef;
+    g.fillText(clef === 'G' ? G.gClef : G.fClef, clefX, yIn(staff, clef)(staff, clef === 'G' ? 32 : 24));
+    if (curSig) drawSig(g, curSig, clefX + s * 3.2, yIn(staff, clef), s, clef, false);
   }
+  let kx = clefX + s * 3.2 + ksW;
   kx += s * 0.4;
   for (const top of [L.trebleTop, L.bassTop]) {
     g.fillText(digits(eng.bpb), kx, top + s);
@@ -639,7 +741,7 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
   const col = mode === 'auto' ? T.auto : T.ink;
   if (!own) return { sx, yTop, yBot, up };
   let len = s * 3.5;
-  const mid = (staff === 'R' ? TREBLE.mid : BASS.mid);
+  const mid = st.mid ?? (staff === 'R' ? TREBLE.mid : BASS.mid);
   if (up && minS < mid - 7) len += (mid - 7 - minS) * s / 2; // far ledger notes: stem reaches the middle line
   if (!up && maxS > mid + 7) len += (maxS - mid - 7) * s / 2;
   const y0 = up ? yBot : yTop, y1 = up ? yTop - len : yBot + len;
@@ -714,6 +816,13 @@ function drawTies(g, st, x1, staff, yOf, s, mode, T) {
     g.quadraticCurveTo((xa + xb) / 2, y + hgt * 2 - th * 2, xa, y);
     g.fill();
   });
+}
+
+/** A key signature from x: sig sharps (or flats if negative); naturals = the cancelling naturals for it. */
+function drawSig(g, sig, x, yOf, s, clef, naturals) {
+  const steps = (sig > 0 ? SHARP_STEPS : FLAT_STEPS).slice(0, Math.abs(sig));
+  const glyph = naturals ? G.natural : sig > 0 ? G.sharp : G.flat;
+  steps.forEach((step, i) => g.fillText(glyph, x + i * s * 1.05, yOf(null, clef === 'G' ? step : step - 14)));
 }
 
 function drawRest(g, it, top, s, x, xEnd, mf) {
