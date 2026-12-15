@@ -61,6 +61,8 @@ struct MakeMIDIView: View {
         else if b["vocals"] != nil { bits.append("Vocals") }
         else if b["song"] != nil { bits.append("Recording") }
         if song.hasTab { bits.append("Tab") }
+        let secs = SongLibrary.practiced(song)
+        if secs >= 60 { bits.append(SongLibrary.minutes(secs) + " practiced") }
         return bits.joined(separator: " \u{00B7} ")
     }
 
@@ -164,7 +166,10 @@ struct MakeMIDIView: View {
                             Text("No song called \u{201C}\(filter)\u{201D}.").foregroundStyle(.secondary)
                         }
                     } header: { Text("Your songs") } footer: {
-                        if library.count > 1 { Text("The songs you played last are at the top.") }
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let week = SongLibrary.weekLine { Text(week).foregroundStyle(Color.accentColor) }
+                            if library.count > 1 { Text("The songs you played last are at the top.") }
+                        }
                     }
                 }
                 Section {
