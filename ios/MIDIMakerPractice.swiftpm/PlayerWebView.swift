@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-2"
+let appBuild = "2026.12.15-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -37,12 +37,9 @@ struct PlayerWebView: UIViewRepresentable {
         let store = WKWebsiteDataStore.default(), types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
         let host = url.host ?? ""
         store.fetchDataRecords(ofTypes: types) { records in
+            // if no record looks like the player's site (WebKit names them by domain), clear them all, as before
             let mine = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
-            if records.isEmpty || !mine.isEmpty || host.isEmpty {
-                store.removeData(ofTypes: types, for: host.isEmpty ? records : mine, completionHandler: go)
-            } else {
-                go()
-            }
+            store.removeData(ofTypes: types, for: mine.isEmpty ? records : mine, completionHandler: go)
         }
     }
 
