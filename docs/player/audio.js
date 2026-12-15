@@ -23,6 +23,8 @@ export class Piano {
     this.sampler = null;
     this.loadSamples();
     this.held = new Map();
+    this.pedalDown = false;     // the keyboard's sustain pedal
+    this.sustained = new Map(); // pitch -> voice: keys let go while the pedal is down, still ringing
     // MIDI out: the song's notes can play on the keyboard's own sound instead of (or as well as) the iPad
     this.port = null;          // a Web MIDI output (or the app's CoreMIDI one)
     this.route = 'ipad';       // 'ipad' | 'keyboard' | 'both'
@@ -104,16 +106,32 @@ export class Piano {
    *  when the song plays there too, so the iPad stays quiet and nothing is sent back. */
   down(p, vel = 0.7, fromKeyboard = false) {
     const ipad = fromKeyboard ? !this.toKeyboard : this.onIpad;
-    if (ipad) try { this.voice.triggerAttack(freq(p), this.now(), vel); this.held.set(p, this.voice); } catch {}
+    if (ipad) try {
+      this.sustained.delete(p); // struck again under the pedal: this key-down's release takes care of it
+      this.voice.triggerAttack(freq(p), this.now(), vel); this.held.set(p, this.voice);
+    } catch {}
     if (!fromKeyboard && this.toKeyboard) this.noteOn(p, vel);
   }
   up(p) {
-    try { const v = this.held.get(p); if (v) v.triggerRelease(freq(p), this.now()); this.held.delete(p); } catch {}
+    try {
+      const v = this.held.get(p);
+      this.held.delete(p);
+      if (v && this.pedalDown) this.sustained.set(p, v); // the pedal keeps it ringing
+      else if (v) v.triggerRelease(freq(p), this.now());
+    } catch {}
     if (this.sounding.has(p) && !this.sounding.get(p).timer) this.noteOff(p);
+  }
+  /** Sustain pedal on the MIDI keyboard: keys let go keep sounding on the iPad until it comes up. */
+  pedal(down) {
+    this.pedalDown = down;
+    if (down) return;
+    for (const [p, v] of this.sustained) if (!this.held.has(p)) try { v.triggerRelease(freq(p), this.now()); } catch {}
+    this.sustained.clear();
   }
   stopAll() {
     try { this.sampler?.releaseAll(); this.synth.releaseAll(); } catch {}
     this.held.clear();
+    this.sustained.clear();
     for (const p of [...this.sounding.keys()]) this.noteOff(p);
     if (this.port) { this.send([0xb0, 64, 0]); this.send([0xb0, 123, 0]); } // sustain up, all notes off
   }
