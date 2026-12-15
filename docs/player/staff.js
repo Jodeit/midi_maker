@@ -781,7 +781,15 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
     }
     if (v.labels) { // Note names: the letter inside the head
       g.save(); g.font = `800 ${Math.round(s * 0.78)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillStyle = glyph === G.black ? T.bg : headColor(h, v, mode, T); g.fillText('CDEFGAB'[h.letter], hx + headW / 2, y + s * 0.04); g.restore(); g.font = mf();
+      g.fillStyle = glyph === G.black ? T.bg : headColor(h, v, mode, T);
+      if (!h.alter) g.fillText('CDEFGAB'[h.letter], hx + headW / 2, y + s * 0.04);
+      else { // the sharp or flat the key signature (or an accidental) gives it, small at the letter's top right: "A♭"
+        g.font = `800 ${Math.round(s * 0.7)}px system-ui, sans-serif`;
+        g.fillText('CDEFGAB'[h.letter], hx + headW / 2 - s * 0.2, y + s * 0.06);
+        g.font = `800 ${Math.round(s * 0.62)}px system-ui, sans-serif`;
+        g.fillText(h.alter > 0 ? '♯' : '♭', hx + headW / 2 + s * 0.3, y - s * 0.12);
+      }
+      g.restore(); g.font = mf();
     }
   }
   const yTop = yOf(staff, maxS), yBot = yOf(staff, minS);

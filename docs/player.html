@@ -221,6 +221,28 @@
  #about p{margin:0 0 8px;color:var(--text)}
  #about p b{color:var(--accent);font-weight:600}
  #about .tip{color:var(--dim);font-size:13px}
+ #about p button{margin-left:6px;padding:3px 10px;font-size:13px}
+ #path{left:10px;right:auto;width:min(460px,calc(100% - 20px))}
+ #path .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
+ #path .mixhead b{flex:1;font-size:15px}
+ #path .tip{color:var(--dim);font-size:13px;margin:0 0 8px}
+ #path .next{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:14px}
+ #path .next b{flex:1;color:var(--accent);font-weight:600}
+ #path details{border-top:1px solid var(--line);padding:4px 0}
+ #path summary{display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px 2px;font-weight:600;list-style:none}
+ #path summary::-webkit-details-marker{display:none}
+ #path summary span{flex:1}
+ #path summary small{color:var(--dim);font-weight:400;font-size:12px}
+ #path summary i{font-style:normal;font-size:12px;color:var(--dim);min-width:28px;text-align:right}
+ #path summary i.ok{color:var(--accent)}
+ #path .lesson{font-size:13px;color:var(--text);margin:2px 0 6px;line-height:1.4}
+ #path button.step{width:100%;display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;text-align:left;padding:5px 8px;background:transparent;margin:1px 0}
+ #path button.step:hover{background:var(--btn)}
+ #path button.step .n{width:22px;height:22px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:12px}
+ #path button.step.ok .n{background:#1f6f5f;border-color:#1f6f5f;color:#fff}
+ #path button.step.on{background:var(--btn)}
+ #path button.step.on .n{border-color:var(--accent)}
+ #path button.step small{color:var(--dim)}
 </style></head><body>
 <header>
   <div class="bar">
@@ -263,6 +285,8 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Learning path</b>: ⚙︎ &gt; Learning path takes you from middle C through every key, one sharp or flat at a time: its scale with the right fingering, its main chords, then reading in it. <b>ⓘ Song</b> links to the steps for the song's key.</li>
+      <li><b>Key's notes on the keyboard</b>: a dot on each key of the song's scale, so you can see which black keys it uses. Note names now show the flat or sharp (A♭, not A).</li>
       <li><b>Sheet music</b>: ⚙︎ &gt; View &gt; Sheet music shows the notes on a treble and bass staff that scrolls past a play line, with ties and triplets. Rhythm next to it: <i>Easier to read</i> or <i>Exact</i>.</li>
       <li><b>Reading drill</b>: ⚙︎ &gt; Reading drill gives you rounds of random notes to read and play, from middle C to key signatures, scored on notes right the first time and notes a minute.</li>
       <li><b>Continue where you left off</b>: open a song again and tap the pill above the keys to jump back to your spot, with your loop and speed.</li>
@@ -298,6 +322,10 @@
     <div class="mixhead"><b>Before you start</b><button id="aboutClose" type="button" title="Close">✕</button></div>
     <div id="aboutBody"></div>
   </div>
+  <div id="path" class="pop" hidden>
+    <div class="mixhead"><b>Learning path</b><button id="pathClose" type="button" title="Close">✕</button></div>
+    <div id="pathBody"></div>
+  </div>
   <div id="mixer" class="pop" hidden>
     <div id="mixGrip" class="grip" title="Drag to move the mixer (double-tap to put it back)"></div>
     <div class="mixhead"><b>Mix</b><button id="mixReset" type="button" title="Everything on except the piano">Reset</button><button id="mixClose" type="button" title="Close">✕</button></div>
@@ -322,9 +350,11 @@
     <h3>Screen</h3>
     <label title="Falling notes, or sheet music (treble and bass clef) that scrolls past a play line, to practise reading">View <select id="view"><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
     <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
+    <label title="Step by step from middle C to every key: scales, chords and reading, in the order piano courses teach them">Learning path <button id="pathBtn" type="button">Open</button></label>
     <label title="Random notes to read on the sheet music, one at a time. The music waits for each note; you're scored on notes right the first time and notes a minute">Reading drill <select id="drillLevel"></select><button id="drillGo" type="button">Start</button></label>
     <label title="How far ahead you see the notes coming">Note speed <input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
     <label><input id="labels" type="checkbox"> Note names</label>
+    <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
     <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
     <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
     <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>

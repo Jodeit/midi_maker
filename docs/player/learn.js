@@ -100,6 +100,7 @@ export function assignFingers(notes) {
       j = pick.from;
     }
   }
+  for (const n of notes) if (n.fix) n.f = n.fix; // fixed fingering (learning path scales and chords)
   return notes;
 }
 
