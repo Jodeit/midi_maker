@@ -8,22 +8,32 @@ export const SOURCE_LETTER = { vocals: 'V', guitar: 'G', piano: 'P', bass: 'B', 
 
 const freq = (p) => 440 * 2 ** ((p - 69) / 12);
 
-/** Energy of one frequency in x[a..b) (Goertzel), per sample. */
-function tone(x, a, b, f, rate) {
-  const w = (2 * Math.PI * f) / rate, c = 2 * Math.cos(w);
-  let s1 = 0, s2 = 0;
-  for (let i = a; i < b; i++) { const s0 = x[i] + c * s1 - s2; s2 = s1; s1 = s0; }
-  return (s1 * s1 + s2 * s2 - c * s1 * s2) / ((b - a) * (b - a));
-}
+const HARMONICS = [[1, 1], [2, 0.5], [3, 0.33], [0.5, 0.4]];
 
-/** How strongly a part plays pitch p over x[a..b). */
+/** How strongly a part plays pitch p over x[a..b): its fundamental, first overtones and the octave below, all
+ *  measured in one pass over the samples (four Goertzel filters side by side). */
 export function pitchStrength(x, a, b, p, rate) {
   const f = freq(p), nyq = rate / 2 - 200;
-  let e = 0;
-  for (const [mult, wgt] of [[1, 1], [2, 0.5], [3, 0.33], [0.5, 0.4]]) {
+  const c = [0, 0, 0, 0], w = [0, 0, 0, 0];
+  let n = 0;
+  for (const [mult, wgt] of HARMONICS) {
     const g = f * mult;
-    if (g > 25 && g < nyq) e += wgt * tone(x, a, b, g, rate);
+    if (g > 25 && g < nyq) { c[n] = 2 * Math.cos((2 * Math.PI * g) / rate); w[n] = wgt; n++; }
   }
+  const [c0, c1, c2, c3] = c;
+  let a1 = 0, a2 = 0, b1 = 0, b2 = 0, d1 = 0, d2 = 0, e1 = 0, e2 = 0;
+  for (let i = a; i < b; i++) {
+    const v = x[i];
+    let t = v + c0 * a1 - a2; a2 = a1; a1 = t;
+    t = v + c1 * b1 - b2; b2 = b1; b1 = t;
+    t = v + c2 * d1 - d2; d2 = d1; d1 = t;
+    t = v + c3 * e1 - e2; e2 = e1; e1 = t;
+  }
+  const len2 = (b - a) * (b - a);
+  const pow = (s1, s2, k) => (s1 * s1 + s2 * s2 - k * s1 * s2) / len2;
+  const st = [[a1, a2], [b1, b2], [d1, d2], [e1, e2]];
+  let e = 0;
+  for (let k = 0; k < n; k++) e += w[k] * pow(st[k][0], st[k][1], c[k]);
   return e;
 }
 

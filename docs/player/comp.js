@@ -102,12 +102,12 @@ function flux(samples, rate) {
         fft(re, im);
         let sum = 0;
         for (let k = 1; k < top; k++) {
-          const m = Math.log1p(100 * Math.hypot(re[k], im[k]));
+          const m = Math.log1p(100 * Math.sqrt(re[k] * re[k] + im[k] * im[k]));
           cur[k] = m;
           if (m > prev[k]) sum += m - prev[k];
         }
         env[f] = sum;
-        [prev, cur] = [cur, prev];
+        const t = prev; prev = cur; cur = t;
       }
     },
     done() {
@@ -126,7 +126,7 @@ function fft(re, im) {
     let bit = n >> 1;
     for (; j & bit; bit >>= 1) j ^= bit;
     j ^= bit;
-    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } // no array swaps: this runs millions of times
   }
   for (let len = 2; len <= n; len <<= 1) {
     const ang = (-2 * Math.PI) / len, wr = Math.cos(ang), wi = Math.sin(ang);
