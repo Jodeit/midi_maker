@@ -3,6 +3,9 @@
 import { noteName } from './score.js';
 
 const SAMPLES = 'https://tonejs.github.io/audio/salamander/';
+const SAMPLE_CACHE = 'keys-piano-v1';
+const SAMPLE_NOTES = ['A0', 'C1', 'D#1', 'F#1', 'A1', 'C2', 'D#2', 'F#2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4',
+  'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6', 'D#6', 'F#6', 'A6', 'C7', 'D#7', 'F#7', 'A7', 'C8'];
 const freq = (p) => 440 * 2 ** ((p - 69) / 12);
 
 export class Piano {
@@ -17,11 +20,8 @@ export class Piano {
       oscillator: { type: 'triangle' }, envelope: { attack: 0.005, decay: 0.6, sustain: 0.15, release: 0.8 },
     }).connect(this.out);
     this.ready = false;
-    const urls = {};
-    for (const n of ['A0', 'C1', 'D#1', 'F#1', 'A1', 'C2', 'D#2', 'F#2', 'A2', 'C3', 'D#3', 'F#3', 'A3', 'C4', 'D#4',
-      'F#4', 'A4', 'C5', 'D#5', 'F#5', 'A5', 'C6', 'D#6', 'F#6', 'A6', 'C7', 'D#7', 'F#7', 'A7', 'C8'])
-      urls[n] = n.replace('#', 's') + '.mp3';
-    this.sampler = new Tone.Sampler({ urls, baseUrl: SAMPLES, release: 1, onload: () => (this.ready = true) }).connect(this.out);
+    this.sampler = null;
+    this.loadSamples();
     this.held = new Map();
     // MIDI out: the song's notes can play on the keyboard's own sound instead of (or as well as) the iPad
     this.port = null;          // a Web MIDI output (or the app's CoreMIDI one)
@@ -32,6 +32,39 @@ export class Piano {
     this.tick = new Tone.Synth({
       oscillator: { type: 'square' }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 }, volume: -14,
     }).toDestination();
+  }
+  /**
+   * The piano samples (about 3 MB), kept in the page's Cache Storage after the first download: the real piano is
+   * ready a moment after the page opens, without the network. (The app clears the web view's HTTP cache on every
+   * launch so new player code arrives; Cache Storage is not part of that.) Until they're in, the synth plays.
+   */
+  async loadSamples() {
+    const Tone = this.Tone;
+    const files = {};
+    for (const n of SAMPLE_NOTES) files[n] = n.replace('#', 's') + '.mp3';
+    let cache = null;
+    try { cache = globalThis.caches ? await caches.open(SAMPLE_CACHE) : null; } catch {}
+    if (!cache) { // no Cache Storage (e.g. a file:// page): let Tone fetch them
+      this.sampler = new Tone.Sampler({ urls: files, baseUrl: SAMPLES, release: 1, onload: () => (this.ready = true) }).connect(this.out);
+      return;
+    }
+    try {
+      const buffers = await Promise.all(Object.entries(files).map(async ([n, f]) => {
+        const url = SAMPLES + f;
+        let r = await cache.match(url);
+        if (!r) {
+          r = await fetch(url);
+          if (!r.ok) throw new Error('piano sample ' + f + ': HTTP ' + r.status);
+          try { await cache.put(url, r.clone()); } catch {}
+        }
+        const data = await r.arrayBuffer();
+        return [n, await Tone.getContext().decodeAudioData(data)];
+      }));
+      this.sampler = new Tone.Sampler({ urls: Object.fromEntries(buffers), release: 1 }).connect(this.out);
+      this.ready = true;
+    } catch (e) {
+      console.warn('piano samples:', e);
+    }
   }
   /** The audio clock right now (no look-ahead). */
   now() { return this.Tone.immediate ? this.Tone.immediate() : this.Tone.now(); }
@@ -79,7 +112,7 @@ export class Piano {
     if (this.sounding.has(p) && !this.sounding.get(p).timer) this.noteOff(p);
   }
   stopAll() {
-    try { this.sampler.releaseAll(); this.synth.releaseAll(); } catch {}
+    try { this.sampler?.releaseAll(); this.synth.releaseAll(); } catch {}
     this.held.clear();
     for (const p of [...this.sounding.keys()]) this.noteOff(p);
     if (this.port) { this.send([0xb0, 64, 0]); this.send([0xb0, 123, 0]); } // sustain up, all notes off
