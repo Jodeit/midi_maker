@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-24';
+export const PLAYER_VERSION = '2026.12.15-25';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -34,7 +34,8 @@ const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 let fingers = false, nowOn = true, mapOn = true, keyDots = true;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
-let sheetView = false, sheetEng = null, sheetHits = [];
+let sheetView = false, bothView = false, sheetEng = null, sheetHits = [];
+let hideHead = true, headPeek = 0; // the top bar slides away while playing; a tap on the music brings it back for a few seconds
 loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
 /** The score as notation, made again only when the notes, the hands or the key change. */
 function sheetFor(score) {
@@ -164,7 +165,7 @@ function compose() {
 /** What the engine plays: Simplify first, then your edits on top, so a note you move to the other hand or
  *  remove never makes Simplify drop or bring back other notes. */
 /** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
-const sheetH = (H) => Math.round((H - keyH) * 0.64);
+const sheetH = (H) => (bothView ? Math.round((H - keyH) * 0.64) : H - keyH);
 const playable = (score) => withEdits(simplify(withoutSources(score), +$('simplify').value));
 function composeRaw() {
   if (!layer) return song;
@@ -1015,14 +1016,17 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
   mapOn = $('mapOn').checked;
-  sheetView = $('view').value === 'sheet';
+  sheetView = $('view').value !== 'falling';
+  bothView = $('view').value === 'both';
+  hideHead = $('hideHead').checked;
+  resize();
   $('rhythmRow').hidden = !sheetView;
   document.body.classList.toggle('sheet', sheetView);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, nowOn, mapOn, keyDots, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   });
@@ -1033,7 +1037,10 @@ try {
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn', 'keyDots']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
-  if (s.view) $('view').value = s.view;
+  // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
+  if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
+  localStorage['player.viewBoth'] = '1';
+  if (s.hideHead === false) $('hideHead').checked = false;
   if (s.rhythm) $('rhythm').value = s.rhythm;
 } catch {}
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
@@ -1044,7 +1051,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('rhythm').onchange = applyControls;
 
@@ -1548,6 +1555,7 @@ const lift = (e) => {
   if (drag && e.pointerId === drag.id && drag.edge) { drag = null; loopDone(); return; }
   if (drag && e.pointerId === drag.id) {
     if (!drag.moved && editing && e.type === 'pointerup') editTap(drag.x, drag.y0);
+    else if (!drag.moved && e.type === 'pointerup' && document.body.classList.contains('headHidden')) headPeek = performance.now() + 4000;
     if (drag.moved && drag.playing) engine.playing = true;
     drag = null;
     return;
@@ -1957,14 +1965,24 @@ function resize() {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (engine) lay = layout(engine.score.lo, engine.score.hi, W);
   keyH = Math.max(70, Math.min(150, lay ? lay.ww * 5 : 100, H * 0.24));
+  if (bothView) keyH = Math.max(60, Math.round(keyH * 0.75)); // Both: smaller keys leave the music more room
 }
 addEventListener('resize', resize);
+new ResizeObserver(() => resize()).observe(canvas); // the top bar sliding away resizes the music
 
 let last = performance.now(), lastSeek = '';
 const shown = new Map();
 const setText = (id, text) => { if (shown.get(id) !== text) { shown.set(id, text); $(id).textContent = text; } };
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (engine) { // slide the top bar away while playing (not while editing, in a drill menu or with a panel open)
+    const hide = hideHead && engine.playing && !editing && now > headPeek;
+    if (hide !== document.body.classList.contains('headHidden')) {
+      const hd = document.querySelector('header');
+      document.body.classList.toggle('headHidden', hide);
+      hd.style.marginTop = hide ? -hd.offsetHeight + 'px' : '';
+    }
+  }
   if (engine && lay) {
     engine.tick(backing.clock(engine, dt));
     backing.follow(engine);
@@ -1979,9 +1997,11 @@ function frame(now) {
       sheetHits = [];
       // staff on top; under it a strip of falling notes at the usual speed, then the keys
       const sh = sheetH(H), strip = H - keyH - sh;
-      g.save(); g.translate(0, sh);
-      draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: null });
-      g.restore();
+      if (strip > 1) {
+        g.save(); g.translate(0, sh);
+        draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: null });
+        g.restore();
+      } else drawKeys(g, W, H, { ...view, waitAt: null });
       drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
     } else draw(g, W, H, view);
     if (engine.loop && !editing) { // the loop's drag handles, over the notes (one you hold stays in view at the edge)
