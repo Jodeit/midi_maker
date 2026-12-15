@@ -175,6 +175,8 @@
    background:color-mix(in srgb,var(--c) 80%,var(--bg));border:2px solid transparent;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;position:relative}
  .seg:hover{background:var(--c)}
  .seg small{font-weight:500;margin-left:4px}
+ .seg{container-type:inline-size}
+ @container (max-width:48px){.seg small{display:none}} /* narrow parts (portrait, long songs): just the number */
  .seg.l0{--c:#2ee6c5}.seg.l1{--c:#f5c451}.seg.l2{--c:#ff7a59}
  .seg.done::after{content:"✓";position:absolute;right:4px;top:3px;font-size:12px}
  .seg.cur{box-shadow:inset 0 -3px 0 #0b1020aa}
