@@ -16,14 +16,14 @@ import { engrave, drawStaff, staffLayout, loadMusicFont, beatPos, timeAtBeat } f
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
-import { attributeSources, sourceCounts } from './sources.js';
+import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
 import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-12';
+export const PLAYER_VERSION = '2026.12.15-13';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -107,7 +107,8 @@ function grooveFor(timed, style) {
 }
 async function useParts() {
   const parts = backing.parts;
-  if (!parts || useParts.parts === parts) return;
+  // only chord parts follow the song's rhythm: without one, skip the analysis (about a second of work per song)
+  if (!parts || !layer || useParts.parts === parts) return;
   useParts.parts = parts;
   const band = ['guitar', 'piano', 'other'].map((k) => parts[k]).filter(Boolean);
   if (!band.length) return;
@@ -130,7 +131,21 @@ async function useSources() {
   const parts = backing.parts, s = song;
   if (!parts || !s || srcFor === parts) return;
   srcFor = parts;
-  const ok = await attributeSources(s.notes, parts, RATE, () => backing.parts !== parts || song !== s);
+  // worked out once per song and kept: opening the song again doesn't redo it
+  const key = 'player.src:' + s.title, sig = s.notes.length + ':' + s.duration.toFixed(2);
+  const codes = SOURCES.map((x) => SOURCE_LETTER[x]);
+  let ok = false;
+  try {
+    const kept = JSON.parse(localStorage[key] || 'null');
+    if (kept?.sig === sig && kept.src.length === s.notes.length) {
+      s.notes.forEach((n, i) => { const j = codes.indexOf(kept.src[i]); n.src = j >= 0 ? SOURCES[j] : undefined; });
+      ok = true;
+    }
+  } catch {}
+  if (!ok) {
+    ok = await attributeSources(s.notes, parts, RATE, () => backing.parts !== parts || song !== s);
+    if (ok) try { localStorage[key] = JSON.stringify({ sig, src: s.notes.map((n) => SOURCE_LETTER[n.src] || '-').join('') }); } catch {}
+  }
   if (!ok || song !== s) return;
   refresh(compose());
   mixerUI();
@@ -741,7 +756,7 @@ function setSheet(data, { keep = false } = {}) {
   const ug = typeof data === 'string' && !/\[ch[\]\s]|\[syllable|js-store|"wiki_tab"|"lyrics"\s*:|^\s*\{/.test(data) ? null : ugSheet(data);
   const text = ug ? ug.text : String(data);
   const opts = chordOpts();
-  layer = makeLayer(text, ug, opts);
+  layer = makeLayer(text, ug, opts); useParts();
   try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: ug?.meta || null, opts }); } catch {}
   partUI(); // the part you're on stays (Full song by default)
   refresh(compose());
@@ -791,7 +806,7 @@ $('chordsBtn').onclick = () => { pop('opts', false); openChordDialog(); };
 $('chHeard').onclick = () => {
   if (!song) return;
   localStorage.removeItem('player.sheetFor:' + song.title);
-  layer = heardLayer(chordOpts());
+  layer = heardLayer(chordOpts()); useParts();
   partUI(); refresh(compose());
   $('chordDlg').close();
 };
@@ -803,7 +818,7 @@ $('chGo').onclick = () => {
       localStorage['player.chordText'] = text;
       localStorage['player.chordOpts'] = JSON.stringify(opts);
       $('chordInfo').textContent = 'Lining up with the song…';
-      layer = makeLayer(text, pendingUG, opts);
+      layer = makeLayer(text, pendingUG, opts); useParts();
       // remember it for this song, so it comes back the next time the song is opened
       try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: pendingUG?.meta || null, opts }); } catch {}
       if (part === 'full') { part = 'chords'; localStorage[partKey()] = part; } // you pasted chords: show them
