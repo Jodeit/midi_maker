@@ -109,9 +109,9 @@ struct ContentView: View {
             .sheet(isPresented: $showBluetooth) {
                 BluetoothMIDIView()
             }
-            // Songs: a drawer from the right, like the player's Settings (the title or the Songs button opens it)
+            // Songs: a drawer from the left (Settings comes from the right) (the title or the Songs button opens it)
             .overlay {
-                SideDrawer(isOpen: $showMake, anchor: songsAnchor, title: "Songs", icon: "music.note.list") {
+                SideDrawer(isOpen: $showMake, anchor: songsAnchor, title: "Songs", icon: "music.note.list", fromLeft: true) {
                     MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
                                  onUseTab: { data in ugTab = (UUID(), data); showMake = false },
                                  onClose: { withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = false } })
