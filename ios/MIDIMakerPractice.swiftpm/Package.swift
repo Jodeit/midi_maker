@@ -31,7 +31,8 @@ let package = Package(
                 .portraitUpsideDown(.when(deviceFamilies: [.pad]))
             ],
             capabilities: [
-                .bluetoothAlways(purposeString: "Bluetooth lets you connect a wireless MIDI keyboard.")
+                .bluetoothAlways(purposeString: "Bluetooth lets you connect a wireless MIDI keyboard."),
+                .microphone(purposeString: "Keys listens to your acoustic piano so it can tell which keys you play.")
             ],
             // lets songs made on the iPad keep going in the background (JobCenter.swift)
             additionalInfoPlistContentFilePath: "BackgroundTasks.plist"
