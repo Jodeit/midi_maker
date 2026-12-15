@@ -169,7 +169,7 @@ struct MakeMIDIView: View {
                     } header: { Text("Your songs") } footer: {
                         VStack(alignment: .leading, spacing: 4) {
                             if let week = SongLibrary.weekLine { Text(week).foregroundStyle(Color.accentColor) }
-                            if library.count > 1 { Text("The songs you played last are at the top.") }
+                            if library.count > 1 { Text("Most recently played or made first.") }
                         }
                     }
                 }
