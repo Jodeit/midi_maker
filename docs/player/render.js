@@ -28,6 +28,18 @@ export const THEMES = {
     ink: '#141a2c', staff: '#8b94aa', auto: '#9aa3b8', hit: '#0e9e83', sheetMiss: '#e0434f', wait: '#e0a000' },
 };
 
+/** A loop handle: a pill centred on (x, y) with grip dots and Start/End, brighter while held. */
+export function loopHandle(g, x, y, text, held) {
+  const w = 56, h = 22;
+  g.save();
+  g.fillStyle = held ? '#c9bcff' : 'rgba(160,140,255,0.92)';
+  g.beginPath(); g.roundRect(x - w / 2, y - h / 2, w, h, h / 2); g.fill();
+  g.fillStyle = '#1a1440'; g.font = '600 11px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, x + 5, y + 0.5);
+  for (const dy of [-4, 0, 4]) { g.beginPath(); g.arc(x - w / 2 + 9, y + dy, 1.3, 0, 7); g.fill(); }
+  g.restore();
+}
+
 /** Key layout for pitches lo..hi (widened to whole octaves, at least 3). */
 export function layout(lo, hi, width) {
   lo = Math.min(lo - 2, 60);
@@ -92,7 +104,9 @@ export function draw(g, W, H, v) {
     g.fillStyle = 'rgba(160,140,255,0.6)';
     if (yb > 0 && yb < rollH) g.fillRect(0, yb, W, 2);
     if (ya > 0 && ya < rollH) g.fillRect(0, ya, W, 2);
-  }
+    // where its edges are, for app.js to draw the drag handles over the notes and hit-test them
+    if (v.loopEdges) Object.assign(v.loopEdges, { axis: 'y', a: ya, b: yb, min: -11, max: rollH + 11 });
+  } else if (v.loopEdges) Object.assign(v.loopEdges, { a: null, b: null });
 
   // notes (white-key lanes first so black-key notes sit on top)
   g.font = `600 ${Math.max(9, Math.min(13, lay.ww * 0.45))}px system-ui, sans-serif`;
