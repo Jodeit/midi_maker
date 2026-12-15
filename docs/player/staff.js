@@ -445,12 +445,19 @@ export function spacing(eng, k) {
   for (const st of Object.values(eng.clefs || {})) st.forEach((c, i) => { if (i) add(c.b, 2.6); });
   for (const [id, w] of extra) left.set(id, (left.get(id) || 0) + w);
   const ids = [...new Set([...right.keys(), ...left.keys()])].sort((a, b) => a - b);
-  const bs = [ids.length ? ids[0] / 48 : 0], us = [0];
+  // One steady width per beat for the whole song, so the music scrolls at an even speed (Tom: a
+  // variable width made the scroll speed up in busy bars). It is wide enough for nearly every
+  // pair of neighbours (95th percentile of the room they need), capped so sparse songs stay readable.
+  const ratios = [];
   for (let i = 1; i < ids.length; i++) {
     const db = (ids[i] - ids[i - 1]) / 48;
-    const need = (right.get(ids[i - 1]) || 0) + (left.get(ids[i]) || 0);
-    bs.push(ids[i] / 48); us.push(us[i - 1] + Math.max(k * db, need));
+    ratios.push(((right.get(ids[i - 1]) || 0) + (left.get(ids[i]) || 0)) / db);
   }
+  ratios.sort((a, b) => a - b);
+  const p95 = ratios.length ? ratios[Math.floor(0.95 * (ratios.length - 1))] : 0;
+  k = Math.max(k, Math.min(p95, k * 2.5));
+  const bs = [ids.length ? ids[0] / 48 : 0], us = [0];
+  for (let i = 1; i < ids.length; i++) { bs.push(ids[i] / 48); us.push(bs[i] * k - bs[0] * k); }
   const n = bs.length;
   const find = (arr, x) => { let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m] <= x) lo = m; else hi = m; } return lo; };
   const sp = {
@@ -501,11 +508,12 @@ export function drawStaff(g, W, H, v) {
   const playX = Math.round(panel + Math.max(s * 3, Math.min(ppb * 1.2, W * 0.16)));
   const now = beatPos(beats, v.time);
   const sp = spacing(eng, ppb / s);
-  // where the music is: averaged over a few tenths of a beat, so the scroll eases between wide and tight
-  // stretches instead of jumping speed at each note
-  let uNow = 0;
-  for (let k = -3; k <= 3; k++) uNow += sp.u(now + k * 0.12);
-  uNow /= 7;
+  // where the music is: the beat grid tracked from a recording wobbles a little from beat to beat, so the
+  // scroll follows its average over a second (centred, so a note still meets the line when it sounds)
+  // instead of changing speed at every beat
+  let bSm = 0;
+  for (let k = -5; k <= 5; k++) bSm += beatPos(beats, v.time + k * 0.1);
+  const uNow = sp.u(bSm / 11);
   const xOf = (b) => playX + (sp.u(b) - uNow) * s;
   const bFrom = sp.b(uNow - (playX - panel) / s) - 1, bTo = sp.b(uNow + (W - playX) / s) + 1;
   const topOf = (staff) => (staff === 'R' ? L.trebleTop : L.bassTop);
