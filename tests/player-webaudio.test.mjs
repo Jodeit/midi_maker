@@ -84,6 +84,32 @@ await b.setLevel('drums', 0.2);
 for (let i = 0; i < 50 && b.abuf === before; i++) await new Promise((r) => setTimeout(r, 5));
 assert.notEqual(b.abuf, before);
 
+// another key: two semitones up at half speed plays the copy r times as fast, same song timing
+{
+  const r = 2 ** (2 / 12);
+  b.setShift(2);
+  for (let i = 0; i < 100 && b.abuf.shift !== 2; i++) await new Promise((res) => setTimeout(res, 5));
+  assert.equal(b.abuf.shift, 2, 'moved copy ready');
+  const s2 = started.at(-1);
+  assert.ok(Math.abs(s2.playbackRate.value - r) < 1e-9, 'played r times as fast');
+  assert.ok(Math.abs(b.abuf.buffer.duration * b.abuf.per - 10) < 0.02, 'song length kept');
+  ctx.currentTime = s2.when + 1;
+  assert.ok(Math.abs(b.nodeTime() - (s2.off * b.abuf.per + 0.5)) < 1e-9, 'still half a second of song per second');
+  b.setShift(0);
+  for (let i = 0; i < 100 && b.abuf.shift !== 0; i++) await new Promise((res) => setTimeout(res, 5));
+  assert.equal(started.at(-1).playbackRate.value, 1);
+}
+// pitch: stretch by 1/r then play r times as fast = the tone moves up by r (zero crossings per second)
+{
+  const f = 440, n = RATE * 2, x = new Float32Array(n), r = 2 ** (3 / 12);
+  for (let i = 0; i < n; i++) x[i] = Math.sin((2 * Math.PI * f * i) / RATE);
+  const y = await stretch(x, 1 / r);
+  assert.ok(Math.abs(y.length - n * r) < 2);
+  let zc = 0; for (let i = RATE; i < RATE * 2; i++) if ((y[i - 1] < 0) !== (y[i] < 0)) zc++;
+  // one second of y played r times as fast lasts 1/r s: the tone is f * r
+  assert.ok(Math.abs((zc / 2) * r - f * r) < f * r * 0.03, 'moved up: ' + (zc / 2) * r);
+}
+
 // pause stops it; everything muted stops it too
 e.playing = false; b.follow(e); assert.equal(b.node, null);
 console.log('player-webaudio ok');
