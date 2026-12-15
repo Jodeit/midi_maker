@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-22';
+export const PLAYER_VERSION = '2026.12.15-23';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -163,6 +163,8 @@ function compose() {
 }
 /** What the engine plays: Simplify first, then your edits on top, so a note you move to the other hand or
  *  remove never makes Simplify drop or bring back other notes. */
+/** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
+const sheetH = (H) => Math.round((H - keyH) * 0.64);
 const playable = (score) => withEdits(simplify(withoutSources(score), +$('simplify').value));
 function composeRaw() {
   if (!layer) return song;
@@ -1467,7 +1469,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag.moved && Math.abs(sheetView ? dx : dy) < 6) return;
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   if (sheetView) { // sheet music: drag left to move on through the song, right to go back
-    const beats = engine.score.beats, L = staffLayout(W, H - keyH, lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+    const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
     engine.seek(timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) - dx / L.s)));
   } else engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
@@ -1904,9 +1906,12 @@ function frame(now) {
     };
     if (sheetView) {
       sheetHits = [];
-      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
-      // the keys light up in each hand's colour as the notes play (no amber hint for the note it waits for)
-      drawKeys(g, W, H, { ...view, waitAt: null });
+      // staff on top; under it a strip of falling notes at the usual speed, then the keys
+      const sh = sheetH(H), strip = H - keyH - sh;
+      g.save(); g.translate(0, sh);
+      draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: null });
+      g.restore();
+      drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
     } else draw(g, W, H, view);
     if (engine.loop && !editing) { // the loop's drag handles, over the notes (one you hold stays in view at the edge)
       const rollH = H - keyH, E = loopEdges;

@@ -505,9 +505,11 @@ export function drawStaff(g, W, H, v) {
   const maxSig = Math.max(...keys.map((k) => Math.abs(k.key?.sig || 0)));
   const ksW = maxSig * s * 1.05;
   const panel = s * 1.8 + s * 3.4 + ksW + s * 2.6;
-  const playX = Math.round(panel + Math.max(s * 3, Math.min(ppb * 1.2, W * 0.16)));
   const now = beatPos(beats, v.time);
   const sp = spacing(eng, ppb / s);
+  // the play line sits about half a bar in, so what you just played stays in view behind it
+  const pxBeat = (sp.u(1) - sp.u(0)) * s;
+  const playX = Math.round(panel + Math.max(s * 3, Math.min(pxBeat * (eng.bpb || 4) / 2 + s, W * 0.4)));
   // where the music is: the beat grid tracked from a recording wobbles a little from beat to beat, so the
   // scroll follows its average over a second (centred, so a note still meets the line when it sounds)
   // instead of changing speed at every beat
