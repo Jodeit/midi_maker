@@ -44,6 +44,9 @@ struct MakeMIDIView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var filter = ""
     @State private var showAll = false
+    /// A song read from a pasted Spotify link, while its YouTube recording is picked.
+    @State private var spotify: SpotifyTrack?
+    @State private var readingSpotify = false
 
     /// Songs listed before "Show all"; a search box shows from this many on.
     static let shortList = 8
@@ -214,7 +217,7 @@ struct MakeMIDIView: View {
                             TextField("Search YouTube or paste a link", text: $link)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .submitLabel(isLink ? .go : .search)
-                                .onSubmit { isLink ? makeHere() : (showPicker = true) }
+                                .onSubmit { isSpotify ? findSpotify() : isLink ? makeHere() : (showPicker = true) }
                             if !link.isEmpty {
                                 Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                                     .buttonStyle(.borderless)
@@ -222,13 +225,21 @@ struct MakeMIDIView: View {
                             Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
                                 .buttonStyle(.borderless)
                         }
-                        if isLink {
+                        if isSpotify {
+                            Button { findSpotify() } label: {
+                                HStack {
+                                    Label("Find this Spotify song on YouTube", systemImage: "music.note")
+                                    if readingSpotify { Spacer(); ProgressView() }
+                                }
+                            }
+                            .disabled(readingSpotify)
+                        } else if isLink {
                             Button("Make this song") { makeHere() }
                         } else {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
                         }
                     } footer: {
-                        Text("The song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here.")
+                        Text("The song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here. A Spotify song link works too: Spotify doesn't share its audio, so the same song is looked up on YouTube for you to pick.")
                     }
                     Section {
                         DisclosureGroup("Backup way, if YouTube stops working: a-Shell") {
@@ -260,7 +271,7 @@ struct MakeMIDIView: View {
                             TextField("Search YouTube or paste a link", text: $link)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                                 .submitLabel(isLink ? .go : .search)
-                                .onSubmit { isLink ? startLink() : runSearch() }
+                                .onSubmit { isSpotify ? findSpotify() : isLink ? startLink() : runSearch() }
                             if !link.isEmpty {
                                 Button { link = ""; results = []; suggestions = []; searchError = nil } label: {
                                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
@@ -270,7 +281,10 @@ struct MakeMIDIView: View {
                             Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
                                 .buttonStyle(.borderless)
                         }
-                        if isLink {
+                        if isSpotify {
+                            Button("Find this Spotify song on YouTube") { findSpotify() }
+                                .disabled(readingSpotify)
+                        } else if isLink {
                             Button("Make MIDI") { startLink() }
                                 .disabled(backend.isEmpty)
                         } else if !suggestions.isEmpty {
@@ -375,10 +389,19 @@ struct MakeMIDIView: View {
             } message: {
                 if let renameError { Text(renameError) }
             }
-            .sheet(isPresented: $showPicker) {
-                YouTubePicker(query: isLink ? "" : link.trimmingCharacters(in: .whitespaces), title: "Tap the song") { picked in
-                    link = picked
-                    makeHere()
+            .sheet(isPresented: $showPicker, onDismiss: { spotify = nil }) {
+                if let sp = spotify {
+                    // a Spotify song: its YouTube search, then the song is saved under Spotify's name
+                    YouTubePicker(query: sp.query, title: "Tap \u{201C}\(sp.title)\u{201D}" + (sp.length.map { " (\($0))" } ?? "")) { picked in
+                        center.makeOnDevice(youtube: picked, fast: fastModels, title: SongLibrary.safeName(sp.songName), keepName: true)
+                        link = ""; error = nil; spotify = nil
+                        added = "Added \u{201C}\(sp.songName)\u{201D}. It's being downloaded and made under Making now at the top."
+                    }
+                } else {
+                    YouTubePicker(query: isLink ? "" : link.trimmingCharacters(in: .whitespaces), title: "Tap the song") { picked in
+                        link = picked
+                        makeHere()
+                    }
                 }
             }
             .sheet(item: $preview) { v in
@@ -481,6 +504,27 @@ struct MakeMIDIView: View {
         }
         link = ""; error = nil
         added = "Getting it with a-Shell. You'll be brought back here, and it shows under Making now."
+    }
+
+    private var isSpotify: Bool { SpotifyLink.isSpotify(link) }
+
+    /// A Spotify link: read the song's name and artist from Spotify, then find its recording on YouTube.
+    /// On this iPad the YouTube search opens to tap the right video; with the Mac, its search list fills in.
+    private func findSpotify() {
+        guard !readingSpotify else { return }
+        readingSpotify = true; error = nil; added = nil
+        let text = link, onMac = source == "link"
+        Task {
+            do {
+                let t = try await SpotifyLink.lookup(text)
+                await MainActor.run {
+                    readingSpotify = false
+                    if onMac { link = t.query; runSearch() } else { spotify = t; showPicker = true }
+                }
+            } catch {
+                await MainActor.run { readingSpotify = false; self.error = error.localizedDescription }
+            }
+        }
     }
 
     /// Downloads the video's audio on this iPad (YouTubeDirect) and makes the song, under Making now.
