@@ -717,9 +717,18 @@ function stemUp(it, mid) {
 }
 
 /** Colour of a note head: what happened to it (played, missed, waited for), or ink. */
+/** The hand of a head's note that is sounding right now, else null. */
+function soundingHand(h, v) {
+  if (v.time == null) return null;
+  for (const n of h.notes) if (n.t <= v.time + 0.02 && v.time < n.t + Math.max(n.d || 0, 0.12)) return n.hand || 'R';
+  return null;
+}
+
 function headColor(h, v, mode, T) {
   const ns = h.notes;
   if (ns.some((n) => n.miss)) return T.sheetMiss;
+  const sh = soundingHand(h, v);
+  if (sh && T.hand?.[sh]) return T.hand[sh];
   if (ns.length && ns.every((n) => n.hit)) return T.hit;
   if (v.waitAt != null && mode === 'you' && ns.some((n) => !n.hit && Math.abs(n.t - v.waitAt) < 0.03)) return T.wait;
   return mode === 'auto' ? T.auto : T.ink;
@@ -752,7 +761,10 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
     const y = yOf(staff, h.step);
     const hx = x + side[i] * headW;
     g.fillStyle = headColor(h, v, mode, T);
+    const lit = soundingHand(h, v) && !h.notes.some((n) => n.miss);
+    if (lit) { g.shadowColor = g.fillStyle; g.shadowBlur = s * 1.6; }
     g.fillText(glyph, hx, y);
+    if (lit) g.shadowBlur = 0;
     if (v.hits) v.hits.push({ x: hx + headW / 2, y, notes: h.notes });
     if (v.sel && h.notes.some((n) => (n.key || n.p + '@' + n.t.toFixed(3)) === v.sel)) { // Edit: the selected note
       g.save(); g.strokeStyle = T.ink; g.lineWidth = 2; g.setLineDash([4, 3]); g.shadowColor = T.ink; g.shadowBlur = 8;
