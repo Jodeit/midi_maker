@@ -31,6 +31,8 @@ struct SongJob: Identifiable, Codable, Equatable {
     var backend = ""
     var key = ""
     var hasTab = false
+    /// The song keeps `title` rather than the YouTube video's name (e.g. a song picked from a Spotify link).
+    var keepName: Bool?
 
     // made on this iPad
     var fast = false
@@ -122,10 +124,11 @@ final class JobCenter: ObservableObject {
 
     /// A YouTube video, got and made on this iPad (YouTubeDirect gets the audio first, then the usual steps).
     /// With a `tab` (Use this tab) the song keeps `title` and gets the tab attached when it's done.
-    func makeOnDevice(youtube link: String, fast: Bool, title: String? = nil, tab: String? = nil) {
+    func makeOnDevice(youtube link: String, fast: Bool, title: String? = nil, tab: String? = nil, keepName: Bool = false) {
         var job = SongJob(kind: .device, title: title ?? "YouTube song")
         job.fast = fast
         job.link = link
+        if keepName { job.keepName = true }
         if let tab {
             try? FileManager.default.createDirectory(at: Self.folder(job.id), withIntermediateDirectories: true)
             try? tab.write(to: Self.folder(job.id).appendingPathComponent("tab.json"), atomically: true, encoding: .utf8)
@@ -328,7 +331,7 @@ final class JobCenter: ObservableObject {
         save()
         UIApplication.shared.isIdleTimerDisabled = true  // don't let the screen lock while it works
         startContinuedProcessing(title: j.title)
-        let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title, keepTitle = j.hasTab
+        let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title, keepTitle = j.hasTab || j.keepName == true
         deviceTask = Task.detached(priority: .userInitiated) {
             var title = jobTitle
             var last = CFAbsoluteTimeGetCurrent()
@@ -343,7 +346,7 @@ final class JobCenter: ObservableObject {
                         last = now
                         Task { @MainActor in JobCenter.shared.deviceProgress(id, stage: "Getting the song from YouTube", progress: p) }
                     }
-                    if !keepTitle { title = file.deletingPathExtension().lastPathComponent }  // a tab's song keeps the tab's name
+                    if !keepTitle { title = file.deletingPathExtension().lastPathComponent }  // a tab's (or Spotify) song keeps its name
                     try FileManager.default.moveItem(at: file, to: dir.appendingPathComponent("input.m4a"))
                     let named = title
                     await MainActor.run { JobCenter.shared.update(id) { $0.title = named }; JobCenter.shared.save() }
