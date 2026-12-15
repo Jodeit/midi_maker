@@ -47,6 +47,9 @@ struct ContentView: View {
                       onBluetoothRequest: { showBluetooth = true },
                       onMakeMIDI: { showMake = true },
                       onSettings: { showSettings = true },
+                      onAppAction: { action in
+                          if action == "reload" { reloadToken = UUID() } else if action == "spike" { showSpike = true }
+                      },
                       onPageUI: { pageHasUI = $0 },
                       onLoadFailed: { loadError = $0 })
             // Songs: tap the song title (top left). Settings: the gear (top right). The keyboard stays clear.
