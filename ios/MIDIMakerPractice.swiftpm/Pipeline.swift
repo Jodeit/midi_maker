@@ -134,7 +134,8 @@ enum Pipeline {
             }
 
             let total = CFAbsoluteTimeGetCurrent() - t0
-            let report = (["\(opt.demucs.model == "HTDemucs6s_fp32" ? "fp32" : "fp16 GPU") on \(UIDevice.current.model), iPadOS \(UIDevice.current.systemVersion)",
+            let (model, osVersion) = await MainActor.run { (UIDevice.current.model, UIDevice.current.systemVersion) }
+            let report = (["\(opt.demucs.model == "HTDemucs6s_fp32" ? "fp32" : "fp16 GPU") on \(model), iPadOS \(osVersion)",
                            "Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes",
                            "Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)"]
                           + lines + ["Peak memory \(Int(peak.value)) MB"]).joined(separator: "\n")

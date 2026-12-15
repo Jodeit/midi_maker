@@ -75,7 +75,11 @@ struct ContentView: View {
                 JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
                     .padding(.top, 62)
             }
-            .onAppear { Bench.startIfAsked() }  // a speed test started from the Mac (Bench.swift)
+            .onAppear {
+                Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
+                // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet
+                if ProcessInfo.processInfo.arguments.contains("-KEYS_SHOW_SONGS") { showMake = true }
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { center.sceneChanged(onScreen: true) }
                 else if phase == .background { center.sceneChanged(onScreen: false) }
@@ -102,6 +106,7 @@ struct ContentView: View {
             .sheet(isPresented: $showMake) {
                 MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
                              onUseTab: { data in ugTab = (UUID(), data); showMake = false })
+                    .bigSheet()
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()
@@ -141,6 +146,13 @@ extension ContentView {
               let title = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { return nil }
         return title
+    }
+}
+
+extension View {
+    /// On iPadOS 18 and later, a page-size sheet instead of the small centred form sheet, so Songs shows more at once.
+    @ViewBuilder func bigSheet() -> some View {
+        if #available(iOS 18.0, *) { presentationSizing(.page) } else { self }
     }
 }
 

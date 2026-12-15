@@ -107,7 +107,8 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   // clipping
   assert.equal(mixParts({ a: new Int16Array([30000]), b: new Int16Array([30000]) }, { a: 1, b: 1 })[0], 32767);
   // while the parts decode, the whole recording plays
-  let release; const slow = new Backing({ decode: () => new Promise((r) => { release = () => r(new Int16Array(4)); }), remixDelay: 0 });
+  const waiting = []; const slow = new Backing({ decode: () => new Promise((r) => waiting.push(() => r(new Int16Array(4)))), remixDelay: 0 });
+  const release = () => waiting.shift()?.(); // parts decode a few at a time
   const p = slow.set({ vocals: 'https://x/vocals', drums: 'https://x/drums', bass: 'https://x/bass', song: 'https://x/song' });
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(slow.src, 'https://x/song'); assert.equal(slow.status, 'decoding');
