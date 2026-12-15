@@ -162,7 +162,7 @@ struct PlayerWebView: UIViewRepresentable {
                                                           arguments: ["tracks": Self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
                     }
                 } catch {
-                    await MainActor.run { self?.splitting = nil }
+                    await MainActor.run { [weak self] in self?.splitting = nil }
                     let msg = (try? String(data: JSONSerialization.data(withJSONObject: [error.localizedDescription]), encoding: .utf8)) ?? "[\"\"]"
                     report("window.__splitDone && window.__splitDone(\(titleJS)[0], \(msg)[0])")
                 }
