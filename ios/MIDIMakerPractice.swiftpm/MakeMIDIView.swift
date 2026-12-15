@@ -137,8 +137,9 @@ struct MakeMIDIView: View {
                                 Button { onOpen(song); dismiss() } label: {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(song.title).foregroundStyle(.primary)
-                                            Text(Self.details(song)).font(.caption).foregroundStyle(.secondary)
+                                            // plain colours: inside a borderless button .primary/.secondary would take the teal tint
+                                            Text(song.title).foregroundStyle(Color.primary)
+                                            Text(Self.details(song)).font(.caption).foregroundStyle(Color.secondary)
                                         }
                                         Spacer()
                                     }

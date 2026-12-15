@@ -106,6 +106,7 @@ struct ContentView: View {
             .sheet(isPresented: $showMake) {
                 MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
                              onUseTab: { data in ugTab = (UUID(), data); showMake = false })
+                    .bigSheet()
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()
@@ -145,6 +146,13 @@ extension ContentView {
               let title = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { return nil }
         return title
+    }
+}
+
+extension View {
+    /// On iPadOS 18 and later, a page-size sheet instead of the small centred form sheet, so Songs shows more at once.
+    @ViewBuilder func bigSheet() -> some View {
+        if #available(iOS 18.0, *) { presentationSizing(.page) } else { self }
     }
 }
 
