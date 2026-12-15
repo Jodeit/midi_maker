@@ -23,7 +23,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-5';
+export const PLAYER_VERSION = '2026.12.15-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -36,9 +36,10 @@ loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
 /** The score as notation, made again only when the notes, the hands or the key change. */
 function sheetFor(score) {
   const key = keyInfo || detectKey(score.notes, score.sheet?.key || '');
-  const id = engine.hands.R + engine.hands.L + (key?.sig ?? '');
+  const easy = $('rhythm').value === 'easy';
+  const id = engine.hands.R + engine.hands.L + (key?.sig ?? '') + easy;
   if (!sheetEng || sheetEng.score !== score || sheetEng.id !== id) {
-    sheetEng = { score, id, eng: engrave(score, key, meter(score).bpb, engine.hands) };
+    sheetEng = { score, id, eng: engrave(score, key, meter(score).bpb, engine.hands, { easy }) };
   }
   return sheetEng.eng;
 }
@@ -964,13 +965,14 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   mapOn = $('mapOn').checked;
   sheetView = $('view').value === 'sheet';
+  $('rhythmRow').hidden = !sheetView;
   document.body.classList.toggle('sheet', sheetView);
   if (sheetView && editing) endEdit(true);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, nowOn, mapOn, view: $('view').value,
+    fingers, nowOn, mapOn, view: $('view').value, rhythm: $('rhythm').value,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   });
@@ -982,6 +984,7 @@ try {
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   if (s.view) $('view').value = s.view;
+  if (s.rhythm) $('rhythm').value = s.rhythm;
 } catch {}
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
 const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); applyControls(); };
@@ -993,6 +996,7 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
 for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'view']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
+$('rhythm').onchange = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
 function handsFromRL() {

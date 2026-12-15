@@ -42,4 +42,42 @@ assert.equal(engrave(sc, null, 4, { R: 'you', L: 'hide' }).staves.L.length, 0);
 const wob = buildScore([{ name: 'Right hand', notes: [{ t: 0.02, d: 0.2, p: 72 }, { t: 0.27, d: 0.2, p: 74 }, { t: 0.26, d: 0.2, p: 77 }] }]);
 const w = engrave(wob, detectKey(wob.notes), 4).staves.R.filter((i) => i.kind === 'chord');
 assert.deepEqual(w.map((i) => [i.b, i.heads.length]), [[0, 1], [0.5, 2]]);
+
+// ties: a note held over the bar line is cut there and tied; a length no single value shows is tied too
+const C = { pc: 0, minor: false, sig: 0, fromSheet: true };
+const one = (notes) => buildScore([{ name: 'Right hand', notes }]); // 120 bpm: a beat is 0.5 s, a bar 2 s
+const tied = engrave(one([{ t: 1, d: 2, p: 72 }]), C, 4).staves.R.filter((i) => i.kind === 'chord');
+assert.deepEqual(tied.map((i) => [i.b, i.val, !!i.tie, i.tied]), [[2, 2, true, false], [4, 2, false, true]], 'half tied over the bar line');
+const odd = engrave(one([{ t: 0, d: 0.625, p: 72 }, { t: 1, d: 0.5, p: 74 }]), C, 4, undefined, {}).staves.R.filter((i) => i.kind === 'chord');
+assert.deepEqual(odd.slice(0, 2).map((i) => i.val), [1, 0.25], 'quarter tied to a sixteenth');
+assert.equal(odd[1].heads[0].acc, null);
+// a tied-over accidental is not shown again
+const sharp = engrave(one([{ t: 1.5, d: 1, p: 73 }]), C, 4).staves.R.filter((i) => i.kind === 'chord');
+assert.deepEqual(sharp.map((i) => i.heads[0].acc), [1, null]);
+// off-beat eighth then a quarter: syncopation stays a quarter, not tied eighths
+const sync = engrave(one([{ t: 0, d: 0.25, p: 72 }, { t: 0.25, d: 0.5, p: 74 }, { t: 0.75, d: 0.25, p: 76 }]), C, 4).staves.R.filter((i) => i.kind === 'chord');
+assert.deepEqual(sync.map((i) => i.val), [0.5, 1, 0.5]);
+
+// triplets: three notes evenly across a beat
+const tri = engrave(one([0, 1 / 6, 2 / 6, 0.5, 0.75].map((t, i) => ({ t, d: 0.15, p: 72 + i }))), C, 4).staves.R.filter((i) => i.kind === 'chord');
+assert.deepEqual(tri.slice(0, 3).map((i) => [+i.b.toFixed(3), +i.val.toFixed(3), i.dv, i.trip]), [[0, 0.333, 0.5, 0], [0.333, 0.333, 0.5, 0], [0.667, 0.333, 0.5, 0]]);
+assert.ok(tri[0].beam && tri[0].beam === tri[2].beam, 'triplet beamed');
+assert.deepEqual(tri.slice(3).map((i) => [i.b, i.trip]), [[1, null], [1.5, null]], 'next beat is plain eighths');
+// a triplet with a rest first
+const triR = engrave(one([1 / 6, 2 / 6].map((t, i) => ({ t, d: 0.15, p: 72 + i }))), C, 4).staves.R;
+assert.equal(triR[0].kind, 'rest'); assert.equal(triR[0].trip, 0);
+// easy reading: no sixteenths or triplets
+const easy = engrave(one([0, 1 / 6, 2 / 6, 0.5, 0.625].map((t, i) => ({ t, d: 0.1, p: 72 + i }))), C, 4, undefined, { easy: true }).staves.R;
+assert.ok(easy.every((i) => i.trip == null && (i.kind === 'rest' || i.val >= 0.5)));
+// four eighths on beats 1-2 share one beam
+const four = engrave(one([0, 0.25, 0.5, 0.75].map((t, i) => ({ t, d: 0.2, p: 72 + i }))), C, 4).staves.R.filter((i) => i.kind === 'chord');
+assert.equal(new Set(four.map((i) => i.beam)).size, 1);
+// every bar adds up
+for (const sc2 of [sc, one([1 / 6, 2 / 6, 0.9, 1.3, 2.1].map((t, i) => ({ t, d: 0.7, p: 60 + i })))]) {
+  const en = engrave(sc2, C, 4);
+  for (const st of Object.values(en.staves)) for (const bar of en.bars) {
+    const sum = st.filter((i) => i.b >= bar.b - 1e-6 && i.b < bar.b + 4 - 1e-6).reduce((a, i) => a + i.val, 0);
+    assert.ok(Math.abs(sum - 4) < 1e-3, `bar ${bar.n} adds to ${sum}`);
+  }
+}
 console.log('player-staff ok');
