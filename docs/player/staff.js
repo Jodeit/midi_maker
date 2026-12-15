@@ -501,7 +501,11 @@ export function drawStaff(g, W, H, v) {
   const playX = Math.round(panel + Math.max(s * 3, Math.min(ppb * 1.2, W * 0.16)));
   const now = beatPos(beats, v.time);
   const sp = spacing(eng, ppb / s);
-  const uNow = sp.u(now);
+  // where the music is: averaged over a few tenths of a beat, so the scroll eases between wide and tight
+  // stretches instead of jumping speed at each note
+  let uNow = 0;
+  for (let k = -3; k <= 3; k++) uNow += sp.u(now + k * 0.12);
+  uNow /= 7;
   const xOf = (b) => playX + (sp.u(b) - uNow) * s;
   const bFrom = sp.b(uNow - (playX - panel) / s) - 1, bTo = sp.b(uNow + (W - playX) / s) + 1;
   const topOf = (staff) => (staff === 'R' ? L.trebleTop : L.bassTop);
