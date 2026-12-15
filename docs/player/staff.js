@@ -347,6 +347,55 @@ export function loadMusicFont(url) {
 }
 export const musicFontReady = () => fontReady;
 
+/**
+ * Horizontal layout, in staff spaces: each beat gets k spaces, but a stretch between two onsets is never narrower
+ * than its notes need (head, dot, flag, the next chord's accidentals, a bar line), so busy bars open up instead
+ * of piling up. Returns u(b) (beat -> spaces from the start) and its inverse b(u). Cached per k on the notation.
+ */
+export function spacing(eng, k) {
+  eng._sp ||= new Map();
+  const key = k.toFixed(3);
+  if (eng._sp.has(key)) return eng._sp.get(key);
+  const right = new Map(), left = new Map(); // beat -> room needed after / before it
+  const put = (m, b, w) => { const id = Math.round(b * 48); m.set(id, Math.max(m.get(id) || 0, w)); };
+  for (const items of Object.values(eng.staves)) for (const it of items) {
+    if (it.kind === 'rest') { put(right, it.b, it.whole ? 0 : 1.6); continue; }
+    const seconds = it.heads.some((h, i) => i && h.step - it.heads[i - 1].step === 1);
+    let w = (it.dv >= 4 ? 1.7 : 1.18) + (seconds ? 1.18 : 0) + 0.55;
+    if ([3, 1.5, 0.75].includes(it.dv)) w += 0.7;
+    if (!it.beam && it.dv < 1) w += 0.9; // a flag
+    put(right, it.b, w);
+    const accs = it.heads.filter((h) => h.acc != null).length;
+    if (accs) put(left, it.b, 0.4 + 1.25 * Math.min(3, accs > 1 ? 2 : 1));
+  }
+  for (const bar of eng.bars) put(left, bar.b, 1.2);
+  const ids = [...new Set([...right.keys(), ...left.keys()])].sort((a, b) => a - b);
+  const bs = [ids.length ? ids[0] / 48 : 0], us = [0];
+  for (let i = 1; i < ids.length; i++) {
+    const db = (ids[i] - ids[i - 1]) / 48;
+    const need = (right.get(ids[i - 1]) || 0) + (left.get(ids[i]) || 0);
+    bs.push(ids[i] / 48); us.push(us[i - 1] + Math.max(k * db, need));
+  }
+  const n = bs.length;
+  const find = (arr, x) => { let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m] <= x) lo = m; else hi = m; } return lo; };
+  const sp = {
+    u: (b) => {
+      if (n < 2 || b <= bs[0]) return us[0] + (b - bs[0]) * k;
+      if (b >= bs[n - 1]) return us[n - 1] + (b - bs[n - 1]) * k;
+      const i = find(bs, b);
+      return us[i] + (b - bs[i]) / (bs[i + 1] - bs[i]) * (us[i + 1] - us[i]);
+    },
+    b: (u) => {
+      if (n < 2 || u <= us[0]) return bs[0] + (u - us[0]) / k;
+      if (u >= us[n - 1]) return bs[n - 1] + (u - us[n - 1]) / k;
+      const i = find(us, u);
+      return bs[i] + (u - us[i]) / (us[i + 1] - us[i]) * (bs[i + 1] - bs[i]);
+    },
+  };
+  eng._sp.set(key, sp);
+  return sp;
+}
+
 /** Geometry shared by drawing and touch: staff space, where each staff sits, the play line. */
 export function staffLayout(W, H, zoom = 3) {
   const s = Math.max(7, Math.min(16, H / 20)); // staff space in px
@@ -374,8 +423,10 @@ export function drawStaff(g, W, H, v) {
   const panel = s * 1.8 + s * 3.4 + ksW + s * 2.6;
   const playX = Math.round(panel + Math.max(s * 3, Math.min(ppb * 1.2, W * 0.16)));
   const now = beatPos(beats, v.time);
-  const xOf = (b) => playX + (b - now) * ppb;
-  const bFrom = now - (playX - panel) / ppb - 1, bTo = now + (W - playX) / ppb + 1;
+  const sp = spacing(eng, ppb / s);
+  const uNow = sp.u(now);
+  const xOf = (b) => playX + (sp.u(b) - uNow) * s;
+  const bFrom = sp.b(uNow - (playX - panel) / s) - 1, bTo = sp.b(uNow + (W - playX) / s) + 1;
   const yOf = (staff, step) => (staff === 'R' ? L.trebleTop + (TREBLE.top - step) * s / 2 : L.bassTop + (BASS.top - step) * s / 2);
 
   g.fillStyle = T.bg; g.fillRect(0, 0, W, H);
