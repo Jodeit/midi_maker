@@ -600,7 +600,12 @@ export function drawStaff(g, W, H, v) {
   g.fillStyle = v.waiting ? T.wait : T.hitLine;
   g.shadowColor = g.fillStyle; g.shadowBlur = 8;
   g.globalAlpha = 0.9;
-  g.fillRect(playX - 1.5 - s * 0.6, L.trebleTop - s * 2, 3, L.bassTop + 6 * s - L.trebleTop);
+  const lineX = playX - s * 0.6, lineTop = L.trebleTop - s * 2, lineBot = L.bassTop + 6 * s;
+  g.fillRect(lineX - 2, lineTop, 4, lineBot - lineTop);
+  // a marker at each end, so the line reads as "you are here" and not as a bar line
+  const tri = s * 0.75;
+  g.beginPath(); g.moveTo(lineX - tri, lineTop - tri * 1.2); g.lineTo(lineX + tri, lineTop - tri * 1.2); g.lineTo(lineX, lineTop); g.fill();
+  g.beginPath(); g.moveTo(lineX - tri, lineBot + tri * 1.2); g.lineTo(lineX + tri, lineBot + tri * 1.2); g.lineTo(lineX, lineBot); g.fill();
   g.globalAlpha = 1; g.shadowBlur = 0;
 
   // notes and rests
@@ -663,6 +668,18 @@ export function drawStaff(g, W, H, v) {
       }
     }
     g.textAlign = 'left';
+  }
+
+  // what's already played, behind the line, fades back so the music still to come stands out
+  {
+    const x1 = lineX - s * 0.9, fade = s * 2.5;
+    if (x1 > panel) {
+      const gr = g.createLinearGradient(x1 - fade, 0, x1, 0);
+      gr.addColorStop(0, T.past || 'rgba(11,16,32,0.6)'); gr.addColorStop(1, T.pastEdge || 'rgba(11,16,32,0.25)');
+      g.fillStyle = T.past || 'rgba(11,16,32,0.6)';
+      g.fillRect(panel, 0, Math.max(0, x1 - fade - panel), H);
+      g.fillStyle = gr; g.fillRect(Math.max(panel, x1 - fade), 0, x1 - Math.max(panel, x1 - fade), H);
+    }
   }
 
   // the keys you're pressing, as notes at the play line: teal when right, red when wrong
