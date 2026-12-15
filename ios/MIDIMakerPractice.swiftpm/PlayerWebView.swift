@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-1"
+let appBuild = "2026.12.15-2"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -265,6 +265,11 @@ struct PlayerWebView: UIViewRepresentable {
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "split" {
                 split(title: m["title"] as? String ?? "")
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "practice" {
+                SongLibrary.notePractice(title: m["title"] as? String ?? "", songSecs: (m["song"] as? NSNumber)?.doubleValue ?? 0,
+                                         weekSecs: (m["week"] as? NSNumber)?.doubleValue ?? 0, streak: (m["streak"] as? NSNumber)?.intValue ?? 0)
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "words" {

@@ -68,6 +68,41 @@ enum SongLibrary {
         UserDefaults.standard.set(d, forKey: playedKey)
     }
 
+    // Practice time, as the player counts it (docs/player/practice.js): per song, and the week so far.
+    private static let practiceKey = "songPracticeSecs"
+    static func notePractice(title: String, songSecs: Double, weekSecs: Double, streak: Int) {
+        let d = UserDefaults.standard
+        if !title.isEmpty {
+            var all = (d.dictionary(forKey: practiceKey) as? [String: Double]) ?? [:]
+            all[title] = songSecs
+            d.set(all, forKey: practiceKey)
+        }
+        d.set(["week": weekSecs, "streak": Double(streak), "at": Date().timeIntervalSince1970], forKey: "practiceWeek")
+    }
+    private static func movePractice(from old: String, to new: String?) {
+        var all = (UserDefaults.standard.dictionary(forKey: practiceKey) as? [String: Double]) ?? [:]
+        guard let secs = all.removeValue(forKey: old) else { return }
+        if let new { all[new] = secs }
+        UserDefaults.standard.set(all, forKey: practiceKey)
+    }
+    static func practiced(_ song: Song) -> Double {
+        ((UserDefaults.standard.dictionary(forKey: practiceKey) as? [String: Double]) ?? [:])[song.title] ?? 0
+    }
+    /// "This week: 1 h 12 min practiced · 3 days in a row", while it's fresh (from today or yesterday).
+    static var weekLine: String? {
+        guard let w = UserDefaults.standard.dictionary(forKey: "practiceWeek") as? [String: Double],
+              let secs = w["week"], secs >= 60, let at = w["at"] else { return nil }
+        let when = Date(timeIntervalSince1970: at)
+        guard Calendar.current.isDateInToday(when) || Calendar.current.isDateInYesterday(when) else { return nil }
+        let streak = Int(w["streak"] ?? 0)
+        return "This week: \(minutes(secs)) practiced" + (streak > 1 ? " \u{00B7} \(streak) days in a row" : "")
+    }
+    static func minutes(_ secs: Double) -> String {
+        let m = Int((secs / 60).rounded())
+        if m < 1 { return "under a minute" }
+        return m < 60 ? "\(m) min" : "\(m / 60) h" + (m % 60 > 0 ? " \(m % 60) min" : "")
+    }
+
     /// "Played today", "Made Dec 12", … for the Songs list.
     static func when(_ song: Song) -> String {
         let made = (try? song.midiURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -89,6 +124,7 @@ enum SongLibrary {
         for t in Song.tracks { try? fm.removeItem(at: song.backingURL(t)) }
         try? fm.removeItem(at: song.tabURL)
         movePlayed(from: song.title, to: nil)
+        movePractice(from: song.title, to: nil)
     }
 
     /// Moves a song and everything saved with it to a new name. False if that name is taken.
@@ -101,6 +137,7 @@ enum SongLibrary {
         for t in Song.tracks where fm.fileExists(atPath: song.backingURL(t).path) { try? fm.moveItem(at: song.backingURL(t), to: new.backingURL(t)) }
         if fm.fileExists(atPath: song.tabURL.path) { try? fm.moveItem(at: song.tabURL, to: new.tabURL) }
         movePlayed(from: song.title, to: new.title)
+        movePractice(from: song.title, to: new.title)
         return true
     }
 

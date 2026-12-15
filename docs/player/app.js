@@ -19,10 +19,11 @@ import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics
 import { attributeSources, sourceCounts } from './sources.js';
 import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
 import * as resume from './resume.js';
+import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-4';
+export const PLAYER_VERSION = '2026.12.15-5';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -72,6 +73,7 @@ let song = null, layer = null, part = 'full';
 const partKey = () => song && 'player.part:' + song.title;
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
+  flushPractice(); // time on the song before this one
   if (!score.demo) $('welcome').hidden = true;
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
@@ -1192,6 +1194,24 @@ function keepSpot() {
   if (s) resume.save(localStorage, resumeKey(), s);
 }
 setInterval(keepSpot, 3000);
+
+// practice time: wall-clock seconds while a song plays (waiting for you counts), per day and per song
+let practiceAt = 0, practiceSecs = 0;
+setInterval(() => {
+  const now = performance.now(), on = !!(song && engine?.playing && !engine.score.demo);
+  if (on && practiceAt) practiceSecs += Math.min(4, (now - practiceAt) / 1000);
+  practiceAt = on ? now : 0;
+  if (practiceSecs >= 15 || (!on && practiceSecs > 0)) flushPractice();
+}, 1000);
+function flushPractice() {
+  if (!song || !(practiceSecs > 0)) { practiceSecs = 0; return; }
+  const log = practice.record(localStorage, song.title, practiceSecs);
+  practiceSecs = 0;
+  // the app shows it in the Songs list
+  const sum = practice.summary(log, song.title);
+  try { window.webkit?.messageHandlers?.midi?.postMessage({ type: 'practice', title: song.title, song: sum.song?.secs || 0, week: sum.week, streak: sum.streak }); } catch {}
+}
+addEventListener('pagehide', flushPractice);
 addEventListener('pagehide', keepSpot);
 let resumeSpot = null;
 function offerResume() {
@@ -1554,6 +1574,11 @@ function aboutUI() {
     out.push(P('Key', `${k.name} (${where}). ` + (!n ? 'No sharps or flats: all white keys, the black ones only now and then.'
       : `${n} ${k.flats ? 'flat' : 'sharp'}${n > 1 ? 's' : ''}: ${k.accidentals.join(' ')}. `
         + (n <= 5 ? `Those are black keys${n === 5 ? ': all five of them' : ''}, so expect them often.` : ''))));
+  }
+  const pr = practice.summary(practice.loadLog(localStorage), song?.title);
+  if (pr.song?.secs >= 60) {
+    out.push(P('Your practice', `${practice.mins(pr.song.secs)} on this song, over ${pr.song.days} day${pr.song.days > 1 ? 's' : ''}. `
+      + `This week ${practice.mins(pr.week)} in all` + (pr.streak > 1 ? `, ${pr.streak} days in a row.` : '.')));
   }
   out.push(P('Counting', `${m.bpb} beats in a bar` + (m.bpm ? `, about ${m.bpm} a minute` : '') + `. Count ${m.count}.`));
   const nG = map.groups || 0, nDone = new Set(map.filter((s) => learned.has(s.group)).map((s) => s.group)).size;
