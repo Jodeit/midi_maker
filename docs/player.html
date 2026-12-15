@@ -70,6 +70,17 @@
  .menu label.slide{display:flex;flex-direction:column;align-items:stretch;gap:0;margin-top:10px;border-top:1px solid var(--line);padding-top:8px;font-size:13px}
  .menu label.slide>span{display:flex;justify-content:space-between}
  .menu #notesRow{margin-top:6px;font-size:13px;justify-content:space-between}
+ #keyRow{margin-top:10px;border-top:1px solid var(--line);padding-top:8px;font-size:13px}
+ #keyRow .krow{display:flex;align-items:center;gap:10px}
+ #keyRow .krow>b{flex:1;font-weight:600}
+ #keyRow .step{height:44px}
+ #keyRow .step button{height:44px;width:44px}
+ #keyRow .step button:disabled{opacity:.3}
+ #keyOut{min-width:104px;text-align:center;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+ #keyRow .ksub{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:6px;color:var(--dim);font-size:12.5px}
+ #keyRow .ksub button{padding:6px 10px;border-radius:10px;font-size:12.5px;background:var(--btn)}
+ #keyEasy{color:var(--accent)}
+ #keyWait{color:var(--dim);font-size:12px;margin-top:4px}
  .mseg{display:flex;background:var(--btn);border-radius:12px;padding:3px;gap:3px}
  .mseg button{flex:1;padding:9px 4px;border-radius:9px;background:transparent;font-size:13.5px;white-space:nowrap}
  .mseg button.on{background:var(--accent);color:#04201b;font-weight:700;border-color:var(--accent)}
@@ -416,6 +427,11 @@
     <button id="verChords" type="button" class="vmake" hidden>＋ Make a chords version <span>from a chord sheet or Ultimate Guitar tab</span></button>
     <label class="slide" title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only"><span>Fine-tune: fewer notes <span id="simpOut">Off</span></span><input id="simplify" type="range" min="0" max="100" step="5" value="0"></label>
     <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <span class="pair"><select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></span></label>
+    <div id="keyRow" hidden title="Play the song higher or lower. The recording moves with it">
+      <div class="krow"><b>Key</b><div class="step"><button id="keyDown" type="button" aria-label="Key down a semitone">−</button><span id="keyOut"></span><button id="keyUp" type="button" aria-label="Key up a semitone">＋</button></div></div>
+      <div class="ksub"><span><span id="keyNote"></span> · <span id="keyBlack"></span></span><button id="keyEasy" type="button" hidden></button><button id="keyOrig" type="button" hidden>Back to the song's key</button></div>
+      <div id="keyWait" hidden>Moving the recording to the new key…</div>
+    </div>
   </div>
   <div id="youMenu" class="pop menu" hidden role="dialog" aria-label="You play">
     <div class="mhead">You play</div>

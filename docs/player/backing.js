@@ -11,6 +11,8 @@
 // AudioBufferSourceNode, on the audio thread, so a busy page can't make it stutter. Its clock is exact,
 // and the notes (and the lyrics) are locked to it. Other speeds play a time-stretched copy of the mix
 // (WSOLA, pitch kept), made in the background; until it's ready the old copy plays at the new rate.
+// Another key (setShift) is the same stretch by a different amount, played back faster or slower by the
+// same ratio: the length comes back to what it was and the pitch moves.
 // A fader move or a speed change cross-fades to the new buffer at the same spot.
 //
 // Before the parts are decoded (or without Web Audio), an <audio> element plays the whole recording.
@@ -154,9 +156,22 @@ export class Backing {
     this.mixing = null;       // promise of the re-mix in progress
     // Web Audio playback (once the parts are decoded)
     this.mixSamples = null;   // Int16 mix at the current levels, at normal speed
-    this.abuf = null;         // { buffer, speed }: what plays (the mix, stretched for `speed`)
+    this.abuf = null;         // { buffer, speed, shift }: what plays (the mix, stretched for `speed` and `shift`)
     this.node = null;         // the playing source: { src, g, startCtx, at (song s), rate (song s per s) }
     this.stretching = null;   // speed being stretched for
+    this.shift = 0;           // semitones the recording moves (another key); needs Web Audio
+    this.onshift = () => {};  // the copy in the new key is ready
+  }
+
+  /** Move the recording by n semitones (the song in another key). Until the moved copy is ready the old one
+   *  plays; the <audio> element can't move pitch, so with a shift it stays quiet until the buffer is ready. */
+  setShift(n) {
+    n = Math.max(-12, Math.min(12, Math.round(+n || 0)));
+    if (n === this.shift) return;
+    this.shift = n;
+    if (!this.mixSamples) return;
+    const gen = this.gen, mix = this.mixSamples, speed = this.lastSpeed ?? 1;
+    this.rebuild(speed, () => gen !== this.gen || mix !== this.mixSamples || this.shift !== n || (this.lastSpeed ?? 1) !== speed);
   }
 
   makeElement() {
@@ -451,7 +466,7 @@ export class Backing {
     if (this.abuf) return this.followBuffer(engine);
     if (!this.active) { if (!this.el.paused) this.el.pause(); this.starting = false; this.pending = null; return; }
     const dur = this.el.duration || Infinity;
-    this.want = engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
+    this.want = engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur && !this.shift;
     const rate = Math.max(0.25, Math.min(4, engine.speed));
     if (this.el.playbackRate !== rate) this.el.playbackRate = rate;
     if (this.handOver(engine)) {
@@ -486,17 +501,20 @@ export class Backing {
   async rebuild(speed, stale = () => false) {
     const ctx = this.context();
     if (!ctx || !this.mixSamples) return;
-    const src = this.mixSamples, f = new Float32Array(src.length);
+    const src = this.mixSamples, shift = this.shift, f = new Float32Array(src.length);
     for (let i = 0; i < src.length; i++) f[i] = src[i] / 32768;
     this.stretching = speed;
-    const y = await stretch(f, speed, { cancelled: () => stale() || this.mixSamples !== src });
-    if (!y || stale() || this.mixSamples !== src) return;
+    // another key: stretch by speed / r and play r times as fast (r = the frequency ratio)
+    const r = 2 ** (shift / 12);
+    const y = await stretch(f, speed / r, { cancelled: () => stale() || this.mixSamples !== src || this.shift !== shift });
+    if (!y || stale() || this.mixSamples !== src || this.shift !== shift) return;
     if (this.stretching === speed) this.stretching = null;
     const buffer = ctx.createBuffer(1, Math.max(1, y.length), RATE);
     if (buffer.copyToChannel) buffer.copyToChannel(y, 0); else buffer.getChannelData(0).set(y);
     const was = this.node ? this.nodeTime() : null;
-    this.abuf = { buffer, speed };
+    this.abuf = { buffer, speed, shift, r, per: speed / r }; // per: song seconds in one second of buffer
     if (was != null) this.startNode(was); // cross-fade to the new mix at the same spot
+    if (shift) this.onshift();
   }
 
   /** Song time the listener hears now (the output latency taken off). */
@@ -522,14 +540,15 @@ export class Backing {
     this.stopNode(when, fade);
     const src = ctx.createBufferSource(), g = ctx.createGain();
     src.buffer = ab.buffer;
-    const rate = this.lastSpeed ? this.lastSpeed / ab.speed : 1; // until the stretched copy is ready
+    // r: up or down to the key; times lastSpeed / speed until the copy stretched for this speed is ready
+    const rate = ab.r * (this.lastSpeed ? this.lastSpeed / ab.speed : 1);
     src.playbackRate.value = rate;
     src.connect(g); g.connect(this.gain || ctx.destination);
     g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(1, when + fade);
-    const off = Math.max(0, t / ab.speed);
+    const off = Math.max(0, t / ab.per);
     if (off >= ab.buffer.duration) return;
     src.start(when, off);
-    this.node = { src, g, startCtx: when, at: Math.max(0, t), rate: ab.speed * rate }; // nodeTime() takes the latency off `now`
+    this.node = { src, g, startCtx: when, at: Math.max(0, t), rate: ab.per * rate }; // nodeTime() takes the latency off `now`
   }
 
   stopNode(when, fade = 0.02) {
@@ -547,7 +566,7 @@ export class Backing {
 
   followBuffer(engine) {
     if (!this.el.paused) this.el.pause(); // the element only plays before the buffer is ready
-    const dur = this.abuf.buffer.duration * this.abuf.speed;
+    const dur = this.abuf.buffer.duration * this.abuf.per;
     const want = this.playing.length > 0 && engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
     this.want = want;
     const speed = Math.max(0.25, Math.min(4, engine.speed));

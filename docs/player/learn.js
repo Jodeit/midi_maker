@@ -159,6 +159,25 @@ export function detectKey(notes, named = '') {
   return { name, pc: k.pc, minor: k.minor, flats, sig, accidentals };
 }
 
+/** Key `k` (from detectKey) moved by `shift` semitones, spelled with the fewest sharps or flats. */
+export function transposeKey(k, shift) {
+  if (!k || !shift) return k;
+  const pc = (((k.pc + shift) % 12) + 12) % 12, sig = SIG[k.minor ? (pc + 3) % 12 : pc];
+  return detectKey([], spell(pc, sig < 0) + (k.minor ? 'm' : ''));
+}
+
+/** Semitones (-6..+6) that move key `k` to a key with few black keys, without moving it far: each sharp or flat
+ *  costs 1 and each semitone 0.6 (a recording moved a long way sounds odd). 0 when it's already easy. */
+export function easiestShift(k) {
+  if (!k) return 0;
+  let best = 0, bc = Math.abs(transposeKey(k, 0).sig);
+  for (const d of [1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6]) {
+    const c = Math.abs(transposeKey(k, d).sig) + 0.6 * Math.abs(d);
+    if (c < bc - 1e-9) { bc = c; best = d; }
+  }
+  return best;
+}
+
 /** Beats per bar and tempo from the score's grid. */
 export function meter(score) {
   const bars = score.bars || [], beats = score.beats || [];

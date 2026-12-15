@@ -20,13 +20,13 @@ import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
-import { assignFingers, detectKey, songMap, nextNotes, meter, spell } from './learn.js';
+import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell } from './learn.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-30';
+export const PLAYER_VERSION = '2026.12.15-31';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -84,7 +84,7 @@ function show(score) {
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
   if (!score.demo) $('welcome').hidden = true;
-  if (score.sheet || score.demo) { song = null; layer = null; loadSimp(); partUI(); return present(score); }
+  if (score.sheet || score.demo) { song = null; layer = null; loadSimp(); loadShift(); partUI(); return present(score); }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
     srcOff = loadSrcOff(); srcFor = null;
@@ -92,6 +92,7 @@ function show(score) {
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
     loadSimp();
   }
+  loadShift();
   if (editing) { editing = null; editUI(); }
   partUI();
   const shown = present(compose());
@@ -170,7 +171,59 @@ function compose() {
  *  remove never makes Simplify drop or bring back other notes. */
 /** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
 const sheetH = (H) => (bothView ? Math.round((H - keyH) * 0.64) : H - keyH);
-const playable = (score) => withEdits(simplify(withoutSources(score), +$('simplify').value));
+const playable = (score) => transposed(withEdits(simplify(withoutSources(score), +$('simplify').value)));
+// ---------- Key: the song moved up or down ----------
+// Semitones, kept per song (-6..+6). The notes, the chord names and the sheet music move, and so does the
+// recording (backing.setShift). Edits are kept in the song's own key: Edit shows the song there while it's open.
+let keyShift = 0, songKey = null; // songKey: the key before the move
+const shiftKey = () => song && 'player.shift:' + song.title;
+function loadShift() {
+  keyShift = song && !song.drill ? Math.max(-6, Math.min(6, Math.round(+localStorage[shiftKey()] || 0))) : 0;
+  backing.setShift(keyShift);
+}
+const shiftNow = () => (editing ? 0 : keyShift);
+function transposed(sc) {
+  const s = shiftNow();
+  if (!s || sc.drill) return sc;
+  const notes = sc.notes.map((n) => {
+    let p = n.p + s;
+    while (p > 108) p -= 12; // past the ends of the keyboard: an octave in
+    while (p < 21) p += 12;
+    return { ...n, p, p0: n.p };
+  });
+  const out = { ...sc, notes, shift: s };
+  if (sc.chords) out.chords = sc.chords.map((c) => ({ ...c, name: transposeName(c.name, s), label: c.label && transposeName(c.label, s) }));
+  if (notes.length) { out.lo = Math.min(...notes.map((n) => n.p)); out.hi = Math.max(...notes.map((n) => n.p)); }
+  return out;
+}
+function setShift(n) {
+  if (!song || song.drill) return;
+  keyShift = Math.max(-6, Math.min(6, Math.round(n)));
+  if (keyShift) localStorage[shiftKey()] = String(keyShift); else delete localStorage[shiftKey()];
+  backing.setShift(keyShift);
+  if (engine && original) refresh(compose());
+  verUI();
+}
+const keyLabel = (k) => k ? k.name.replace(' major', '').replace(' minor', 'm') : '';
+function keyUI() {
+  const show = !!(song && !song.drill && songKey);
+  $('keyRow').hidden = !show;
+  if (!show) return;
+  const now = transposeKey(songKey, keyShift), easy = easiestShift(songKey);
+  $('keyOut').textContent = now.name;
+  $('keyNote').textContent = keyShift ? `${keyShift > 0 ? 'Up' : 'Down'} ${Math.abs(keyShift)} from ${songKey.name}` : 'The song\'s own key';
+  const n = now.accidentals.length;
+  $('keyBlack').textContent = n ? `${n} ${now.flats ? 'flat' : 'sharp'}${n > 1 ? 's' : ''}` : 'no sharps or flats';
+  $('keyDown').disabled = keyShift <= -6; $('keyUp').disabled = keyShift >= 6;
+  $('keyOrig').hidden = !keyShift;
+  $('keyEasy').hidden = easy === keyShift;
+  if (easy !== keyShift) $('keyEasy').textContent = 'Easiest: ' + transposeKey(songKey, easy).name;
+  $('keyWait').hidden = !keyShift || !backing.tracks.length || (backing.abuf?.shift === keyShift);
+}
+$('keyDown').onclick = () => setShift(keyShift - 1);
+$('keyUp').onclick = () => setShift(keyShift + 1);
+$('keyOrig').onclick = () => setShift(0);
+$('keyEasy').onclick = () => setShift(easiestShift(songKey));
 function composeRaw(pt = part) {
   if (!layer) return song;
   const notes = layerNotes(pt, layer.notes, song.notes, layer.chords);
@@ -188,7 +241,7 @@ function composeRaw(pt = part) {
 // empty spot to add a note there. Save keeps the changes, Cancel puts back what you had when you started.
 // Edits are kept per song and per Part (in localStorage) on top of the original, which is never changed:
 // Notes: Original in the gear switches back to it (and My edits to the edited version) at any time.
-const noteKey = (n) => n.key || n.p + '@' + n.t.toFixed(3); // key: the edit that moved this note to the other hand
+const noteKey = (n) => n.key || (n.p0 ?? n.p) + '@' + n.t.toFixed(3); // key: the edit that moved this note to the other hand
 const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? part : 'full');
 function loadEdits() {
   try {
@@ -204,7 +257,7 @@ function fingerEdits(notes) {
   for (const n of notes) {
     const k = noteKey(n);
     let f = e.fing[k];
-    if (f == null) for (const [kk, ff] of Object.entries(e.fing)) { const [p, t] = kk.split('@'); if (+p === n.p && Math.abs(+t - n.t) < 0.06) { f = ff; break; } }
+    if (f == null) for (const [kk, ff] of Object.entries(e.fing)) { const [p, t] = kk.split('@'); if (+p === (n.p0 ?? n.p) && Math.abs(+t - n.t) < 0.06) { f = ff; break; } }
     if (f != null) { n.f = f; n.myF = true; }
   }
 }
@@ -274,12 +327,14 @@ function startEdit() {
   if (e.off) { e.off = false; saveEdits(e); refresh(compose()); } // editing works on your version
   editing = { start: snapshot(), undo: [], sel: null, chord: null, chordNew: null };
   pop('opts', false);
+  if (keyShift) { refresh(compose()); toast(`Editing in the song's own key (${songKey?.name || 'original'}). It moves back when you're done.`); }
   editUI();
 }
 function endEdit(keep) {
   if (!editing) return;
   if (!keep) restoreSnapshot(editing.start);
   editing = null;
+  if (keyShift) refresh(compose());
   editUI();
   toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
 }
@@ -464,8 +519,9 @@ const versionsHere = () => VERSIONS.filter((v) => !v.layer || (song && layer));
 const curVersion = () => versionsHere().find((v) => v.part === part && v.simp === +$('simplify').value) || null;
 function verLabel() {
   const v = curVersion();
-  if (v) return v.label;
-  return (part === 'full' ? 'Full song' : MODES[part]) + ' · fewer notes';
+  const inKey = keyShift && songKey ? ' · in ' + keyLabel(transposeKey(songKey, keyShift)) : '';
+  if (v) return v.label + inKey;
+  return (part === 'full' ? 'Full song' : MODES[part]) + ' · fewer notes' + inKey;
 }
 function noteCount(v) {
   const base = song ? (layer ? composeRaw(v.part) : song) : original;
@@ -474,6 +530,7 @@ function noteCount(v) {
 function verUI() {
   $('verVal').textContent = verLabel();
   if ($('verMenu').hidden) return;
+  keyUI();
   const cur = curVersion(), list = $('verList');
   list.textContent = '';
   // easiest (fewest notes) first; Full song always last
@@ -1241,6 +1298,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('opts').classLi
 // ---------- backing track (vocals etc., when the song came with them) ----------
 // The Mix button opens the mixer: each separated part (or, for older songs, the whole recording) with a level,
 // mute and solo. The older Backing menu (Vocals / Band / Whole song) is gone; muting everything is "off".
+backing.onshift = () => { if (!$('verMenu').hidden) keyUI(); };
 backing.onchange = () => {
   useVocals();
   useParts();
@@ -1695,7 +1753,9 @@ function saveLearned(set) { try { localStorage[learnedKey()] = JSON.stringify([.
 function buildMap(keep) {
   const was = keep && sel >= 0 ? map[sel] : null;
   map = songMap(engine.score);
-  keyInfo = detectKey(original.notes, engine.score.sheet?.key || '');
+  songKey = detectKey(original.notes, engine.score.sheet?.key || '');
+  keyInfo = transposeKey(songKey, shiftNow());
+  verUI();
   stripUI();
   mapShow();
   if (!was) { if (coach || sel >= 0) closeCoach(false); return; }
