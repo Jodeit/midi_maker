@@ -698,7 +698,7 @@ export function drawStaff(g, W, H, v) {
   const kn = keyName(lastAt(keys, now).key);
   if (kn) {
     g.save(); g.font = `600 ${Math.round(Math.max(10, s * 0.85))}px system-ui, sans-serif`; g.fillStyle = T.num;
-    g.fillText(kn, clefX - s * 0.3, L.trebleTop - s * 2.4); g.restore(); g.font = mf();
+    g.fillText(kn + (v.simplified ? ` · Simplified ${v.simplified}%: some notes hidden` : ''), clefX - s * 0.3, L.trebleTop - s * 2.4); g.restore(); g.font = mf();
   }
   kx += s * 0.4;
   for (const top of [L.trebleTop, L.bassTop]) {

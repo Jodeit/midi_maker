@@ -24,7 +24,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-19';
+export const PLAYER_VERSION = '2026.12.15-20';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1749,7 +1749,7 @@ function frame(now) {
     };
     if (sheetView) {
       sheetHits = [];
-      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null });
+      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
       // the keys light up in each hand's colour as the notes play (no amber hint for the note it waits for)
       drawKeys(g, W, H, { ...view, waitAt: null });
     } else draw(g, W, H, view);
