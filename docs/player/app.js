@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-25';
+export const PLAYER_VERSION = '2026.12.15-26';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -76,17 +76,21 @@ let original = null; // the score as loaded, before Simplify
 // is kept per song.
 let song = null, layer = null, part = 'full';
 const partKey = () => song && 'player.part:' + song.title;
+// Simplify is kept per song too (older setups had one global value: that stays the default)
+const simpKey = () => (song ? 'player.simp:' + song.title : 'player.simplify');
+const loadSimp = () => { $('simplify').value = localStorage[simpKey()] ?? localStorage['player.simplify'] ?? 0; };
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
   if (!score.demo) $('welcome').hidden = true;
-  if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
+  if (score.sheet || score.demo) { song = null; layer = null; loadSimp(); partUI(); return present(score); }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
     srcOff = loadSrcOff(); srcFor = null;
     restoreLayer();
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
+    loadSimp();
   }
   if (editing) { editing = null; editUI(); }
   partUI();
@@ -167,9 +171,9 @@ function compose() {
 /** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
 const sheetH = (H) => (bothView ? Math.round((H - keyH) * 0.64) : H - keyH);
 const playable = (score) => withEdits(simplify(withoutSources(score), +$('simplify').value));
-function composeRaw() {
+function composeRaw(pt = part) {
   if (!layer) return song;
-  const notes = layerNotes(part, layer.notes, song.notes, layer.chords);
+  const notes = layerNotes(pt, layer.notes, song.notes, layer.chords);
   const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics || song.lyrics };
   // bar lines start where the chords change (the beat grid from the recording doesn't know where bar 1 is)
   const g = rephase(song.beats, layer.chords, 4);
@@ -443,12 +447,108 @@ function confirmReset() {
 }
 
 function partUI() {
-  $('partGrp').hidden = !(song && layer);
-  $('partGrp').title = layer?.heard
-    ? 'Chords heard in the recording (open Chords to use a chord sheet instead). Learn the chords first, then add the fills, then the full transcription'
-    : 'Chords from your chord sheet. Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription';
-  $('part').value = part;
+  if (part !== 'full' && !(song && layer)) part = 'full';
+  verUI();
 }
+
+// Version: one song at several levels, easiest first. A version is a Part (chords / chords + fills / the
+// transcription) plus a Simplify level, kept per song. Moving the fine-tune slider gives a custom version.
+const VERSIONS = [
+  { k: 'chords', label: 'Chords only', part: 'chords', simp: 0, layer: true, desc: 'Just the chords, in both hands' },
+  { k: 'melody', label: 'Melody + bass', part: 'full', simp: 100, desc: 'One note at a time in each hand' },
+  { k: 'fills', label: 'Chords + fills', part: 'fills', simp: 0, layer: true, desc: 'The chords, plus the tune and runs from the recording' },
+  { k: 'easier', label: 'Easier', part: 'full', simp: 50, desc: 'Smaller chords; quiet, very short and crowded notes left out' },
+  { k: 'full', label: 'Full song', part: 'full', simp: 0, desc: 'Every note, as transcribed' },
+];
+const versionsHere = () => VERSIONS.filter((v) => !v.layer || (song && layer));
+const curVersion = () => versionsHere().find((v) => v.part === part && v.simp === +$('simplify').value) || null;
+function verLabel() {
+  const v = curVersion();
+  if (v) return v.label;
+  return (part === 'full' ? 'Full song' : MODES[part]) + ' · fewer notes';
+}
+function noteCount(v) {
+  const base = song ? (layer ? composeRaw(v.part) : song) : original;
+  return base ? simplify(withoutSources(base), v.simp).notes.length : 0;
+}
+function verUI() {
+  $('verVal').textContent = verLabel();
+  if ($('verMenu').hidden) return;
+  const cur = curVersion(), list = $('verList');
+  list.textContent = '';
+  // easiest (fewest notes) first; Full song always last
+  const vs = versionsHere().map((v) => ({ v, n: noteCount(v) }));
+  vs.sort((x, y) => (x.v.k === 'full') - (y.v.k === 'full') || x.n - y.n);
+  for (const { v, n } of vs) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = v === cur ? 'on' : '';
+    b.innerHTML = '<b></b><i></i><span></span>';
+    b.querySelector('b').textContent = v.label;
+    b.querySelector('i').textContent = n + ' notes';
+    b.querySelector('span').textContent = v.desc;
+    b.onclick = () => setVersion(v.k);
+    list.append(b);
+  }
+  if (!cur) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'on';
+    b.innerHTML = '<b></b><i></i><span>Your own level: set with the slider below</span>';
+    b.querySelector('b').textContent = verLabel();
+    b.querySelector('i').textContent = (engine?.score.notes.length ?? 0) + ' notes';
+    list.append(b);
+  }
+  $('verChords').hidden = !song || !!layer;
+}
+function setVersion(k) {
+  const v = versionsHere().find((x) => x.k === k);
+  if (!v) return false;
+  part = v.part;
+  if (song) localStorage[partKey()] = part;
+  $('simplify').value = v.simp;
+  localStorage[simpKey()] = String(v.simp);
+  verUI();
+  if (engine && original) refresh(song ? compose() : original);
+  return true;
+}
+// for the Songs drawer (later): the versions of the open song, and a way to pick one
+window.__versions = () => versionsHere().map((v) => ({ key: v.k, label: v.label, desc: v.desc, notes: noteCount(v), current: v === curVersion() }));
+window.__setVersion = setVersion;
+$('verChords').onclick = () => { menu(null); $('chordsBtn').click(); };
+
+// small menus under the header chips (Version, You play): one open at a time, a tap elsewhere closes it
+function menu(id) {
+  for (const [m, b] of [['verMenu', 'verBtn'], ['youMenu', 'youBtn']]) {
+    const open = m === id;
+    $(m).hidden = !open; $(b).classList.toggle('on', open);
+    if (!open) continue;
+    const r = $(b).getBoundingClientRect(), w = $(m).offsetWidth;
+    $(m).style.top = Math.round(r.bottom + 6) + 'px';
+    $(m).style.left = Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8))) + 'px';
+  }
+  verUI(); youUI();
+}
+$('verBtn').onclick = () => menu($('verMenu').hidden ? 'verMenu' : null);
+$('youBtn').onclick = () => menu($('youMenu').hidden ? 'youMenu' : null);
+document.addEventListener('pointerdown', (e) => {
+  if (!e.target.closest?.('.pop.menu,.chip.menu')) menu(null);
+});
+addEventListener('keydown', (e) => { if (e.key === 'Escape') menu(null); });
+addEventListener('resize', () => menu(null));
+
+// You play: which hands, and whether the music waits for you (was two chips: You play and Mode)
+const YOU_HANDS = { right: 'Right hand', left: 'Left hand', both: 'Both hands', listen: 'Just listen' };
+function youUI() {
+  const h = $('hands').value, wait = $('wait').checked;
+  $('youVal').textContent = h === 'listen' ? YOU_HANDS[h] : YOU_HANDS[h] + ' · ' + (wait ? 'Wait for me' : 'Play along');
+  for (const b of $('youHands').children) b.classList.toggle('on', b.dataset.v === h);
+  for (const b of $('youMode').children) b.classList.toggle('on', (b.dataset.v === 'wait') === wait);
+  for (const b of $('youOther').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === $('other').value);
+  $('youHow').hidden = h === 'listen';
+  $('youOther').hidden = h !== 'right' && h !== 'left';
+}
+for (const b of $('youHands').children) b.onclick = () => { $('hands').value = b.dataset.v; handsToRL(); };
+for (const b of $('youMode').children) b.onclick = () => { $('wait').checked = b.dataset.v === 'wait'; applyControls(); };
+for (const b of $('youOther').querySelectorAll('button')) b.onclick = () => { $('other').value = b.dataset.v; handsToRL(); };
 /** Swap the notes in place (part or Simplify changed): same song, same spot, backing keeps playing. */
 function refresh(score) {
   if (!engine) return present(score);
@@ -493,13 +593,6 @@ function present(score) {
 async function loadBytes(name, bytes) {
   try { show(await openFile(name, bytes)); } catch (e) { say(e.message, 1); }
 }
-$('part').onchange = () => {
-  part = $('part').value;
-  if (song) localStorage[partKey()] = part;
-  refresh(compose());
-};
-for (const [k, label] of Object.entries(MODES)) $('part').add(new Option(label, k));
-$('part').value = part;
 
 async function loadFromQuery() {
   const q = new URLSearchParams(location.search);
@@ -990,15 +1083,17 @@ function useVocals() {
 function simpLabel(score) {
   const v = +$('simplify').value;
   $('simpOut').textContent = v ? `${score.notes.length} of ${original.notes.length}` : 'Off';
+  verUI();
 }
 $('simplify').oninput = () => {
-  localStorage['player.simplify'] = $('simplify').value;
+  localStorage[simpKey()] = $('simplify').value;
+  verUI();
   if (!engine || !original) return simpLabel({ notes: [] });
   refresh(original);
 };
-if (localStorage['player.simplify']) $('simplify').value = localStorage['player.simplify'];
+loadSimp();
 function applyControls() {
-  $('mode').value = $('wait').checked ? 'wait' : 'along';
+  youUI();
   document.body.classList.toggle('along', !$('wait').checked);
   if (!engine) return;
   engine.hands.R = $('rh').value;
@@ -1662,7 +1757,6 @@ const toast = (t) => { say(t); clearTimeout(toast.t); toast.t = setTimeout(() =>
 /** The loop went round: count a clean pass (9 in 10 of your notes right, wrong keys count against you). */
 // ---------- Play along: the song doesn't wait, you get a score ----------
 // Mode (in the toolbar) = Wait for me / Play along; it is the same setting as Wait for me in the gear.
-$('mode').onchange = () => { $('wait').checked = $('mode').value === 'wait'; applyControls(); };
 const pct = (p) => Math.round((100 * p.hit) / Math.max(1, p.total + p.wrong));
 function alongResult(p, what) {
   if (engine.wait || !p.total || (coach && sel >= 0)) return;
