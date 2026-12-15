@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-4"
+let appBuild = "2026.12.15-5"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -187,6 +187,7 @@ struct PlayerWebView: UIViewRepresentable {
 
         private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String) {
             let js = """
+            for (let i = 0; !window.__player && i < 100; i++) await new Promise((ok) => setTimeout(ok, 100)); // page still starting
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes));
             if (window.__player.setBacking) await window.__player.setBacking(tracks);
@@ -234,16 +235,24 @@ struct PlayerWebView: UIViewRepresentable {
             onLoadFailed(e.localizedDescription)
         }
 
-        /// The page's process can be killed while the app is in the background (memory): load it again.
+        /// The page's process can be killed when the iPad runs short of memory (seen in its jetsam reports while a song
+        /// was being made): load it again and reopen the song that was showing, so the player comes back by itself
+        /// (its "Continue where you left off" pill then offers the spot you were at).
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            reopenAfterLoad = current != nil
             if let url = loaded?.0 { PlayerWebView.load(webView, url) }
         }
+        var reopenAfterLoad = false
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageHasUI = false }
 
         /// An older player page never says "appUI": then the app shows its own Songs and settings buttons.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             onLoadFailed(nil)
+            if reopenAfterLoad, let song = current {
+                reopenAfterLoad = false
+                if FileManager.default.fileExists(atPath: song.midiURL.path) { open(song) }
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self, !self.pageHasUI else { return }
                 self.onPageUI(false)
