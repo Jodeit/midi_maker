@@ -24,6 +24,7 @@ export const TRACKS = { ...MIXES, ...PARTS };
 /** Mixer levels a song starts with: everything but the piano, which is yours to play. */
 export const DEFAULT_MIX = { vocals: 1, drums: 0.8, bass: 0.9, guitar: 0.9, piano: 0, other: 0.9 };
 export const RATE = 32000;
+const DECODE_AT_ONCE = 3;
 
 /** Mono 16-bit samples -> a WAV file. */
 export function wav(samples, rate = RATE) {
@@ -216,12 +217,15 @@ export class Backing {
     const gen = this.gen;
     this.status = 'decoding'; this.onchange();
     const parts = {};
+    const todo = (this.canMix ? Object.keys(PARTS) : this.rows).filter((p) => this.urls[p]);
     try {
-      for (const p of this.canMix ? Object.keys(PARTS) : this.rows) {
-        if (!this.urls[p]) continue;
-        parts[p] = await this.decode(this.urls[p]);
-        if (gen !== this.gen) return; // another song came in meanwhile
-      }
+      // a few at a time: each decode runs on its own thread, so the parts are ready about twice as soon,
+      // without holding every part's full-size audio in memory at once
+      const worker = async () => {
+        while (todo.length && gen === this.gen) { const p = todo.shift(); parts[p] = await this.decode(this.urls[p]); }
+      };
+      await Promise.all(Array.from({ length: DECODE_AT_ONCE }, worker));
+      if (gen !== this.gen) return; // another song came in meanwhile
     } catch (e) {
       console.warn('mixer: could not decode the parts, playing the whole recording', e);
       if (gen === this.gen) { this.status = ''; this.onchange(); }
