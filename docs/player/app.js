@@ -12,7 +12,8 @@ import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { layout, draw, drawKeys, keyAt, THEMES } from './render.js';
-import { engrave, drawStaff, staffLayout, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
+import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
+import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
@@ -23,7 +24,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-14';
+export const PLAYER_VERSION = '2026.12.15-15';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -75,6 +76,7 @@ const partKey = () => song && 'player.part:' + song.title;
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
   flushPractice(); // time on the song before this one
+  if (!score.drill) endDrill();
   if (!score.demo) $('welcome').hidden = true;
   if (score.sheet || score.demo) { song = null; layer = null; partUI(); return present(score); }
   {
@@ -1281,6 +1283,7 @@ let octave = 60;
 function keyDown(p, vel, fromKeyboard = false) {
   piano.down(p, vel, fromKeyboard);
   const r = engine ? engine.press(p) : 'free';
+  if (drill && engine.score.drill) drill.score.press(r);
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
 }
 function keyUp(p) { piano.up(p); pressed.delete(p); }
@@ -1372,8 +1375,8 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag.moved && Math.abs(sheetView ? dx : dy) < 6) return;
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   if (sheetView) { // sheet music: drag left to move on through the song, right to go back
-    const beats = engine.score.beats, ppb = staffLayout(W, H - keyH, lookahead).ppb;
-    engine.seek(timeAtBeat(beats, beatPos(beats, drag.t0) - dx / ppb));
+    const beats = engine.score.beats, L = staffLayout(W, H - keyH, lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+    engine.seek(timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) - dx / L.s)));
   } else engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
 const lift = (e) => {
@@ -1411,7 +1414,8 @@ function buildMap(keep) {
   if (sel < 0) closeCoach(true);
   else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); }
 }
-function mapShow() { $('map').hidden = !mapOn || map.length < 2; if ($('map').hidden) pop('about', false); }
+function mapShow() { $('map').hidden = !mapOn || map.length < 2 || !!engine?.score.drill; // a drill has no parts to learn
+  if ($('map').hidden) pop('about', false); }
 function stripUI() {
   const learned = loadLearned();
   $('strip').replaceChildren(...map.map((s, i) => {
@@ -1643,6 +1647,54 @@ function learnFrame() {
   }
 }
 
+// ---------- reading drill ----------
+// ⚙ > Reading drill: rounds of random quarter notes on the sheet music that wait for you, scored on notes read
+// right the first time and notes a minute (best kept per level). Starting one switches to Sheet music, both hands
+// and Wait for me; opening a song puts your own settings back.
+let drill = null; // { level, score: DrillScore, saved: your settings before the drill }
+for (const l of DRILL_LEVELS) $('drillLevel').add(new Option(l.id + '. ' + l.label, l.id));
+$('drillLevel').value = localStorage['player.drillLevel'] || '1';
+const drillBest = (lv) => +(localStorage['player.drillBest:' + lv] || 0);
+function startDrill() {
+  const level = +$('drillLevel').value;
+  localStorage['player.drillLevel'] = level;
+  const saved = drill?.saved || { view: $('view').value, hands: $('hands').value, other: $('other').value, wait: $('wait').checked };
+  const sc = makeDrill(level);
+  show(sc);
+  drill = { level, saved, score: new DrillScore(sc.notes.length) };
+  $('view').value = 'sheet'; $('hands').value = 'both'; $('wait').checked = true;
+  handsToRL(); // applies the controls
+  engine.onEnd = drillEnd;
+  pop('opts', false);
+  mapShow();
+  toast(`Reading drill, level ${level}: play each note as you read it; the music waits for you. Press ▶ to start.`);
+}
+function drillEnd() {
+  const d = drill; if (!d) return;
+  const pm = d.score.perMinute, best = drillBest(d.level);
+  const good = d.score.pct >= 90;
+  if (good && pm && pm > best) localStorage['player.drillBest:' + d.level] = pm; // a record only counts when you read them right
+  const line = `Round done: ${d.score.pct ?? 0}% right first time` + (pm ? `, ${pm} notes a minute` : '')
+    + (good && pm > best ? best ? ` (new best, was ${best})` : ' (your first best)' : best ? ` (best ${best})` : '')
+    + (d.score.pct < 80 ? '. Take it slower: right first time matters more than speed.' : '.')
+    + ' Press ▶ for a new round.';
+  const sc = makeDrill(d.level);
+  show(sc);
+  drill = { ...d, score: new DrillScore(sc.notes.length) };
+  applyControls();
+  engine.onEnd = drillEnd;
+  mapShow();
+  say(line);
+}
+function endDrill() {
+  if (!drill) return;
+  const s = drill.saved;
+  drill = null;
+  $('view').value = s.view; $('hands').value = s.hands; $('other').value = s.other; $('wait').checked = s.wait;
+  handsToRL();
+}
+$('drillGo').onclick = startDrill;
+
 // ---------- frame loop ----------
 function resize() {
   const dpr = devicePixelRatio || 1;
@@ -1682,7 +1734,7 @@ function frame(now) {
     const bar = engine.score.bars?.length ? barAt(engine.score.bars, Math.max(0, engine.time)) : null;
     setText('clock', fmt(engine.time) + ' / ' + fmt(engine.score.duration) + (bar ? ' · bar ' + bar.n : ''));
     const s = engine.stats;
-    setText('stats', s.acc == null ? '' : `${s.hit} right · ${s.miss} missed · ${s.acc}%`);
+    setText('stats', drill && engine.score.drill ? drill.score.text() : s.acc == null ? '' : `${s.hit} right · ${s.miss} missed · ${s.acc}%`);
     scoreFrame(s);
     const loopOn = !!engine.loop || engine._a != null;
     if ($('loop').classList.contains('on') !== loopOn) $('loop').classList.toggle('on', loopOn);
@@ -1702,4 +1754,5 @@ requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
 window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show,
-  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet };
+  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
+  press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); } }; // press: play a key as if from a keyboard (tests, automation)
