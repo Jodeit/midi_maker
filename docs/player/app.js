@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-28';
+export const PLAYER_VERSION = '2026.12.15-29';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1652,9 +1652,20 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   if (sheetView) { // sheet music: drag left to move on through the song, right to go back
     const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
-    engine.seek(timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) - dx / L.s)));
-  } else engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
+    scrubTo(timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) - dx / L.s)));
+  } else scrubTo(drag.t0 + dy / ((H - keyH) / lookahead));
 });
+/** Seek while dragging the paused music, sounding each note that crosses the play line (either way). */
+function scrubTo(t) {
+  const from = engine.time;
+  engine.seek(t);
+  const lo = Math.min(from, t), hi = Math.max(from, t);
+  if (hi - lo > 4) return; // a big jump: don't play a smear of notes
+  let n = 0;
+  for (const note of engine.score.notes) {
+    if (note.t > lo && note.t <= hi && n++ < 10) handPlay(note.p, Math.min(note.d, 0.6), note.v ?? 0.7, note.hand);
+  }
+}
 const lift = (e) => {
   if (drag && e.pointerId === drag.id && drag.edge) { drag = null; loopDone(); return; }
   if (drag && e.pointerId === drag.id) {
