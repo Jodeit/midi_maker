@@ -31,7 +31,7 @@ const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 let fingers = false, nowOn = true, mapOn = true;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
-let sheetView = false, sheetEng = null;
+let sheetView = false, sheetEng = null, editFromSheet = false;
 loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
 /** The score as notation, made again only when the notes, the hands or the key change. */
 function sheetFor(score) {
@@ -244,6 +244,7 @@ function endEdit(keep) {
   if (!keep) restoreSnapshot(editing.start);
   editing = null;
   editUI();
+  if (editFromSheet) { editFromSheet = false; $('view').value = 'sheet'; applyControls(); } // back to the sheet music
   toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
 }
 function change(fn, sel = editing.sel) {
@@ -339,7 +340,7 @@ $('editSave').onclick = () => endEdit(true);
 $('editCancel').onclick = () => endEdit(false);
 $('editBtn').onclick = () => {
   if (editing) return endEdit(true);
-  if (sheetView) { $('view').value = 'falling'; applyControls(); say('Editing works on the falling notes. Switch back to Sheet music in ⚙ when you\'re done.'); }
+  if (sheetView) { $('view').value = 'falling'; applyControls(); editFromSheet = true; } // edits are made on the falling notes
   startEdit();
 };
 function editUI() {
