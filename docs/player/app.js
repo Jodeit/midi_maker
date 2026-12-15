@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-27';
+export const PLAYER_VERSION = '2026.12.15-28';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1574,7 +1574,7 @@ if (window.__nativeMIDI) {
   $('appSec').hidden = false;
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
-  // the Songs button: the app opens its Songs drawer with its close button right over this one
+  // the Songs button (left of the title): the app opens its Songs drawer from the left with its close button right over this one
   $('songsBtn').hidden = false;
   $('songsBtn').onclick = () => {
     pop('opts', false);

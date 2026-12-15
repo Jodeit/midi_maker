@@ -17,14 +17,15 @@ enum KeysTheme {
     }
 }
 
-/// A full-height panel that slides in from the right over the player, like the player's Settings drawer.
+/// A full-height panel that slides in from the left (Songs) or right over the player, like the player's Settings drawer.
 /// Its close button sits right over the header button that opened it (`anchor`, in window coordinates), so the
-/// same tap opens and closes it. A swipe right or a tap on the dimmed player beside it closes it too.
+/// same tap opens and closes it. A swipe towards its edge or a tap on the dimmed player beside it closes it too.
 struct SideDrawer<Content: View>: View {
     @Binding var isOpen: Bool
     var anchor: CGRect?
     var title: String
     var icon: String
+    var fromLeft = false
     @ViewBuilder var content: () -> Content
     @AppStorage(KeysTheme.lightKey) private var light = false
     @State private var drag: CGFloat = 0
@@ -41,16 +42,16 @@ struct SideDrawer<Content: View>: View {
     var body: some View {
         GeometryReader { geo in
             let w = min(460, geo.size.width * 0.92)
-            let left = geo.size.width - w
-            ZStack(alignment: .topTrailing) {
+            let left = fromLeft ? 0 : geo.size.width - w
+            ZStack(alignment: fromLeft ? .topLeading : .topTrailing) {
                 if isOpen {
                     Color(red: 0.02, green: 0.03, blue: 0.07).opacity(0.6 * Double(1 - drag / w))
                         .contentShape(Rectangle())
                         .onTapGesture { close() }
                         .transition(.opacity)
                     panel(width: w, left: left)
-                        .offset(x: drag)
-                        .transition(.move(edge: .trailing))
+                        .offset(x: fromLeft ? -drag : drag)
+                        .transition(.move(edge: fromLeft ? .leading : .trailing))
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
@@ -62,13 +63,16 @@ struct SideDrawer<Content: View>: View {
 
     private func panel(width w: CGFloat, left: CGFloat) -> some View {
         // where the close button goes: over the opening button when that's inside the drawer, else top right
-        let fallback = CGRect(x: left + w - 14 - 44, y: safeTop + 10, width: 44, height: 44)
-        let btn = anchor.flatMap { $0.minX >= left + 100 && $0.maxX <= left + w ? $0 : nil } ?? fallback
+        let fallback = CGRect(x: fromLeft ? 14 : left + w - 14 - 44, y: safeTop + 10, width: 44, height: 44)
+        let inside: (CGRect) -> Bool = { r in
+            fromLeft ? r.minX >= 0 && r.maxX <= w - 100 : r.minX >= left + 100 && r.maxX <= left + w
+        }
+        let btn = anchor.flatMap { inside($0) ? $0 : nil } ?? fallback
         return VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
                 Text(title).font(.system(size: 22, weight: .bold))
                     .frame(height: btn.height)
-                    .padding(.leading, 20)
+                    .padding(.leading, fromLeft ? btn.maxX - left + 12 : 20)
                     .offset(y: btn.minY)
                 Button { close() } label: {
                     Image(systemName: icon).font(.system(size: 19, weight: .medium))
@@ -89,21 +93,23 @@ struct SideDrawer<Content: View>: View {
         .frame(width: w)
         .frame(maxHeight: .infinity)
         .background(KeysTheme.panel(light))
-        .overlay(alignment: .leading) { Rectangle().fill(KeysTheme.line(light)).frame(width: 1) }
-        .shadow(color: .black.opacity(0.45), radius: 20, x: -10)
+        .overlay(alignment: fromLeft ? .trailing : .leading) { Rectangle().fill(KeysTheme.line(light)).frame(width: 1) }
+        .shadow(color: .black.opacity(0.45), radius: 20, x: fromLeft ? 10 : -10)
         .environment(\.colorScheme, light ? .light : .dark)
         .tint(KeysTheme.accent(light))
-        // swipe right to close; it follows the finger. Vertical drags stay with the list.
+        // swipe towards the drawer's edge to close; it follows the finger. Vertical drags stay with the list.
         .simultaneousGesture(
             DragGesture(minimumDistance: 14)
                 .onChanged { v in
-                    if horizontal == nil { horizontal = v.translation.width > abs(v.translation.height) * 1.5 }
-                    if horizontal == true { drag = max(0, v.translation.width) }
+                    let dx = fromLeft ? -v.translation.width : v.translation.width
+                    if horizontal == nil { horizontal = dx > abs(v.translation.height) * 1.5 }
+                    if horizontal == true { drag = max(0, dx) }
                 }
                 .onEnded { v in
                     defer { horizontal = nil }
                     guard horizontal == true else { return }
-                    if drag > w * 0.3 || v.predictedEndTranslation.width > w * 0.6 { close() }
+                    let flick = fromLeft ? -v.predictedEndTranslation.width : v.predictedEndTranslation.width
+                    if drag > w * 0.3 || flick > w * 0.6 { close() }
                     else { withAnimation(.spring(response: 0.25)) { drag = 0 } }
                 }
         )
