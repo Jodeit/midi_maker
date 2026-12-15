@@ -31,6 +31,8 @@ struct ContentView: View {
     @State private var showBluetooth = false
     @State private var showSpike = false
     @State private var showMake = false
+    /// The header's Songs button (window coordinates), so the drawer's close button sits over it. nil = the title.
+    @State private var songsAnchor: CGRect?
     @State private var song: (id: UUID, song: Song)?
     @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
@@ -45,7 +47,8 @@ struct ContentView: View {
                       song: song,
                       ugTab: ugTab,
                       onBluetoothRequest: { showBluetooth = true },
-                      onMakeMIDI: { showMake = true },
+                      onMakeMIDI: { songsAnchor = nil; showMake = true },
+                      onSongsButton: { songsAnchor = $0; showMake = true },
                       onSettings: { showSettings = true },
                       onAppAction: { action in
                           if action == "reload" { reloadToken = UUID() } else if action == "spike" { showSpike = true }
@@ -106,10 +109,13 @@ struct ContentView: View {
             .sheet(isPresented: $showBluetooth) {
                 BluetoothMIDIView()
             }
-            .sheet(isPresented: $showMake) {
-                MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
-                             onUseTab: { data in ugTab = (UUID(), data); showMake = false })
-                    .bigSheet()
+            // Songs: a drawer from the right, like the player's Settings (the title or the Songs button opens it)
+            .overlay {
+                SideDrawer(isOpen: $showMake, anchor: songsAnchor, title: "Songs", icon: "music.note.list") {
+                    MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
+                                 onUseTab: { data in ugTab = (UUID(), data); showMake = false },
+                                 onClose: { withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = false } })
+                }
             }
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()

@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-6"
+let appBuild = "2026.12.15-7"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -15,6 +15,8 @@ struct PlayerWebView: UIViewRepresentable {
     var onBluetoothRequest: () -> Void
     /// The page's own "Make MIDI" link opens the app's Make MIDI sheet instead of the web form.
     var onMakeMIDI: () -> Void = {}
+    /// The header's Songs button: where it is on screen (window coordinates), for the drawer's close button.
+    var onSongsButton: (CGRect) -> Void = { _ in }
     /// The app's settings sheet: only for an older player page (newer ones show App settings in their own drawer).
     var onSettings: () -> Void = {}
     /// App settings in the player's drawer: "reload" (Reload the player) and "spike" (Test on-device stem split).
@@ -27,7 +29,8 @@ struct PlayerWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI,
-                    onLoadFailed: onLoadFailed, onAppAction: onAppAction)
+                    onLoadFailed: onLoadFailed, onAppAction: onAppAction,
+                    onSongsButton: onSongsButton)
     }
 
     /// Always the current player: clear the player site's cached scripts on every load (launch and Reload), not just
@@ -99,11 +102,14 @@ struct PlayerWebView: UIViewRepresentable {
         let onPageUI: (Bool) -> Void
         let onLoadFailed: (String?) -> Void
         let onAppAction: (String) -> Void
+        let onSongsButton: (CGRect) -> Void
         var pageHasUI = false
 
         init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
-             onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void, onAppAction: @escaping (String) -> Void) {
+             onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void, onAppAction: @escaping (String) -> Void,
+             onSongsButton: @escaping (CGRect) -> Void) {
             self.onAppAction = onAppAction
+            self.onSongsButton = onSongsButton
             self.onPageUI = onPageUI
             self.onLoadFailed = onLoadFailed
             self.onBluetoothRequest = onBluetoothRequest
@@ -280,6 +286,17 @@ struct PlayerWebView: UIViewRepresentable {
                           let bytes = (item[1] as? [NSNumber])?.map({ UInt8(truncatingIfNeeded: $0.intValue) }) else { continue }
                     bridge.send(to: id, bytes: bytes)
                 }
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "theme" {
+                UserDefaults.standard.set((m["light"] as? Bool) ?? false, forKey: KeysTheme.lightKey)
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "songs" {
+                let r = (m["rect"] as? [NSNumber])?.map { CGFloat($0.doubleValue) } ?? []
+                if r.count == 4, let webView {
+                    onSongsButton(webView.convert(CGRect(x: r[0], y: r[1], width: r[2], height: r[3]), to: nil))
+                } else { onMakeMIDI() }
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "app" {
