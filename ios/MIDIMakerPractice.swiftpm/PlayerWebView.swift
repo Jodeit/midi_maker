@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.14-5"
+let appBuild = "2026.12.15-1"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -20,17 +20,30 @@ struct PlayerWebView: UIViewRepresentable {
     /// Called with false when the page loaded is an older player without the title/gear buttons (so the app
     /// shows its own), true once the page says it has them.
     var onPageUI: (Bool) -> Void = { _ in }
+    /// The player page couldn't load (no internet, …): the reason, or nil once it has loaded.
+    var onLoadFailed: (String?) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI)
+        Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI,
+                    onLoadFailed: onLoadFailed)
     }
 
-    /// Always the current player: clear cached scripts on every load (launch and Reload), not just the page,
-    /// so a player update on GitHub Pages arrives without restarting the app.
+    /// Always the current player: clear the player site's cached scripts on every load (launch and Reload), not just
+    /// the page, so a player update on GitHub Pages arrives without restarting the app. Only the player's own site:
+    /// Tone.js and the MIDI reader come from fixed-version CDN addresses that never change, so they stay cached and
+    /// the player opens without downloading them again.
     static func load(_ webView: WKWebView, _ url: URL) {
         let go: () -> Void = { _ = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
-        WKWebsiteDataStore.default().removeData(ofTypes: [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache],
-                                                modifiedSince: .distantPast, completionHandler: go)
+        let store = WKWebsiteDataStore.default(), types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+        let host = url.host ?? ""
+        store.fetchDataRecords(ofTypes: types) { records in
+            let mine = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
+            if records.isEmpty || !mine.isEmpty || host.isEmpty {
+                store.removeData(ofTypes: types, for: host.isEmpty ? records : mine, completionHandler: go)
+            } else {
+                go()
+            }
+        }
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -85,11 +98,13 @@ struct PlayerWebView: UIViewRepresentable {
         let onMakeMIDI: () -> Void
         let onSettings: () -> Void
         let onPageUI: (Bool) -> Void
+        let onLoadFailed: (String?) -> Void
         var pageHasUI = false
 
         init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
-             onPageUI: @escaping (Bool) -> Void) {
+             onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void) {
             self.onPageUI = onPageUI
+            self.onLoadFailed = onLoadFailed
             self.onBluetoothRequest = onBluetoothRequest
             self.onMakeMIDI = onMakeMIDI
             self.onSettings = onSettings
@@ -116,7 +131,7 @@ struct PlayerWebView: UIViewRepresentable {
         var current: Song?
         var splitting: Song?
 
-        private func backingTracks(_ song: Song) -> [String: String] {
+        nonisolated static func backingTracks(_ song: Song) -> [String: String] {
             var tracks: [String: String] = [:]
             for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
             return tracks
@@ -144,7 +159,7 @@ struct PlayerWebView: UIViewRepresentable {
                         guard parts else { report("window.__splitDone && window.__splitDone(\(titleJS)[0], 'This song is too long to split on the iPad.')"); return }
                         guard self.current?.id == song.id else { return }
                         self.webView?.callAsyncJavaScript("if (window.__player.setBacking) await window.__player.setBacking(tracks); window.__splitDone && window.__splitDone(title, '')",
-                                                          arguments: ["tracks": self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
+                                                          arguments: ["tracks": Self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
                     }
                 } catch {
                     await MainActor.run { self?.splitting = nil }
@@ -158,10 +173,22 @@ struct PlayerWebView: UIViewRepresentable {
         /// then the backing tracks (vocals, band, song and the separated parts) as base64 m4a. Pages from before backing
         /// tracks existed have no setBacking and just get the MIDI.
         func open(_ song: Song) {
-            guard let midi = try? Data(contentsOf: song.midiURL) else { return }
             current = song
-            let tracks = backingTracks(song)
-            let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
+            SongLibrary.markPlayed(song)
+            // reading and encoding the recordings (tens of MB for a song split into parts) happens off the main
+            // thread, so the Songs sheet closes and the app stays responsive meanwhile
+            Task.detached(priority: .userInitiated) { [weak self] in
+                guard let midi = try? Data(contentsOf: song.midiURL) else { return }
+                let tracks = Self.backingTracks(song)
+                let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
+                await MainActor.run { [weak self] in
+                    guard let self, self.current?.id == song.id else { return } // another song was picked meanwhile
+                    self.send(song, midi: midi, tracks: tracks, tab: tab)
+                }
+            }
+        }
+
+        private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String) {
             let js = """
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes));
@@ -200,10 +227,26 @@ struct PlayerWebView: UIViewRepresentable {
 
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { nil }
 
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            failed(error)
+        }
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { failed(error) }
+        private func failed(_ error: Error) {
+            let e = error as NSError
+            if e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled { return } // a newer load took over
+            onLoadFailed(e.localizedDescription)
+        }
+
+        /// The page's process can be killed while the app is in the background (memory): load it again.
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            if let url = loaded?.0 { PlayerWebView.load(webView, url) }
+        }
+
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) { pageHasUI = false }
 
         /// An older player page never says "appUI": then the app shows its own Songs and settings buttons.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoadFailed(nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self, !self.pageHasUI else { return }
                 self.onPageUI(false)

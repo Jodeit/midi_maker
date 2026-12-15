@@ -35,6 +35,7 @@ struct ContentView: View {
     @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
     @State private var pageHasUI = true
+    @State private var loadError: String?
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var center = JobCenter.shared
 
@@ -46,7 +47,8 @@ struct ContentView: View {
                       onBluetoothRequest: { showBluetooth = true },
                       onMakeMIDI: { showMake = true },
                       onSettings: { showSettings = true },
-                      onPageUI: { pageHasUI = $0 })
+                      onPageUI: { pageHasUI = $0 },
+                      onLoadFailed: { loadError = $0 })
             // Songs: tap the song title (top left). Settings: the gear (top right). The keyboard stays clear.
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .topTrailing) {
@@ -59,6 +61,13 @@ struct ContentView: View {
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(.ultraThinMaterial, in: Capsule())
                     .padding(8)
+                }
+            }
+            // no internet (or the player site is down): say so, with a way to try again, instead of a blank screen
+            .overlay {
+                if let loadError {
+                    PlayerUnavailable(reason: loadError, onRetry: { self.loadError = nil; reloadToken = UUID() },
+                                      onSongs: { showMake = true })
                 }
             }
             // songs being made: a small pill under the player's toolbar, then "ready" with Play
@@ -132,6 +141,34 @@ extension ContentView {
               let title = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !title.isEmpty else { return nil }
         return title
+    }
+}
+
+/// Shown over the player when its page couldn't load. Songs (and making songs on the iPad) still work.
+struct PlayerUnavailable: View {
+    let reason: String
+    var onRetry: () -> Void
+    var onSongs: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.043, green: 0.063, blue: 0.125).ignoresSafeArea() // navy, like the player
+            VStack(spacing: 14) {
+                Image(systemName: "wifi.exclamationmark").font(.system(size: 44, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.18, green: 0.90, blue: 0.77))
+                Text("The player didn't load").font(.title2.weight(.semibold)).foregroundStyle(.white)
+                Text("Keys gets its player from the internet when it opens. Check the Wi-Fi, then try again.")
+                    .multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.75)).frame(maxWidth: 420)
+                Text(reason).font(.footnote).foregroundStyle(.white.opacity(0.45)).multilineTextAlignment(.center)
+                HStack(spacing: 12) {
+                    Button(action: onRetry) { Label("Try again", systemImage: "arrow.clockwise").padding(.horizontal, 6) }
+                        .buttonStyle(.borderedProminent)
+                    Button("Songs", action: onSongs).buttonStyle(.bordered)
+                }
+                .padding(.top, 6)
+            }
+            .padding(32)
+        }
     }
 }
 

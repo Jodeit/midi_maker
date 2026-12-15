@@ -39,6 +39,30 @@ struct MakeMIDIView: View {
     @State private var searchError: String?
     @State private var suggestTask: Task<Void, Never>?
     @State private var searchTask: Task<Void, Never>?
+    @State private var filter = ""
+    @State private var showAll = false
+
+    /// Songs listed before "Show all"; a search box shows from this many on.
+    static let shortList = 8
+
+    /// Your songs as listed: the ones matching the search, else the latest few (or all).
+    private var shownSongs: [Song] {
+        let q = filter.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty { return library.filter { $0.title.localizedCaseInsensitiveContains(q) } }
+        return showAll ? library : Array(library.prefix(Self.shortList))
+    }
+
+    /// "Played today · Vocals · 6 parts · Tab"
+    static func details(_ song: Song) -> String {
+        let b = song.backing
+        var bits = [SongLibrary.when(song)]
+        let parts = ["drums", "bass", "guitar", "piano", "other"].filter { b[$0] != nil }.count
+        if parts >= 2 { bits.append("\(parts + (b["vocals"] != nil ? 1 : 0)) parts to mix") }
+        else if b["vocals"] != nil { bits.append("Vocals") }
+        else if b["song"] != nil { bits.append("Recording") }
+        if song.hasTab { bits.append("Tab") }
+        return bits.joined(separator: " \u{00B7} ")
+    }
 
     /// What's typed is a link (make MIDI from it) rather than words to search YouTube for.
     private var isLink: Bool {
@@ -92,16 +116,28 @@ struct MakeMIDIView: View {
                 JobsSection()
                 if !library.isEmpty {
                     // each song opens with its backing tracks (vocals, band, song) when it has them
-                    Section("Your songs") {
-                        ForEach(library) { song in
+                    Section {
+                        if library.count > Self.shortList {
+                            HStack {
+                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                                TextField("Find a song", text: $filter)
+                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                                if !filter.isEmpty {
+                                    Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                        .buttonStyle(.borderless)
+                                }
+                            }
+                        }
+                        ForEach(shownSongs) { song in
                             HStack {
                                 // Two buttons in one Form row: without .borderless, a tap anywhere fires both
                                 // (the share sheet flashes up, then the dismiss closes it and nothing opens).
                                 Button { onOpen(song); dismiss() } label: {
                                     HStack {
-                                        Text(song.title)
-                                        if song.backing["vocals"] != nil { Image(systemName: "music.mic").foregroundStyle(.secondary) }
-                                        if song.hasTab { Image(systemName: "guitars").foregroundStyle(.secondary) }
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(song.title).foregroundStyle(.primary)
+                                            Text(Self.details(song)).font(.caption).foregroundStyle(.secondary)
+                                        }
                                         Spacer()
                                     }
                                     .contentShape(Rectangle())
@@ -118,9 +154,17 @@ struct MakeMIDIView: View {
                             }
                         }
                         .onDelete { idx in
-                            for i in idx { SongLibrary.delete(library[i]) }
+                            let shown = shownSongs
+                            for i in idx { SongLibrary.delete(shown[i]) }
                             library = SongLibrary.all()
                         }
+                        if filter.isEmpty && library.count > Self.shortList {
+                            Button(showAll ? "Show fewer" : "Show all \(library.count) songs") { withAnimation { showAll.toggle() } }
+                        } else if !filter.isEmpty && shownSongs.isEmpty {
+                            Text("No song called \u{201C}\(filter)\u{201D}.").foregroundStyle(.secondary)
+                        }
+                    } header: { Text("Your songs") } footer: {
+                        if library.count > 1 { Text("The songs you played last are at the top.") }
                     }
                 }
                 Section {
