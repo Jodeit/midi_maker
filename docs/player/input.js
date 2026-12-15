@@ -1,7 +1,7 @@
 // Web MIDI keyboard input and output (Chrome, Edge, Firefox; inside the iPad app it comes from CoreMIDI).
 export class MidiInput {
-  constructor({ onDown, onUp, onChange }) {
-    Object.assign(this, { onDown, onUp, onChange });
+  constructor({ onDown, onUp, onChange, onPedal }) {
+    Object.assign(this, { onDown, onUp, onChange, onPedal });
     this.inputs = [];
     this.outputs = [];
     this.supported = !!navigator.requestMIDIAccess;
@@ -24,5 +24,6 @@ export class MidiInput {
     const cmd = status & 0xf0;
     if (cmd === 0x90 && vel > 0) this.onDown(p, vel / 127);
     else if (cmd === 0x80 || (cmd === 0x90 && vel === 0)) this.onUp(p);
+    else if (cmd === 0xb0 && p === 64) this.onPedal?.(vel >= 64); // sustain pedal
   }
 }
