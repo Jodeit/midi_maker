@@ -18,10 +18,11 @@ import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
 import { attributeSources, sourceCounts } from './sources.js';
 import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js';
+import * as resume from './resume.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-1';
+export const PLAYER_VERSION = '2026.12.15-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -81,7 +82,9 @@ function show(score) {
   }
   if (editing) { editing = null; editUI(); }
   partUI();
-  return present(compose());
+  const shown = present(compose());
+  offerResume();
+  return shown;
 }
 /** The song's chord layer: the chord sheet last lined up with it, else the chords heard in the recording. */
 function restoreLayer() {
@@ -426,7 +429,7 @@ function present(score) {
   $('seek').max = score.duration.toFixed(2);
   lyricKey = null;
   engine.onLoop = (p) => { coachPass(p); alongResult(p, 'Loop'); };
-  engine.onEnd = (p) => alongResult(p, 'Song');
+  engine.onEnd = (p) => { alongResult(p, 'Song'); if (song) resume.save(localStorage, resumeKey(), null); };
   notesUI();
   buildMap(false);
   resize();
@@ -1170,6 +1173,7 @@ $('mixReset').onclick = () => {
 
 async function togglePlay() {
   if (!engine) return;
+  $('resume').hidden = true;
   await piano.start();
   backing.unlock();
   if (engine.time >= engine.score.duration) engine.seek(engine.loop ? engine.loop.a : engine.start);
@@ -1177,6 +1181,39 @@ async function togglePlay() {
   if (!engine.playing) piano.stopAll();
 }
 $('play').onclick = togglePlay;
+
+// ---------- continue where you left off ----------
+// Every few seconds while a song plays, where you are (or your loop) and your speed are kept for that song and part;
+// opening the song again offers to go back there.
+const resumeKey = () => song.title + ':' + part;
+function keepSpot() {
+  if (!song || !engine || engine.score.demo || !engine.playing) return;
+  const s = resume.spot(engine);
+  if (s) resume.save(localStorage, resumeKey(), s);
+}
+setInterval(keepSpot, 3000);
+addEventListener('pagehide', keepSpot);
+let resumeSpot = null;
+function offerResume() {
+  clearTimeout(offerResume.t);
+  resumeSpot = song && engine ? resume.load(localStorage, resumeKey(), engine.score.duration) : null;
+  $('resume').hidden = !resumeSpot;
+  if (!resumeSpot) return;
+  $('resumeGo').textContent = '↻ ' + resume.label(resumeSpot, engine.score.bars);
+  $('resume').style.bottom = keyH + 18 + 'px';
+  offerResume.t = setTimeout(() => { $('resume').hidden = true; }, 20000);
+}
+$('resumeGo').onclick = () => {
+  const s = resumeSpot;
+  $('resume').hidden = true;
+  if (!s || !engine) return;
+  if (s.speed) setSpeed(s.speed);
+  engine._a = null;
+  engine.loop = s.loop;
+  engine.seek(s.t);
+  piano.stopAll(); lastSeek = '';
+};
+$('resumeX').onclick = () => { $('resume').hidden = true; };
 $('restart').onclick = () => { engine.seek(engine.loop ? engine.loop.a : engine.start); piano.stopAll(); };
 $('seek').oninput = () => { engine.seek(+$('seek').value); piano.stopAll(); lastSeek = ''; };
 $('loop').onclick = () => {
