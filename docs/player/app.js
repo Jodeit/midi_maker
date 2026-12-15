@@ -11,7 +11,8 @@ import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
-import { layout, draw, keyAt, THEMES } from './render.js';
+import { layout, draw, drawKeys, keyAt, THEMES } from './render.js';
+import { engrave, drawStaff, staffLayout, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
@@ -20,13 +21,25 @@ import { assignFingers, detectKey, songMap, nextNotes, meter } from './learn.js'
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.14-12';
+export const PLAYER_VERSION = '2026.12.15-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 let fingers = false, nowOn = true, mapOn = true;
+// View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
+let sheetView = false, sheetEng = null;
+loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
+/** The score as notation, made again only when the notes, the hands or the key change. */
+function sheetFor(score) {
+  const key = keyInfo || detectKey(score.notes, score.sheet?.key || '');
+  const id = engine.hands.R + engine.hands.L + (key?.sig ?? '');
+  if (!sheetEng || sheetEng.score !== score || sheetEng.id !== id) {
+    sheetEng = { score, id, eng: engrave(score, key, meter(score).bpb, engine.hands) };
+  }
+  return sheetEng.eng;
+}
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
 
@@ -318,7 +331,11 @@ $('editChordDel').onclick = () => {
 };
 $('editSave').onclick = () => endEdit(true);
 $('editCancel').onclick = () => endEdit(false);
-$('editBtn').onclick = () => (editing ? endEdit(true) : startEdit());
+$('editBtn').onclick = () => {
+  if (editing) return endEdit(true);
+  if (sheetView) { $('view').value = 'falling'; applyControls(); say('Editing works on the falling notes. Switch back to Sheet music in ⚙ when you\'re done.'); }
+  startEdit();
+};
 function editUI() {
   $('editBar').hidden = !editing;
   $('editBtn').classList.toggle('on', !!editing);
@@ -941,11 +958,14 @@ function applyControls() {
   fingers = $('fingers').checked;
   nowOn = $('nowOn').checked;
   mapOn = $('mapOn').checked;
+  sheetView = $('view').value === 'sheet';
+  document.body.classList.toggle('sheet', sheetView);
+  if (sheetView && editing) endEdit(true);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, nowOn, mapOn,
+    fingers, nowOn, mapOn, view: $('view').value,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   });
@@ -956,6 +976,7 @@ try {
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
+  if (s.view) $('view').value = s.view;
 } catch {}
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
 const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); applyControls(); };
@@ -965,7 +986,8 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'view']) $(id).oninput = applyControls;
+$('view').onchange = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
 function handsFromRL() {
@@ -1264,10 +1286,13 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id) return;
-  const dy = e.offsetY - drag.y0;
-  if (!drag.moved && Math.abs(dy) < 6) return;
+  const dy = e.offsetY - drag.y0, dx = e.offsetX - drag.x;
+  if (!drag.moved && Math.abs(sheetView ? dx : dy) < 6) return;
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
-  engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
+  if (sheetView) { // sheet music: drag left to move on through the song, right to go back
+    const beats = engine.score.beats, ppb = staffLayout(W, H - keyH, lookahead).ppb;
+    engine.seek(timeAtBeat(beats, beatPos(beats, drag.t0) - dx / ppb));
+  } else engine.seek(drag.t0 + dy / ((H - keyH) / lookahead));
 });
 const lift = (e) => {
   if (drag && e.pointerId === drag.id) {
@@ -1510,7 +1535,7 @@ $('aboutClose').onclick = () => pop('about', false);
 function learnFrame() {
   if (sel >= 0 && (!engine.loop || Math.abs(engine.loop.a - map[sel].a) > 1e-3)) closeCoach(true); // Loop was cleared by hand
   let html = '';
-  if (nowOn) {
+  if (nowOn && !sheetView) { // (sheet music is for reading the notes yourself)
     const h = engine.hands, mine = h.R === 'you' || h.L === 'you';
     const show = mine ? { R: h.R === 'you' ? 'you' : 'hide', L: h.L === 'you' ? 'you' : 'hide' } : h;
     const nn = nextNotes(engine.score.notes, engine.time, show, { flats: keyInfo ? keyInfo.flats : true, fingers });
@@ -1550,12 +1575,18 @@ function frame(now) {
   if (engine && lay) {
     engine.tick(backing.clock(engine, dt));
     backing.follow(engine);
-    draw(g, W, H, {
+    const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
-    });
+    };
+    if (sheetView) {
+      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead });
+      // the keys show what you press and what the computer plays, not the notes you're meant to find
+      const active = new Map([...view.active].filter(([, a]) => engine.hands[typeof a === 'string' ? a : a.hand] !== 'you'));
+      drawKeys(g, W, H, { ...view, active, waitAt: null });
+    } else draw(g, W, H, view);
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
     setText('play', engine.playing ? '❚❚' : '▶');
