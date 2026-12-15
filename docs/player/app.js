@@ -24,7 +24,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-17';
+export const PLAYER_VERSION = '2026.12.15-18';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -32,7 +32,7 @@ const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark';
 let fingers = false, nowOn = true, mapOn = true;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
-let sheetView = false, sheetEng = null, editFromSheet = false;
+let sheetView = false, sheetEng = null, sheetHits = [];
 loadMusicFont(new URL('./fonts/bravura-keys.woff2', import.meta.url).href);
 /** The score as notation, made again only when the notes, the hands or the key change. */
 function sheetFor(score) {
@@ -184,10 +184,21 @@ const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? par
 function loadEdits() {
   try {
     const o = JSON.parse(localStorage[editsKey()] || '{}');
-    return { del: o.del || [], add: o.add || [], hand: o.hand || {}, off: !!o.off };
-  } catch { return { del: [], add: [], hand: {}, off: false }; }
+    return { del: o.del || [], add: o.add || [], hand: o.hand || {}, fing: o.fing || {}, off: !!o.off };
+  } catch { return { del: [], add: [], hand: {}, fing: {}, off: false }; }
 }
-const hasEdits = (e) => e.del.length || e.add.length || Object.keys(e.hand).length;
+const hasEdits = (e) => e.del.length || e.add.length || Object.keys(e.hand).length || Object.keys(e.fing || {}).length;
+/** Your own finger numbers (Edit > Finger) over the suggested ones. */
+function fingerEdits(notes) {
+  const e = song ? loadEdits() : null;
+  if (!e || e.off || !Object.keys(e.fing).length) return;
+  for (const n of notes) {
+    const k = noteKey(n);
+    let f = e.fing[k];
+    if (f == null) for (const [kk, ff] of Object.entries(e.fing)) { const [p, t] = kk.split('@'); if (+p === n.p && Math.abs(+t - n.t) < 0.06) { f = ff; break; } }
+    if (f != null) { n.f = f; n.myF = true; }
+  }
+}
 function saveEdits(e) {
   const k = editsKey(); if (!k) return;
   if (!hasEdits(e)) delete localStorage[k]; else localStorage[k] = JSON.stringify(e);
@@ -261,7 +272,6 @@ function endEdit(keep) {
   if (!keep) restoreSnapshot(editing.start);
   editing = null;
   editUI();
-  if (editFromSheet) { editFromSheet = false; $('view').value = 'sheet'; applyControls(); } // back to the sheet music
   toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
 }
 function change(fn, sel = editing.sel) {
@@ -276,6 +286,13 @@ function change(fn, sel = editing.sel) {
 }
 const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
 function editTap(x, y) {
+  if (sheetView) { // sheet music: the nearest note head within a finger's width
+    let best = null, bd = 22;
+    for (const h of sheetHits) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.notes[0]; } }
+    editing.ghost = null; editing.chord = null;
+    editing.sel = best && editing.sel !== noteKey(best) ? noteKey(best) : null;
+    editUI(); return;
+  }
   // a chord name on the right edge: select it, to rename or remove it
   const c = chordAtPoint(x, y);
   if (c) {
@@ -313,6 +330,13 @@ $('editAdd').onclick = () => {
   const a = editing?.ghost; if (!a) return;
   editing.ghost = null;
   change((e) => e.add.push(a), noteKey(a));
+};
+// Finger: your own finger number for the selected note (Auto = the suggested one again)
+for (const b of document.querySelectorAll('#editFing button')) b.onclick = () => {
+  const n = selected(); if (!n) return;
+  const k = noteKey(n), f = +b.dataset.f;
+  change((e) => { if (f) e.fing[k] = f; else delete e.fing[k]; });
+  if (!fingers) toast('Finger numbers are off: turn them on in ⚙ to see them.');
 };
 $('editRemove').onclick = () => {
   const n = selected(); if (!n) return;
@@ -357,7 +381,6 @@ $('editSave').onclick = () => endEdit(true);
 $('editCancel').onclick = () => endEdit(false);
 $('editBtn').onclick = () => {
   if (editing) return endEdit(true);
-  if (sheetView) { $('view').value = 'falling'; applyControls(); editFromSheet = true; } // edits are made on the falling notes
   startEdit();
 };
 function editUI() {
@@ -374,17 +397,20 @@ function editUI() {
   $('editChordSet').textContent = ch ? 'Change' : 'Add chord';
   if (chordRow) {
     $('editWhat').textContent = ch ? `Chord ${ch.label || ch.name}${ch.label && ch.label !== ch.name ? ' (sounds ' + ch.name + ')' : ''}:` : 'New chord here:';
-    $('editAdd').hidden = $('editRemove').hidden = $('editHand').hidden = true;
+    $('editAdd').hidden = $('editRemove').hidden = $('editHand').hidden = $('editFing').hidden = true;
     $('editUndo').disabled = !editing.undo.length;
     return;
   }
   $('editWhat').textContent = n
     ? `${noteName(n.p)} · ${HANDS[n.hand]}${n.added ? ' · added by you' : n.src ? ' · from ' + PARTS[n.src] : ''}`
     : gh ? `New note ${noteName(gh.p)} (${HANDS[gh.hand]}) here?`
+    : sheetView ? 'Tap a note to change it or set its finger. Drag sideways to move through the song. (Add notes in the falling-notes view.)'
     : 'Tap a note to change it, an empty spot to add one, or a chord name on the right to change it. Drag to move through the song.';
   $('editAdd').hidden = !gh;
   $('editRemove').hidden = !n;
   $('editHand').hidden = !n;
+  $('editFing').hidden = !n;
+  if (n) for (const b of document.querySelectorAll('#editFing button')) b.classList.toggle('on', +b.dataset.f === (n.myF ? n.f : 0));
   if (n) $('editHand').textContent = 'Move to ' + HANDS[n.hand === 'R' ? 'L' : 'R'];
   $('editUndo').disabled = !editing.undo.length;
 }
@@ -425,6 +451,7 @@ function refresh(score) {
   const t = engine.time, playing = engine.playing, loop = engine.loop;
   const sc = playable(original);
   assignFingers(sc.notes);
+  fingerEdits(sc.notes);
   piano.stopAll();
   engine.load(sc);
   engine.loop = loop;
@@ -439,6 +466,7 @@ function present(score) {
   original = score;
   score = playable(score);
   assignFingers(score.notes);
+  fingerEdits(score.notes);
   simpLabel(score);
   piano.stopAll();
   backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
@@ -985,7 +1013,6 @@ function applyControls() {
   sheetView = $('view').value === 'sheet';
   $('rhythmRow').hidden = !sheetView;
   document.body.classList.toggle('sheet', sheetView);
-  if (sheetView && editing) endEdit(true);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
   localStorage['player.settings'] = JSON.stringify({
@@ -1721,10 +1748,10 @@ function frame(now) {
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
     };
     if (sheetView) {
-      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead });
-      // the keys show what you press and what the computer plays, not the notes you're meant to find
-      const active = new Map([...view.active].filter(([, a]) => engine.hands[typeof a === 'string' ? a : a.hand] !== 'you'));
-      drawKeys(g, W, H, { ...view, active, waitAt: null });
+      sheetHits = [];
+      drawStaff(g, W, H - keyH, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null });
+      // the keys light up in each hand's colour as the notes play (no amber hint for the note it waits for)
+      drawKeys(g, W, H, { ...view, waitAt: null });
     } else draw(g, W, H, view);
     // only touch the page when something changed: rewriting text every frame costs layout time
     // on the iPad, and a busy frame delays the next key press from your keyboard
@@ -1755,4 +1782,4 @@ requestAnimationFrame(frame);
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
 window.__player = { get engine() { return engine; }, get backing() { return backing; }, openFile, show,
   setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
-  press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); } }; // press: play a key as if from a keyboard (tests, automation)
+  press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)
