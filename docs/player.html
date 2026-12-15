@@ -87,6 +87,10 @@
  body.light #play{color:#fff;box-shadow:none}
   #editBar{position:absolute;bottom:calc(min(150px,24%) + 12px);left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;box-shadow:0 4px 18px #0005}
  #editBar[hidden]{display:none}
+ #editFing{display:inline-flex;gap:4px;align-items:center}
+ #editFing[hidden]{display:none}
+ #editFing button{min-width:36px;padding-left:6px;padding-right:6px}
+ #editFing button.on{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700}
  #editBar{flex-wrap:wrap;justify-content:center;max-width:calc(100% - 24px);border-color:#fff6}
  #editWhat{font-size:14px;max-width:340px}
  #editChordName{font:inherit;font-size:16px;width:7em;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg,#0b1020);color:inherit}
@@ -271,6 +275,7 @@
   </div>
   <div id="editBar" hidden><span id="editWhat"></span>
     <button id="editAdd" type="button" hidden>Add note</button><button id="editRemove" type="button" hidden>Remove</button><button id="editHand" type="button" hidden></button>
+    <span id="editFing" hidden title="Which finger plays this note: 1 is the thumb, 5 the little finger">Finger <button type="button" data-f="1">1</button><button type="button" data-f="2">2</button><button type="button" data-f="3">3</button><button type="button" data-f="4">4</button><button type="button" data-f="5">5</button><button type="button" data-f="0">Auto</button></span>
     <button id="editChordBtn" type="button" hidden title="Put a chord change here">Add chord here</button>
     <input id="editChordName" type="text" hidden size="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. Em7">
     <button id="editChordSet" type="button" hidden>Change</button><button id="editChordDel" type="button" hidden>Remove chord</button>

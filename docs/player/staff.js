@@ -651,6 +651,27 @@ export function drawStaff(g, W, H, v) {
     g.textAlign = 'left';
   }
 
+  // the keys you're pressing, as notes at the play line: teal when right, red when wrong
+  if (v.pressed?.size) {
+    const keyNow = lastAt(keys, now).key, spell = speller(keyNow), alt = keyAlters(keyNow?.sig || 0);
+    g.font = mf();
+    for (const [p, state] of v.pressed) {
+      const staff = p >= 60 ? 'R' : 'L';
+      const clef = lastAt((eng.clefs || {})[staff] || [{ clef: HOME[staff] }], now).clef, C = CLEFS[clef];
+      const sp2 = spell(p), y = yIn(staff, clef)(staff, sp2.step), x = playX - s * 1.2;
+      const col = state === 'hit' ? T.hit : state === 'miss' ? T.sheetMiss : T.auto;
+      g.fillStyle = col; g.globalAlpha = 0.9;
+      const lw2 = Math.max(1, s * 0.16);
+      for (let k = C.top + 2; k <= sp2.step; k += 2) g.fillRect(x - s * 0.35, yIn(staff, clef)(staff, k) - lw2 / 2, s * 1.9, lw2);
+      for (let k = C.bottom - 2; k >= sp2.step; k -= 2) g.fillRect(x - s * 0.35, yIn(staff, clef)(staff, k) - lw2 / 2, s * 1.9, lw2);
+      g.shadowColor = col; g.shadowBlur = 10;
+      g.fillText(G.black, x, y);
+      g.shadowBlur = 0;
+      if (sp2.alter !== alt[sp2.letter]) g.fillText(ACC[sp2.alter], x - s * 1.25, y);
+      g.globalAlpha = 1;
+    }
+  }
+
   // the fixed left panel: brace, clefs, key signature, time signature (the notes slide under it)
   g.fillStyle = T.bg; g.fillRect(0, 0, panel, H);
   const fade = g.createLinearGradient(panel, 0, panel + s * 2, 0);
@@ -673,6 +694,12 @@ export function drawStaff(g, W, H, v) {
     if (curSig) drawSig(g, curSig, clefX + s * 3.2, yIn(staff, clef), s, clef, false);
   }
   let kx = clefX + s * 3.2 + ksW;
+  // the key's name over the clef, e.g. "E♭ major"
+  const kn = keyName(lastAt(keys, now).key);
+  if (kn) {
+    g.save(); g.font = `600 ${Math.round(Math.max(10, s * 0.85))}px system-ui, sans-serif`; g.fillStyle = T.num;
+    g.fillText(kn, clefX - s * 0.3, L.trebleTop - s * 2.4); g.restore(); g.font = mf();
+  }
   kx += s * 0.4;
   for (const top of [L.trebleTop, L.bassTop]) {
     g.fillText(digits(eng.bpb), kx, top + s);
@@ -680,6 +707,9 @@ export function drawStaff(g, W, H, v) {
   }
 
 }
+
+const staffTopY = (staff, L) => (staff === 'R' ? L.trebleTop : L.bassTop);
+const staffBottom = (staff, L, s) => staffTopY(staff, L) + 4 * s;
 
 function stemUp(it, mid) {
   const top = it.heads[it.heads.length - 1].step, bot = it.heads[0].step;
@@ -723,6 +753,11 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
     const hx = x + side[i] * headW;
     g.fillStyle = headColor(h, v, mode, T);
     g.fillText(glyph, hx, y);
+    if (v.hits) v.hits.push({ x: hx + headW / 2, y, notes: h.notes });
+    if (v.sel && h.notes.some((n) => (n.key || n.p + '@' + n.t.toFixed(3)) === v.sel)) { // Edit: the selected note
+      g.save(); g.strokeStyle = T.ink; g.lineWidth = 2; g.setLineDash([4, 3]); g.shadowColor = T.ink; g.shadowBlur = 8;
+      g.beginPath(); g.ellipse(hx + headW / 2, y, headW * 0.95, s * 0.85, 0, 0, Math.PI * 2); g.stroke(); g.restore();
+    }
     if (h.acc != null) { // accidentals step left when they would touch the one above
       accCol = lastAcc - h.step < 6 ? accCol + 1 : 0;
       lastAcc = h.step;
@@ -739,6 +774,21 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
   }
   const yTop = yOf(staff, maxS), yBot = yOf(staff, minS);
   st.top = yTop - s * 0.6; st.bot = yBot + s * 0.6;
+  if (v.fingers) { // finger numbers in the hand's colour, on the side of the heads away from the stem
+    const fs = it.heads.map((h) => h.notes.find((n) => n.f)?.f).filter(Boolean);
+    if (fs.length) {
+      g.save(); g.font = `800 ${Math.round(s * 0.95)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = mode === 'auto' ? T.auto : (T.hand?.[it.heads[0].notes[0]?.hand] || T.ink);
+      const below = !!up && it.dv < 4, cx = x + headW / 2, step = s * 0.95;
+      const list = below ? fs : [...fs].reverse(); // nearest the heads first
+      list.forEach((f, i) => {
+        const y = below ? Math.max(yBot + s * 1.2, staffBottom(staff, L, s) + s * 0.9) + i * step
+          : Math.min(yTop - s * 1.2, staffTopY(staff, L) - s * 0.9) - i * step;
+        g.fillText(String(f), cx, y);
+      });
+      g.restore(); g.font = mf();
+    }
+  }
   if (it.dv >= 4) return null;
   // stem
   const sx = up ? x + headW - s * 0.06 : x + s * 0.06;
@@ -820,6 +870,16 @@ function drawTies(g, st, x1, staff, yOf, s, mode, T) {
     g.quadraticCurveTo((xa + xb) / 2, y + hgt * 2 - th * 2, xa, y);
     g.fill();
   });
+}
+
+/** "E♭ major", "F♯ minor": a key's name, spelled the way its signature is. */
+export function keyName(key) {
+  if (!key) return '';
+  const sig = key.sig || 0;
+  const SH = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'], FL = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+  let name = (sig < 0 ? FL : SH)[((key.pc ?? 0) % 12 + 12) % 12];
+  if (sig === -6 && !key.minor) name = 'G♭';
+  return name + (key.minor ? ' minor' : ' major');
 }
 
 /** A key signature from x: sig sharps (or flats if negative); naturals = the cancelling naturals for it. */
