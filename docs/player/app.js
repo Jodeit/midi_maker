@@ -26,7 +26,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-23';
+export const PLAYER_VERSION = '2026.12.15-24';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1065,14 +1065,74 @@ handsFromRL();
 $('hands').onchange = handsToRL;
 $('other').onchange = handsToRL;
 
-// the gear: practice settings, in a panel over the notes (one panel open at a time)
+// the gear: Settings, a full-height drawer from the right; the mixer, song card and path are panels over the notes
+// (one open at a time)
 function pop(id, open) {
-  for (const k of ['opts', 'mixer', 'about', 'path']) $(k).hidden = k === id ? !open : true;
-  $('gear').classList.toggle('on', !$('opts').hidden);
+  if (open) { for (const k of ['mixer', 'about', 'path']) $(k).hidden = k !== id; drawer(id === 'opts'); }
+  else if (id === 'opts') drawer(false);
+  else $(id).hidden = true;
   $('mixBtn').classList.toggle('on', !$('mixer').hidden);
 }
-$('gear').onclick = () => pop('opts', $('opts').hidden);
+let drawerTimer = 0;
+function drawer(open) {
+  const d = $('opts'), scrim = $('optsScrim');
+  if (open === !d.hidden && d.classList.contains('in') === open) return;
+  clearTimeout(drawerTimer);
+  d.style.transform = '';
+  if (open) {
+    // the drawer's gear sits exactly where the header's is, so the same tap opens and closes it
+    const g = $('gear').getBoundingClientRect();
+    d.style.setProperty('--gt', Math.max(0, g.top) + 'px');
+    d.style.setProperty('--gr', Math.max(0, innerWidth - g.right) + 'px');
+    d.hidden = scrim.hidden = false;
+    d.offsetWidth; // start the slide from off screen
+    d.classList.add('in'); scrim.classList.add('in');
+  } else {
+    d.classList.remove('in'); scrim.classList.remove('in');
+    drawerTimer = setTimeout(() => { d.hidden = scrim.hidden = true; }, 260);
+  }
+  $('gear').classList.toggle('on', open);
+}
+$('gear').onclick = () => pop('opts', !$('opts').classList.contains('in'));
 $('optsClose').onclick = () => pop('opts', false);
+$('optsScrim').onclick = () => pop('opts', false);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('opts').classList.contains('in')) pop('opts', false); });
+// swipe right on the drawer to close it (it follows your finger; a short fast flick is enough too)
+{
+  const d = $('opts');
+  let sw = null, swiped = false;
+  d.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' || e.target.closest('input[type=range],input[type=url],select')) return;
+    sw = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, on: false };
+  });
+  d.addEventListener('pointermove', (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+    if (!sw.on) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // scrolling the list
+      if (dx < 12 || dx < Math.abs(dy) * 1.5) return;
+      sw.on = true; d.classList.add('drag');
+      try { d.setPointerCapture(e.pointerId); } catch {}
+    }
+    sw.dx = Math.max(0, dx);
+    d.style.transform = `translateX(${sw.dx}px)`;
+    $('optsScrim').style.opacity = String(1 - sw.dx / d.offsetWidth);
+  });
+  const end = (e) => {
+    if (!sw || e.pointerId !== sw.id) return;
+    const s = sw; sw = null;
+    if (!s.on) return;
+    swiped = true; setTimeout(() => { swiped = false; }, 80);
+    d.classList.remove('drag'); $('optsScrim').style.opacity = '';
+    const fast = s.dx / Math.max(1, performance.now() - s.t) > 0.5;
+    if (s.dx > d.offsetWidth * 0.3 || (fast && s.dx > 40)) pop('opts', false);
+    else d.style.transform = '';
+  };
+  d.addEventListener('pointerup', end);
+  d.addEventListener('pointercancel', end);
+  // a swipe shouldn't also press the button it started on
+  d.addEventListener('click', (e) => { if (swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
+}
 
 // ---------- backing track (vocals etc., when the song came with them) ----------
 // The Mix button opens the mixer: each separated part (or, for older songs, the whole recording) with a level,
@@ -1407,7 +1467,7 @@ if (window.__nativeMIDI) {
   // the gear's panel ends with App settings
   document.body.classList.add('app');
   $('makeLink').hidden = true;
-  $('appSettings').hidden = false;
+  $('appSec').hidden = false;
   const tell = (m) => window.webkit?.messageHandlers?.midi?.postMessage(m);
   $('title').onclick = () => tell('songs');
   // first time in the app: say what the warm-up is and where your songs are
@@ -1419,7 +1479,18 @@ if (window.__nativeMIDI) {
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
   $('welcomeOk').onclick = welcomed;
   $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
-  $('appSettings').onclick = () => { pop('opts', false); tell('settings'); };
+  // App settings live in the drawer too (they used to be a separate sheet in the app)
+  const appState = (st) => {
+    if ('useMac' in st) $('useMac').checked = !!st.useMac;
+    if ('playerURL' in st) $('playerURL').value = st.playerURL;
+  };
+  window.__appState = appState;
+  if (window.__appSettings) appState(window.__appSettings);
+  $('useMac').onchange = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'useMac', on: $('useMac').checked });
+  $('reloadBtn').onclick = () => tell('reload');
+  $('playerURLUse').onclick = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'playerURL', url: $('playerURL').value.trim() });
+  $('playerURLReset').onclick = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'playerURL', url: '' });
+  $('spikeBtn').onclick = () => { pop('opts', false); tell('spike'); };
   tell('appUI'); // lets the app hide its own fallback buttons
   // inside the iPad app: keyboards come from CoreMIDI, so listen right away; the button pairs Bluetooth ones
   midi.onChange = (names, list) => {

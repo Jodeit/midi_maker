@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-5"
+let appBuild = "2026.12.15-6"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -15,8 +15,10 @@ struct PlayerWebView: UIViewRepresentable {
     var onBluetoothRequest: () -> Void
     /// The page's own "Make MIDI" link opens the app's Make MIDI sheet instead of the web form.
     var onMakeMIDI: () -> Void = {}
-    /// The page's gear button (top right of the player) opens the app's settings.
+    /// The app's settings sheet: only for an older player page (newer ones show App settings in their own drawer).
     var onSettings: () -> Void = {}
+    /// App settings in the player's drawer: "reload" (Reload the player) and "spike" (Test on-device stem split).
+    var onAppAction: (String) -> Void = { _ in }
     /// Called with false when the page loaded is an older player without the title/gear buttons (so the app
     /// shows its own), true once the page says it has them.
     var onPageUI: (Bool) -> Void = { _ in }
@@ -25,7 +27,7 @@ struct PlayerWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI,
-                    onLoadFailed: onLoadFailed)
+                    onLoadFailed: onLoadFailed, onAppAction: onAppAction)
     }
 
     /// Always the current player: clear the player site's cached scripts on every load (launch and Reload), not just
@@ -96,10 +98,12 @@ struct PlayerWebView: UIViewRepresentable {
         let onSettings: () -> Void
         let onPageUI: (Bool) -> Void
         let onLoadFailed: (String?) -> Void
+        let onAppAction: (String) -> Void
         var pageHasUI = false
 
         init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
-             onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void) {
+             onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void, onAppAction: @escaping (String) -> Void) {
+            self.onAppAction = onAppAction
             self.onPageUI = onPageUI
             self.onLoadFailed = onLoadFailed
             self.onBluetoothRequest = onBluetoothRequest
@@ -249,6 +253,7 @@ struct PlayerWebView: UIViewRepresentable {
         /// An older player page never says "appUI": then the app shows its own Songs and settings buttons.
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             onLoadFailed(nil)
+            sendAppState()
             if reopenAfterLoad, let song = current {
                 reopenAfterLoad = false
                 if FileManager.default.fileExists(atPath: song.midiURL.path) { open(song) }
@@ -259,6 +264,14 @@ struct PlayerWebView: UIViewRepresentable {
             }
         }
 
+        /// The App section of the player's settings drawer shows these.
+        func sendAppState() {
+            let d = UserDefaults.standard
+            let st: [String: Any] = ["useMac": d.bool(forKey: MacLink.key), "playerURL": d.string(forKey: "playerURL") ?? defaultPlayerURL]
+            guard let data = try? JSONSerialization.data(withJSONObject: st), let json = String(data: data, encoding: .utf8) else { return }
+            webView?.evaluateJavaScript("window.__appState && window.__appState(\(json))")
+        }
+
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             if let m = message.body as? [String: Any], m["type"] as? String == "out" {
                 // [[destination id, [bytes…]], …] gathered by the page in one go (a chord is one hop)
@@ -267,6 +280,20 @@ struct PlayerWebView: UIViewRepresentable {
                           let bytes = (item[1] as? [NSNumber])?.map({ UInt8(truncatingIfNeeded: $0.intValue) }) else { continue }
                     bridge.send(to: id, bytes: bytes)
                 }
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "app" {
+                // a switch or the player address changed in the drawer's App section
+                let d = UserDefaults.standard
+                switch m["set"] as? String {
+                case "useMac": d.set((m["on"] as? Bool) ?? false, forKey: MacLink.key)
+                case "playerURL":
+                    let u = (m["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+                    d.set(u.isEmpty || URL(string: u)?.scheme == nil ? defaultPlayerURL : u, forKey: "playerURL")
+                    onAppAction("reload")
+                default: break
+                }
+                sendAppState()
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "split" {
@@ -286,7 +313,8 @@ struct PlayerWebView: UIViewRepresentable {
             case "start": bridge.start()
             case "bluetooth": onBluetoothRequest()
             case "songs": onMakeMIDI()      // tap on the song title
-            case "settings": onSettings()   // the gear, top right
+            case "settings": onSettings()   // older player pages: their App settings… button
+            case "reload", "spike": onAppAction(message.body as! String)
             case "appUI": pageHasUI = true; onPageUI(true)
             default: break
             }

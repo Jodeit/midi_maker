@@ -110,22 +110,54 @@
  #scoreStreak{font-size:13px;opacity:.75}
  #scoreTiming{font-size:14px;font-weight:700;min-height:17px}
  #scoreTiming.good{color:var(--accent)} #scoreTiming.off{color:#ffc94d}
- #notesRow select,#notesRow button{margin-left:6px}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
  #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
    background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
  #lyric[hidden],#lyric:empty{display:none}
  .pop{position:absolute;top:60px;right:10px;z-index:5;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
- #opts{display:flex;flex-direction:column;gap:9px;min-width:280px;padding:8px 14px 14px}
+ #mixer .mixhead,#coach .mixhead,#about .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
+ #mixer .mixhead b,#coach .mixhead b,#about .mixhead b{flex:1;font-size:15px}
+ /* the gear opens Settings: a full-height drawer from the right. Its own gear (same spot as the header's) closes it, so does a swipe right or a tap beside it */
+ #optsScrim{position:fixed;inset:0;z-index:40;background:#05081299;opacity:0;transition:opacity .22s}
+ #optsScrim.in{opacity:1}
+ #optsScrim[hidden]{display:none}
+ #opts{position:fixed;top:0;right:0;bottom:0;z-index:41;width:min(400px,92vw);display:flex;flex-direction:column;background:var(--panel);border-left:1px solid var(--line);
+   box-shadow:-10px 0 40px #0007;transform:translateX(100%);transition:transform .25s cubic-bezier(.2,.8,.2,1);touch-action:pan-y;padding-right:env(safe-area-inset-right)}
+ #opts.in{transform:none}
+ #opts.drag{transition:none}
  #opts[hidden]{display:none}
- #opts .mixhead,#mixer .mixhead,#coach .mixhead,#about .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
- #opts .mixhead b,#mixer .mixhead b,#coach .mixhead b,#about .mixhead b{flex:1;font-size:15px}
- #opts h3{margin:6px 0 0;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600}
- #opts label{color:var(--text)}
- #opts input[type=range]{flex:1}
+ #opts .drawhead{display:flex;align-items:center;gap:8px;padding:var(--gt,10px) var(--gr,14px) 8px 18px;border-bottom:1px solid var(--line)}
+ #opts .drawhead b{flex:1;font-size:19px;letter-spacing:.01em}
+ #opts .drawhead button.icon{width:44px;height:44px;padding:0;display:grid;place-items:center;border-radius:12px;background:var(--on);border-color:var(--accent);color:var(--accent)}
+ #opts .drawhead svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;transition:transform .35s}
+ #opts.in .drawhead svg{transform:rotate(90deg)}
+ #opts .drawbody{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:6px 14px calc(16px + env(safe-area-inset-bottom))}
+ #opts section{background:color-mix(in srgb,var(--bg) 55%,var(--panel));border:1px solid var(--line);border-radius:14px;padding:4px 12px;margin:12px 0 0;display:flex;flex-direction:column}
+ #opts h3{margin:6px 0 2px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);font-weight:600}
+ #opts section>label,#opts details>label{color:var(--text);min-height:44px;justify-content:space-between;gap:10px;border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent)}
+ #opts h3+label,#opts h3+button{border-top:0}
+ #opts section>label[hidden]{display:none}
+ #opts label.slide{flex-wrap:wrap;padding:6px 0;gap:4px 10px}
+ #opts label.slide>span{flex:1 0 100%;display:flex;justify-content:space-between}
+ #opts label.slide input{flex:1}
+ #opts label.col{flex-direction:column;align-items:stretch;padding:8px 0;gap:6px}
+ #opts input[type=url]{font:inherit;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);-webkit-user-select:text;user-select:text}
+ #opts .pair{display:flex;gap:6px;min-width:0}
+ #opts .pair select{min-width:0;max-width:200px;text-overflow:ellipsis}
+ #opts section>label{white-space:nowrap}
+ #notesRow select,#notesRow button{margin-left:0}
+ #simpOut{color:var(--dim)}
+ #opts button.wide{width:100%;margin:8px 0}
+ #opts .acts{padding:8px 0}
  #opts .acts.left{justify-content:flex-start}
- #appSettings{margin-top:6px}
+ #opts details{border-top:1px solid color-mix(in srgb,var(--line) 60%,transparent);padding:10px 0 4px}
+ #opts summary{color:var(--dim);cursor:pointer}
+ /* checkboxes as switches, on the right of their row */
+ #opts input[type=checkbox]{order:2;-webkit-appearance:none;appearance:none;flex:none;width:50px;height:30px;border-radius:15px;background:var(--line);position:relative;margin:0;cursor:pointer;transition:background .2s}
+ #opts input[type=checkbox]::after{content:'';position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0006;transition:transform .2s}
+ #opts input[type=checkbox]:checked{background:var(--accent)}
+ #opts input[type=checkbox]:checked::after{transform:translateX(20px)}
  #mixer .mixrow.master{grid-template-columns:6.2em 1fr;border-bottom:1px solid var(--line);padding-bottom:7px;margin-bottom:3px}
  #mixer .mixrow{display:grid;grid-template-columns:6.2em 2em 2em 1fr;align-items:center;gap:6px;padding:3px 0}
  #mixer .mixrow button{padding:3px 0;font-size:12px}
@@ -178,7 +210,7 @@
  /* in the iPad app: the title opens Songs; the gear (top right) opens practice settings, with App settings at the bottom */
  body.app h1{cursor:pointer}
  body.app h1::after{content:" ▾";color:var(--dim)}
- #ver{color:var(--dim);font-size:11px;white-space:nowrap;opacity:.8;text-align:center;margin-top:2px}
+ #ver{color:var(--dim);font-size:11px;white-space:nowrap;opacity:.8;text-align:center;margin-top:16px}
  /* learning: song map, coach, play-now notes, song card */
  #map{width:100%;display:flex;gap:8px;align-items:stretch}
  #map[hidden]{display:none}
@@ -346,38 +378,62 @@
       </div>
     </div>
   </div>
-  <div id="opts" class="pop" hidden>
-    <div class="mixhead"><b>Practice</b><button id="optsClose" type="button" title="Close">✕</button></div>
-    <label title="Stop at each of your notes until you play it. Off = Play along: the song keeps going and you get a score"><input id="wait" type="checkbox" checked> Wait for me</label>
-    <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></label>
-    <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
-    <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
-    <label title="The hand you're not playing">Other hand <select id="other"><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select></label>
-    <label title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only">Simplify <input id="simplify" type="range" min="0" max="100" step="5" value="0"><span id="simpOut">Off</span></label>
-    <h3>Screen</h3>
-    <label title="Falling notes, or sheet music (treble and bass clef) that scrolls past a play line, to practise reading">View <select id="view"><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
-    <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
-    <label title="Step by step from middle C to every key: scales, chords and reading, in the order piano courses teach them">Learning path <button id="pathBtn" type="button">Open</button></label>
-    <label title="Random notes to read on the sheet music, one at a time. The music waits for each note; you're scored on notes right the first time and notes a minute">Reading drill <select id="drillLevel"></select><button id="drillGo" type="button">Start</button></label>
-    <label title="How far ahead you see the notes coming">Note speed <input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
-    <label><input id="labels" type="checkbox"> Note names</label>
-    <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
-    <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
-    <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
-    <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>
-    <label><input id="theme" type="checkbox"> Light</label>
-    <h3>Keyboard</h3>
-    <button id="midiState" type="button">Connect keyboard</button>
-    <label id="soundRow" hidden title="Where the song's piano notes play">Song sound <select id="soundOut"><option value="ipad">iPad</option><option value="keyboard">Keyboard</option><option value="both">Both</option></select></label>
-    <label id="soundPortRow" hidden>Send to <select id="soundPort"></select></label>
-    <h3>Song</h3>
-    <div class="acts left">
-      <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open a file<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
-      <button id="chordsBtn" type="button" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Paste chords</button>
-      <a id="makeLink" class="btn" href="./" style="text-decoration:none">Make MIDI</a>
-    </div>
-    <button id="appSettings" type="button" hidden>App settings…</button>
+  <div id="optsScrim" hidden></div>
+  <div id="opts" hidden role="dialog" aria-label="Settings">
+    <div class="drawhead"><b>Settings</b><button id="optsClose" type="button" class="icon" title="Close settings (or swipe right)" aria-label="Close settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.6"/></svg></button></div>
+    <div class="drawbody">
+    <section>
+      <h3>Practice</h3>
+      <label title="Stop at each of your notes until you play it. Off = Play along: the song keeps going and you get a score"><input id="wait" type="checkbox" checked> Wait for me</label>
+      <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
+      <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
+      <label title="The hand you're not playing">Other hand <select id="other"><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select></label>
+      <label class="slide" title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only"><span>Simplify <span id="simpOut">Off</span></span><input id="simplify" type="range" min="0" max="100" step="5" value="0"></label>
+      <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <span class="pair"><select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></span></label>
+    </section>
+    <section>
+      <h3>Learn</h3>
+      <label title="Step by step from middle C to every key: scales, chords and reading, in the order piano courses teach them">Learning path <button id="pathBtn" type="button">Open</button></label>
+      <label title="Random notes to read on the sheet music, one at a time. The music waits for each note; you're scored on notes right the first time and notes a minute">Reading drill <span class="pair"><select id="drillLevel"></select><button id="drillGo" type="button">Start</button></span></label>
+    </section>
+    <section>
+      <h3>Screen</h3>
+      <label title="Falling notes, or sheet music (treble and bass clef) that scrolls past a play line, to practise reading">View <select id="view"><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
+      <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
+      <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
+      <label><input id="labels" type="checkbox"> Note names</label>
+      <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
+      <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
+      <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
+      <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>
+      <label><input id="theme" type="checkbox"> Light mode</label>
+    </section>
+    <section>
+      <h3>Keyboard</h3>
+      <button id="midiState" type="button" class="wide">Connect keyboard</button>
+      <label id="soundRow" hidden title="Where the song's piano notes play">Song sound <select id="soundOut"><option value="ipad">iPad</option><option value="keyboard">Keyboard</option><option value="both">Both</option></select></label>
+      <label id="soundPortRow" hidden>Send to <select id="soundPort"></select></label>
+    </section>
+    <section>
+      <h3>Song</h3>
+      <div class="acts left">
+        <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open a file<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
+        <button id="chordsBtn" type="button" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Paste chords</button>
+        <a id="makeLink" class="btn" href="./" style="text-decoration:none">Make MIDI</a>
+      </div>
+    </section>
+    <section id="appSec" hidden>
+      <h3>App</h3>
+      <label title="Off: everything is made on this iPad. On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running)"><input id="useMac" type="checkbox"> Use my Mac to make songs</label>
+      <button id="reloadBtn" type="button" class="wide" title="Load the player again (after an update)">Reload the player</button>
+      <details id="advanced"><summary>Advanced</summary>
+        <label class="col">Player address <input id="playerURL" type="url" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+        <div class="acts left"><button id="playerURLUse" type="button">Use this address</button><button id="playerURLReset" type="button">Reset</button></div>
+        <button id="spikeBtn" type="button" class="wide">Test on-device stem split</button>
+      </details>
+    </section>
     <div id="ver" title="Player version (and the iPad app build) - changes with every update"></div>
+    </div>
   </div>
 </main>
 <dialog id="chordDlg">
