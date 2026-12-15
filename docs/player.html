@@ -14,7 +14,7 @@
  textarea,input[type=text],input[type=number]{-webkit-user-select:text;user-select:text}
  html,body{touch-action:manipulation;margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.3 system-ui,-apple-system,sans-serif}
  body{display:flex;flex-direction:column;overscroll-behavior:none}
- header{display:flex;flex-direction:column;gap:8px;padding:10px 14px 9px;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(180deg,#131d38,var(--panel));border-bottom:1px solid var(--line)}
+ header{transition:margin-top .25s ease;display:flex;flex-direction:column;gap:8px;padding:10px 14px 9px;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(180deg,#131d38,var(--panel));border-bottom:1px solid var(--line)}
  header .bar{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
  h1{flex:1 1 140px;min-width:0;font-size:17px;margin:0;font-weight:700;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .grp{display:flex;gap:6px;align-items:center}
@@ -42,6 +42,37 @@
    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b96b5' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");
    padding:15px 28px 0 12px;border:0;border-radius:12px;font-weight:600;font-size:14px}
  .chip select:hover{background-color:var(--btnh)}
+ /* Version / You play: a chip that opens a small menu under it */
+ .chip.menu{display:flex;align-items:flex-end;padding:0 30px 7px 12px;font-weight:600;font-size:14px;white-space:nowrap;
+   background:var(--btn) no-repeat right 10px center/10px 6px;
+   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238b96b5' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E")}
+ .chip.menu:hover{background-color:var(--btnh)}
+ .chip.menu.on{border-color:var(--accent);background-color:var(--on)}
+ #youBtn{min-width:205px} #verBtn{min-width:150px}
+ .chip.menu>span{max-width:15em;overflow:hidden;text-overflow:ellipsis}
+ .pop.menu{position:fixed;z-index:30;width:330px;padding:10px 12px 12px;max-height:calc(100vh - 90px)}
+ .menu .mhead{font-size:15px;font-weight:700;margin:2px 2px 8px}
+ .menu .mhead span{font-weight:500;font-size:12px;color:var(--dim);margin-left:6px}
+ .menu .mhead.sub{font-size:12px;font-weight:600;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);margin:12px 2px 6px}
+ .vlist{display:flex;flex-direction:column;gap:4px}
+ .vlist button{display:grid;grid-template-columns:1fr auto;gap:1px 8px;text-align:left;padding:8px 12px;border-radius:12px;background:transparent;border:1px solid transparent}
+ .vlist button:hover{background:var(--btn)}
+ .vlist button b{font-weight:600;color:var(--text)}
+ .vlist button span{grid-column:1/-1;font-size:12.5px;color:var(--dim)}
+ .vlist button i{font-style:normal;font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;align-self:center}
+ .vlist button.on{background:var(--on);border-color:var(--accent)}
+ .vlist button.on b{color:var(--accent)}
+ .vlist .lvl{display:inline-flex;gap:2px;margin-left:6px;vertical-align:middle}
+ .vlist .lvl u{width:5px;height:5px;border-radius:50%;background:var(--line)}
+ .vlist .lvl u.f{background:var(--accent)}
+ .vmake{display:block;width:100%;text-align:left;margin-top:6px;background:transparent;border:1px dashed var(--line);border-radius:12px;padding:8px 12px;color:var(--text)}
+ .vmake span{display:block;font-size:12.5px;color:var(--dim)}
+ .menu label.slide{display:flex;flex-direction:column;align-items:stretch;gap:0;margin-top:10px;border-top:1px solid var(--line);padding-top:8px;font-size:13px}
+ .menu label.slide>span{display:flex;justify-content:space-between}
+ .menu #notesRow{margin-top:6px;font-size:13px;justify-content:space-between}
+ .mseg{display:flex;background:var(--btn);border-radius:12px;padding:3px;gap:3px}
+ .mseg button{flex:1;padding:9px 4px;border-radius:9px;background:transparent;font-size:13.5px;white-space:nowrap}
+ .mseg button.on{background:var(--accent);color:#04201b;font-weight:700;border-color:var(--accent)}
  .step{display:flex;align-items:center;background:var(--btn);border-radius:12px}
  .step button{width:40px;padding:0;font-size:20px;background:transparent;color:var(--dim)}
  .step button:hover{color:var(--text)}
@@ -206,7 +237,7 @@
  #chordInfo{color:var(--dim);margin-right:auto;align-self:center}
  /* narrow (iPad portrait, phones): the title gets its own line */
  @media (max-width:1000px){h1{flex:1 1 calc(100% - 230px)}.tools{order:-1}h1{order:-2}}
- @media (max-width:640px){.chip>small{display:none}.chip select{padding-top:0}.step #speedOut{padding-top:0}.step #speedOut small{display:none}}
+ @media (max-width:640px){.chip>small{display:none}.chip.menu{align-items:center;padding-bottom:0}.chip select{padding-top:0}.step #speedOut{padding-top:0}.step #speedOut small{display:none}}
  /* in the iPad app: the title opens Songs; the gear (top right) opens practice settings, with App settings at the bottom */
  body.app h1{cursor:pointer}
  body.app h1::after{content:" ▾";color:var(--dim)}
@@ -291,11 +322,9 @@
     <button id="loop" class="ghost" title="Press at the loop start, again at the end, again to clear (L). Then drag its Start and End to adjust it."><svg viewBox="0 0 24 24"><path d="M17 3l3 3-3 3M4 12V10a4 4 0 0 1 4-4h12M7 21l-3-3 3-3M20 12v2a4 4 0 0 1-4 4H4"/></svg><span id="loopTxt">Loop</span></button>
   </div>
   <div class="ctl">
-  <label id="partGrp" class="chip" title="Learn the chords first, then add the fills (melody and runs from the recording), then the full transcription" hidden><small>Part</small><select id="part"></select></label>
-  <label class="chip" title="Which hand you play. The computer plays (or hides) the other one: see the gear"><small>You play</small><select id="hands">
-    <option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select></label>
-  <label class="chip" title="Wait for me: the song stops at each of your notes until you play it. Play along: the song keeps going and you get a score"><small>Mode</small><select id="mode" aria-label="Mode">
-    <option value="wait">Wait for me</option><option value="along">Play along</option></select></label>
+  <button id="verBtn" type="button" class="chip menu" aria-haspopup="true" title="Version: the full song, or an easier one (fewer notes, or chords first)"><small>Version</small><span id="verVal">Full song</span></button>
+  <button id="youBtn" type="button" class="chip menu" aria-haspopup="true" title="Which hands you play, and whether the music waits for you"><small>You play</small><span id="youVal">Right hand · Wait for me</span></button>
+  <select id="hands" hidden><option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select>
   <span class="step" title="Playback speed: tap − or +, tap the number for 100%"><button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" class="chip" title="Back to 100%"><small>Speed</small><span id="speedVal">100%</span></button><button id="faster" type="button" aria-label="Faster">+</button>
     <input id="speed" type="range" min="25" max="150" step="5" value="100" hidden></span>
   </div>
@@ -379,18 +408,36 @@
       </div>
     </div>
   </div>
+  <!-- Version and You play: small menus under their header chips -->
+  <div id="verMenu" class="pop menu" hidden role="dialog" aria-label="Version">
+    <div class="mhead">Version of this song <span>easiest first</span></div>
+    <div id="verList" class="vlist"></div>
+    <button id="verChords" type="button" class="vmake" hidden>＋ Make a chords version <span>from a chord sheet or Ultimate Guitar tab</span></button>
+    <label class="slide" title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only"><span>Fine-tune: fewer notes <span id="simpOut">Off</span></span><input id="simplify" type="range" min="0" max="100" step="5" value="0"></label>
+    <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <span class="pair"><select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></span></label>
+  </div>
+  <div id="youMenu" class="pop menu" hidden role="dialog" aria-label="You play">
+    <div class="mhead">You play</div>
+    <div class="mseg" id="youHands"><button type="button" data-v="right">Right hand</button><button type="button" data-v="left">Left hand</button><button type="button" data-v="both">Both</button><button type="button" data-v="listen">Just listen</button></div>
+    <div id="youHow">
+      <div class="mhead sub">The music</div>
+      <div class="vlist" id="youMode"><button type="button" data-v="wait"><b>Wait for me</b><span>Stops at each note until you play it</span></button><button type="button" data-v="along"><b>Play along</b><span>Keeps going, and you get a score</span></button></div>
+    </div>
+    <div id="youOther">
+      <div class="mhead sub">The other hand</div>
+      <div class="mseg"><button type="button" data-v="auto">Computer plays it</button><button type="button" data-v="hide">Hidden</button></div>
+    </div>
+    <input id="wait" type="checkbox" checked hidden>
+    <select id="other" hidden><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select>
+  </div>
   <div id="optsScrim" hidden></div>
   <div id="opts" hidden role="dialog" aria-label="Settings">
     <div class="drawhead"><b>Settings</b><button id="optsClose" type="button" class="icon" title="Close settings (or swipe right)" aria-label="Close settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.6"/></svg></button></div>
     <div class="drawbody">
     <section>
       <h3>Practice</h3>
-      <label title="Stop at each of your notes until you play it. Off = Play along: the song keeps going and you get a score"><input id="wait" type="checkbox" checked> Wait for me</label>
       <label title="One bar of clicks before the music starts"><input id="count" type="checkbox" checked> Count-in</label>
       <label title="Click on every beat"><input id="metro" type="checkbox"> Metronome</label>
-      <label title="The hand you're not playing">Other hand <select id="other"><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select></label>
-      <label class="slide" title="Thin out dense songs: fewer notes per chord, drop quiet and very short notes. Right = melody and bass only"><span>Simplify <span id="simpOut">Off</span></span><input id="simplify" type="range" min="0" max="100" step="5" value="0"></label>
-      <label id="notesRow" hidden title="You've edited this song's notes. Switch between your version and the original at any time">Notes <span class="pair"><select id="notesSel"><option value="mine">My edits</option><option value="orig">Original</option></select><button id="notesReset" type="button">Delete my edits</button></span></label>
     </section>
     <section>
       <h3>Learn</h3>
@@ -399,7 +446,7 @@
     </section>
     <section>
       <h3>Screen</h3>
-      <label title="Falling notes, or sheet music (treble and bass clef) that scrolls past a play line, to practise reading">View <select id="view"><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
+      <label title="Falling notes, sheet music (treble and bass clef) that scrolls past a play line, to practise reading, or both: sheet music on top, falling notes under it">View <select id="view"><option value="both">Both</option><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
       <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
       <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
       <label><input id="labels" type="checkbox"> Note names</label>
@@ -407,6 +454,7 @@
       <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
       <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
       <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>
+      <label title="While a song plays, the top bar slides away to make room. Tap the music to bring it back"><input id="hideHead" type="checkbox" checked> Hide the top bar while playing</label>
       <label><input id="theme" type="checkbox"> Light mode</label>
     </section>
     <section>
