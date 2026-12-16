@@ -24,6 +24,7 @@ export class Piano {
     this.loadSamples();
     this.held = new Map();
     this.pedalDown = false;     // the keyboard's sustain pedal
+    this.pedalOn = true;        // off: the pedal does nothing on the iPad (notes stop when the key comes up)
     this.sustained = new Map(); // pitch -> voice: keys let go while the pedal is down, still ringing
     // MIDI out: the song's notes can play on the keyboard's own sound instead of (or as well as) the iPad
     this.port = null;          // a Web MIDI output (or the app's CoreMIDI one)
@@ -141,11 +142,13 @@ export class Piano {
   }
   /** Sustain pedal on the MIDI keyboard: keys let go keep sounding on the iPad until it comes up. */
   pedal(down) {
-    this.pedalDown = down;
+    this.pedalDown = down && this.pedalOn;
     if (down) return;
     for (const [p, v] of this.sustained) if (!this.held.has(p)) try { v.triggerRelease(freq(p), this.now()); } catch {}
     this.sustained.clear();
   }
+  /** Turn the pedal's effect on the iPad's sound on or off (off lets go of anything it holds). */
+  set usePedal(on) { this.pedalOn = !!on; if (!on) this.pedal(false); }
   stopAll() {
     try { this.sampler?.releaseAll(); this.synth.releaseAll(); } catch {}
     this.held.clear();

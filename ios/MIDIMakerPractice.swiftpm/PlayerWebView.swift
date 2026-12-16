@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.16-5"
+let appBuild = "2026.12.16-6"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -364,6 +364,7 @@ struct PlayerWebView: UIViewRepresentable {
                 case "useMac": d.set((m["on"] as? Bool) ?? false, forKey: MacLink.key)
                 case "icloud": CloudSync.shared.setEnabled((m["on"] as? Bool) ?? true)
                 case "freePlay": NativePiano.shared.set((m["on"] as? Bool) ?? false)
+                case "pedal": PianoVoices.shared.usePedal = (m["on"] as? Bool) ?? true
                 case "playerURL":
                     let u = (m["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
                     d.set(u.isEmpty || URL(string: u)?.scheme == nil ? defaultPlayerURL : u, forKey: "playerURL")

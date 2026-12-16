@@ -131,6 +131,8 @@ final class PianoVoices: @unchecked Sendable {
     // set from the main thread, read by the others (a stale read for one block is harmless)
     var enabled = false
     var outputRate = 48000.0
+    /// The player's "Sustain pedal" switch: off, the pedal does nothing here either
+    var usePedal = true
     var hasSamples: Bool { samplesReady }
 
     private var samples: [Sample] = []
@@ -193,6 +195,7 @@ final class PianoVoices: @unchecked Sendable {
                 tail = (tail + 1) % Self.ringSize
                 handle(UInt8(m >> 16 & 0xFF), UInt8(m >> 8 & 0xFF), UInt8(m & 0xFF))
             }
+            if pedal && !usePedal { setPedal(false) } // switched off while it was down
             os_unfair_lock_unlock(lock)
         }
         guard samplesReady else { return }
@@ -238,7 +241,7 @@ final class PianoVoices: @unchecked Sendable {
         case 0x90 where d2 > 0: noteOn(d1, d2)
         case 0x80, 0x90: noteOff(d1)
         case 0xB0:
-            if d1 == 64 { setPedal(d2 >= 64) }
+            if d1 == 64 { setPedal(d2 >= 64 && usePedal) }
             else if d1 == 120 || d1 == 123 { for i in 0..<Self.maxVoices where voices[i].active { release(i, seconds: 0.15) } }
         default: break
         }

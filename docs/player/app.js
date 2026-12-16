@@ -28,7 +28,7 @@ import { keepAudioAlive } from './wake.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-3';
+export const PLAYER_VERSION = '2026.12.16-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1668,6 +1668,14 @@ const midi = new MidiInput({
   onChange: (names, outs) => { $('midiState').textContent = names.length ? '🎹 ' + names.join(', ') : 'No MIDI keyboard'; outputsUI(outs); },
 });
 
+// Sustain pedal on/off for the iPad's piano (and the app's Free play piano)
+const pedalSet = () => {
+  piano.usePedal = $('pedalOn').checked;
+  window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'pedal', on: $('pedalOn').checked });
+};
+$('pedalOn').checked = localStorage['player.pedal'] !== '0';
+$('pedalOn').onchange = () => { localStorage['player.pedal'] = $('pedalOn').checked ? '1' : '0'; pedalSet(); };
+pedalSet();
 // ---------- Song sound: iPad speaker, the keyboard's own sound (MIDI out), or both ----------
 let outs = [];
 function outputsUI(list = outs) {
