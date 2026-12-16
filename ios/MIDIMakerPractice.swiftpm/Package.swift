@@ -25,7 +25,7 @@ let package = Package(
                 .phone
             ],
             supportedInterfaceOrientations: [
-                .portrait,
+                .portrait(.when(deviceFamilies: [.pad])), // iPhone: sideways only, so the keys are wide enough to play
                 .landscapeRight,
                 .landscapeLeft,
                 .portraitUpsideDown(.when(deviceFamilies: [.pad]))
