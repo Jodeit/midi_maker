@@ -119,6 +119,7 @@ struct MakeMIDIView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         NavigationStack {
             Form { Group {
                 JobsSection()
@@ -361,6 +362,12 @@ struct MakeMIDIView: View {
             .onAppear {
                 if source == "link" && !useMac { source = "ipad" }
                 library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
+                // Songs opened because a song was just started (a tab, a shared file): show it at the top
+                if center.scrollToJob != nil { jumpToNewSong(proxy, delay: 0.45) }
+            }
+            // a song was just started: jump back to the top, where it shows with its progress bar
+            .onChange(of: center.scrollToJob) {
+                if center.scrollToJob != nil { jumpToNewSong(proxy, delay: 0.25) }
             }
             // a song that just got made shows up in the list
             .onChange(of: center.justFinished?.id) { library = SongLibrary.all(); CloudSync.shared.kick() }
@@ -418,6 +425,20 @@ struct MakeMIDIView: View {
                 do { try FileManager.default.copyItem(at: url, to: dst); song = dst; error = nil; added = nil }
                 catch { self.error = "Couldn't open that file: \(error.localizedDescription)" }
             }
+        }
+        }
+    }
+
+    /// Scrolls Songs to the top, where the song just started is the first row under Making now. Waits for a
+    /// picker sheet or the drawer to finish moving, and for the new row to be in the list.
+    private func jumpToNewSong(_ proxy: ScrollViewProxy, delay: Double) {
+        guard let id = center.scrollToJob else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        suggestions = []
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard center.scrollToJob == id else { return }
+            center.scrollToJob = nil
+            withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.2)) }
         }
     }
 

@@ -97,6 +97,12 @@ struct ContentView: View {
                 else if phase == .background { center.sceneChanged(onScreen: false) }
                 if phase != .active { CloudSync.shared.flush() } // what you just practised, before iOS suspends the app
             }
+            // a song was just started from a tab (its sheet closed the drawer): open Songs, where it shows at the top
+            .onChange(of: center.showSongsRequest) { _, req in
+                guard req != nil, !showMake else { return }
+                showSettings = false
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = true }
+            }
             .onChange(of: center.openRequest) { _, req in
                 guard let req else { return }
                 center.openRequest = nil
