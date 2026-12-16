@@ -16,12 +16,14 @@ import { layout, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
 import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
-import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat } from './staff.js';
+import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell } from './learn.js';
+import { regrid, withMeter, barLengthOf } from './beats.js';
+import { pageLayout, drawPage, pageHit, barSystem } from './page.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
@@ -29,7 +31,7 @@ import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measure
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-5';
+export const PLAYER_VERSION = '2026.12.16-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -84,6 +86,8 @@ const simpKey = () => (song ? 'player.simp:' + song.title : 'player.simplify');
 const loadSimp = () => { $('simplify').value = localStorage[simpKey()] ?? localStorage['player.simplify'] ?? 0; };
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
 function show(score) {
+  // a song made from a recording: on its own beat, with 3 or 4 beats to a bar (beats.js)
+  try { score = regrid(score); } catch (e) { console.warn('beats', e); }
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
   if (!score.demo) $('welcome').hidden = true;
@@ -115,7 +119,7 @@ function restoreLayer() {
 let songOnsets = null;
 function grooveFor(timed, style) {
   if (style !== 'song' || !song) return null;
-  const g = rephase(song.beats, timed, 4);
+  const g = rephase(song.beats, timed, song.meter?.bpb || 4);
   return analyzeGroove(song.notes, g ? g.beats : song.beats || [], songOnsets);
 }
 async function useParts() {
@@ -174,7 +178,20 @@ function compose() {
  *  remove never makes Simplify drop or bring back other notes. */
 /** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
 const sheetH = (H) => (bothView ? Math.round((H - keyH) * 0.64) : H - keyH);
-const playable = (score) => trimmed(transposed(withEdits(simplify(withoutSources(score), +$('simplify').value))));
+const playable = (score) => trimmed(transposed(withEdits(simplify(withoutSources(metered(score)), +$('simplify').value))));
+// ---------- Time: your own beats to a bar, and where bar 1 starts (the score page) ----------
+// Kept per song in localStorage player.meter:<title> = { bpb: 2 | 3 | 4 | 'auto', shift: beats }.
+const meterKey = () => song && !song.drill && 'player.meter:' + song.title;
+function loadMeter() { try { return meterKey() && JSON.parse(localStorage[meterKey()] || 'null'); } catch { return null; } }
+function saveMeter(o) {
+  const k = meterKey(); if (!k) return;
+  if (!o || (o.bpb === 'auto' && !o.shift)) delete localStorage[k]; else localStorage[k] = JSON.stringify(o);
+}
+function metered(sc) {
+  const o = song && !sc.drill ? loadMeter() : null;
+  if (!o) return sc;
+  return withMeter(sc, { bpb: o.bpb === 'auto' ? barLengthOf(sc) : o.bpb, shift: o.shift || 0 });
+}
 // ---------- Cut measures: the song trimmed (Edit > Cut measures; trim.js) ----------
 // Kept per song (every version) in localStorage player.cuts:<title> as [[a, b]] song seconds. While Edit is
 // open the whole song shows, with the cuts marked, so you can put one back.
@@ -247,8 +264,9 @@ function composeRaw(pt = part) {
   if (!layer) return song;
   const notes = layerNotes(pt, layer.notes, song.notes, layer.chords);
   const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics || song.lyrics };
-  // bar lines start where the chords change (the beat grid from the recording doesn't know where bar 1 is)
-  const g = rephase(song.beats, layer.chords, 4);
+  // bar lines start where the chords change (the beat grid from the recording doesn't know where bar 1 is);
+  // chords heard in the notes themselves are no surer guide than beats.js, which already found bar 1
+  const g = layer.heard && song.meter?.auto ? null : rephase(song.beats, layer.chords, song.meter?.bpb || 4);
   if (g) { sc.bars = g.bars; sc.beats = g.beats; }
   if (!notes.length) return song;
   sc.lo = Math.min(...notes.map((n) => n.p)); sc.hi = Math.max(...notes.map((n) => n.p));
@@ -1984,7 +2002,7 @@ function saveLearned(set) { try { localStorage[learnedKey()] = JSON.stringify([.
 /** New notes: cut the song into parts again. keep = the same song (Part or Simplify changed). */
 function buildMap(keep) {
   const was = keep && sel >= 0 ? map[sel] : null;
-  map = songMap(engine.score);
+  map = songMap(engine.score, partsNow());
   songKey = detectKey(original.notes, engine.score.sheet?.key || '');
   keyInfo = transposeKey(songKey, shiftNow());
   verUI();
@@ -2234,6 +2252,225 @@ function learnFrame() {
   }
 }
 
+// ---------- the score page: the whole song on one page (page.js) ----------
+// 𝄞 Whole song (next to the song map, and in ⚙︎ > Learn) shows the song as printed sheet music, line under line,
+// with the song map's parts as numbered tags. Tap a bar to play from it, start a new part there, rename a part or
+// join it to the one before, or learn it. Your parts are kept per song in localStorage player.parts:<title> as
+// [{ t: song seconds, name }]; parts with the same name are the same music (learned once). Time and Bar lines set
+// the time signature (player.meter:<title>).
+const partsKey = () => song && !song.drill && 'player.parts:' + song.title;
+function loadParts() { try { const k = partsKey(); return k ? JSON.parse(localStorage[k] || 'null') : null; } catch { return null; } }
+/** Your parts in the playing score's time (cut measures taken out), or null for the automatic ones. */
+function partsNow() {
+  const list = loadParts();
+  if (!list?.length) return null;
+  const cuts = cutsNow();
+  return list.filter((p) => !cutAt(p.t, cuts)).map((p) => ({ t: toCut(p.t, cuts), name: p.name }));
+}
+let pageOn = false, pageEng = null, pageP = null, pageSel = null, pageNaming = false, pageParts = [], pageUserScroll = 0, pageAutoScroll = false;
+function pageEngrave() {
+  const sc = engine.score, key = keyInfo || detectKey(sc.notes, sc.sheet?.key || ''), easy = $('rhythm').value === 'easy';
+  const id = (key?.sig ?? '') + ':' + easy;
+  if (!pageEng || pageEng.score !== sc || pageEng.id !== id) pageEng = { score: sc, id, eng: engrave(sc, key, meter(sc).bpb, { R: 'you', L: 'you' }, { easy }) };
+  return pageEng.eng;
+}
+function pageLayoutNow() {
+  const eng = pageEngrave(), W = $('pageScroll').clientWidth;
+  const starts = map.map((s) => s.i).filter((i) => i > 0);
+  const id = W + ':' + starts.join(',');
+  if (!pageP || pageP.eng !== eng || pageP.id !== id) { pageP = pageLayout(eng, W, starts); pageP.eng = eng; pageP.id = id; }
+  return pageP;
+}
+const kOfBar = (P, i) => P.bars.findIndex((b) => b.i === i);
+/** Index into map of the part holding bar k of the page. */
+function partOfK(P, k) {
+  const i = P.bars[k].i;
+  let r = 0;
+  map.forEach((s, idx) => { if (s.i <= i) r = idx; });
+  return r;
+}
+const barTimeK = (P, k) => (P.bars[k].i < 0 ? 0 : engine.score.bars[P.bars[k].i].t);
+function pageDraw() {
+  if (!pageOn || !engine) return;
+  const P = pageLayoutNow(), box = $('pageScroll'), c = $('pageCanvas');
+  const Wp = box.clientWidth, Hp = box.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (c.width !== Math.round(Wp * dpr) || c.height !== Math.round(Hp * dpr)) {
+    c.width = Math.round(Wp * dpr); c.height = Math.round(Hp * dpr); c.style.height = Hp + 'px';
+  }
+  const sp = Math.max(0, Math.ceil(P.height - Hp)) + 'px';
+  if ($('pageSpacer').style.height !== sp) $('pageSpacer').style.height = sp;
+  const pg = c.getContext('2d');
+  pg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const learned = loadLearned();
+  const selPart = pageSel ? partOfK(P, pageSel.k) : -1;
+  pageParts = map.map((s, idx) => ({ k: s.i, name: s.name, order: s.order, level: s.level, done: learned.has(s.group), selected: idx === selPart }));
+  drawPage(pg, Wp, Hp, box.scrollTop, P, {
+    eng: P.eng, theme: THEMES[theme], score: engine.score, time: engine.playing || engine.time > 0.05 ? engine.time : null,
+    parts: pageParts, sel: pageSel ? { k0: pageSel.k, k1: pageSel.k + 1 } : null, labels, fingers,
+  });
+}
+/** While playing: draw every frame, and keep the line you're on in view (unless you just scrolled). */
+function pageFrame() {
+  setText('pagePlay', engine.playing ? '❚❚ Pause' : '▶ Play');
+  if (!engine.playing) { if (pageFrame.was) pageDraw(); pageFrame.was = false; return; }
+  pageFrame.was = true;
+  const P = pageLayoutNow(), box = $('pageScroll');
+  if (performance.now() - pageUserScroll > 2500) {
+    const b = beatPos(engine.score.beats || [], engine.time);
+    const sys = P.systems.find((q) => b >= q.bA - 1e-6 && b < q.bB) || null;
+    const H2 = box.clientHeight;
+    if (sys && (sys.y < box.scrollTop || sys.y + sys.h > box.scrollTop + H2)) {
+      pageAutoScroll = true;
+      box.scrollTop = Math.max(0, sys.y - H2 * 0.12);
+    }
+  }
+  pageDraw();
+}
+function pageFootUI() {
+  const foot = $('pageFoot');
+  const el = (tag, text, cls, on) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; if (on) e.onclick = on; if (tag === 'button') e.type = 'button'; return e; };
+  if (!engine) return;
+  const P = pageLayoutNow();
+  if (!pageSel || pageSel.k >= P.bars.length) {
+    pageSel = null;
+    const what = el('div', null, 'what');
+    what.innerHTML = map.length
+      ? '<b>Tap a bar</b> to play from it, start a new part there, or rename a part. The numbers are the order to learn the parts in; parts with the same name are the same music, so you learn them once.'
+      : '<b>Tap a bar</b> to play from it.';
+    const out = [what];
+    if (loadParts()) out.push(el('button', 'Automatic parts', '', () => { delete localStorage[partsKey()]; pageChanged(); }));
+    foot.replaceChildren(...out);
+    return;
+  }
+  const k = pageSel.k, bar = P.bars[k], pi = partOfK(P, k), part = map[pi];
+  const isStart = part && (part.i === bar.i || (pi === 0 && k === 0));
+  if (pageNaming && part) {
+    const inp = el('input'); inp.id = 'pageName'; inp.type = 'text'; inp.value = part.name; inp.setAttribute('list', 'pageNames');
+    const dl = el('datalist'); dl.id = 'pageNames';
+    for (const n of new Set(['Intro', 'Verse', 'Pre-chorus', 'Chorus', 'Bridge', 'Solo', 'Outro', ...map.map((s) => s.name)])) { const o = document.createElement('option'); o.value = n; dl.append(o); }
+    const save = () => {
+      const name = inp.value.trim().slice(0, 40);
+      pageNaming = false;
+      if (name && name !== part.name) editParts((list) => list.map((p) => (p.i === part.i ? { ...p, name } : p)));
+      else pageFootUI();
+    };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { pageNaming = false; pageFootUI(); } };
+    const what = el('div', null, 'what'); what.innerHTML = '<b>Name this part</b><br>Give parts that are the same music the same name (Chorus, Chorus 2…).';
+    foot.replaceChildren(what, inp, dl, el('button', 'Cancel', '', () => { pageNaming = false; pageFootUI(); }), el('button', 'Save', 'go', save));
+    setTimeout(() => { inp.focus(); inp.select(); }, 0);
+    return;
+  }
+  const what = el('div', null, 'what');
+  const LV = ['easier', 'harder', 'hardest'];
+  what.innerHTML = `<b>${bar.pickup ? 'Pickup' : 'Bar ' + bar.n}</b>` + (part ? ` · in <b></b> (learn it ${part.order} of ${map.groups}, ${LV[part.level]})` : '');
+  if (part) what.querySelector('b + b').textContent = part.name;
+  const out = [what];
+  out.push(el('button', '▶ Play from here', '', () => {
+    engine.seek(barTimeK(P, k)); piano.stopAll();
+    if (!engine.playing) togglePlay();
+    pageUserScroll = 0;
+  }));
+  if (part) {
+    if (isStart) {
+      out.push(el('button', 'Rename', '', () => { pageNaming = true; pageFootUI(); }));
+      if (pi > 0) out.push(el('button', 'Join with ' + map[pi - 1].name, '', () => editParts((list) => list.filter((p) => p.i !== part.i))));
+    } else if (bar.i >= 0) {
+      out.push(el('button', 'New part starts here', '', () => {
+        const used = new Set(map.map((s) => s.name));
+        let c = 0; while (used.has('Part ' + String.fromCharCode(65 + c)) && c < 25) c++;
+        const name = 'Part ' + String.fromCharCode(65 + c);
+        editParts((list) => [...list, { i: bar.i, name }]);
+        pageNaming = true; pageFootUI();
+      }));
+    }
+    out.push(el('button', 'Learn this part', 'go', () => { const idx = partOfK(P, k); closePage(); if (sel !== idx) selectPart(idx); }));
+  }
+  out.push(el('button', '✕', '', () => { pageSel = null; pageNaming = false; pageFootUI(); pageDraw(); }));
+  out[out.length - 1].title = 'Nothing selected';
+  foot.replaceChildren(...out);
+}
+/**
+ * Change your parts. fn gets [{ i: bar index, name }] (the parts as they are now) and returns the new list.
+ * Stored in song seconds, so cut measures and a new time signature keep them where they were.
+ */
+function editParts(fn) {
+  const cuts = cutsNow(), bars = engine.score.bars;
+  const hidden = (loadParts() || []).filter((p) => cutAt(p.t, cuts)); // parts inside cut measures stay
+  const list = fn(map.map((s) => ({ i: s.i, name: s.name })))
+    .filter((p) => bars[p.i])
+    .map((p) => ({ t: +fromCut(p.i === 0 ? Math.min(bars[0].t, 0) : bars[p.i].t, cuts).toFixed(3), name: p.name }));
+  localStorage[partsKey()] = JSON.stringify([...hidden, ...list].sort((a, b) => a.t - b.t));
+  pageChanged();
+}
+function pageChanged() {
+  buildMap(true);
+  pageP = null;
+  pageFootUI(); pageDraw();
+}
+function pageTimeUI() {
+  const o = loadMeter(), on = !!song && !song.drill;
+  $('pageTime').disabled = !on; $('bar1Back').disabled = !on; $('bar1Fwd').disabled = !on;
+  const auto = song ? barLengthOf(song.meter ? song : original) : meter(engine.score).bpb;
+  $('pageTime').options[0].textContent = `Auto (${auto}/4)`;
+  $('pageTime').value = o && o.bpb !== 'auto' ? String(o.bpb) : 'auto';
+  const k = pageEngrave().key;
+  $('pageKey').textContent = (k ? keyName(k) : '') + ` · ${meter(engine.score).bpb}/4` + (engine.score.bars?.length ? ` · ${engine.score.bars.length} bars` : '');
+}
+function setMeter(change) {
+  const o = { bpb: 'auto', shift: 0, ...(loadMeter() || {}) };
+  change(o);
+  const per = o.bpb === 'auto' ? meter(engine.score).bpb : o.bpb;
+  o.shift = ((o.shift % per) + per) % per;
+  saveMeter(o);
+  refresh(compose());
+  pageEng = null; pageP = null;
+  pageTimeUI(); pageFootUI(); pageDraw();
+}
+$('pageTime').onchange = () => setMeter((o) => { o.bpb = $('pageTime').value === 'auto' ? 'auto' : +$('pageTime').value; });
+$('bar1Back').onclick = () => setMeter((o) => { o.shift -= 1; });
+$('bar1Fwd').onclick = () => setMeter((o) => { o.shift += 1; });
+function openPage() {
+  if (!engine) return;
+  menu(null); pop('opts', false);
+  pageOn = true; pageSel = null; pageNaming = false; pageP = null;
+  $('page').hidden = false;
+  $('pageTitle').textContent = engine.score.title;
+  pageTimeUI(); pageFootUI();
+  // start at the line you're on
+  const P = pageLayoutNow(), b = beatPos(engine.score.beats || [], Math.max(0, engine.time));
+  const sys = P.systems.find((q) => b >= q.bA - 1e-6 && b < q.bB);
+  pageAutoScroll = true;
+  $('pageScroll').scrollTop = sys ? Math.max(0, sys.y - 20) : 0;
+  pageDraw();
+}
+function closePage() {
+  pageOn = false;
+  $('page').hidden = true;
+  resize();
+}
+$('pageBtn').onclick = openPage;
+$('pageOpen').onclick = openPage;
+$('pageClose').onclick = closePage;
+$('pagePlay').onclick = () => togglePlay();
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && pageOn) { if (pageSel) { pageSel = null; pageNaming = false; pageFootUI(); pageDraw(); } else closePage(); } });
+addEventListener('resize', () => { if (pageOn) { pageP = null; pageDraw(); } });
+$('pageScroll').addEventListener('scroll', () => {
+  if (pageAutoScroll) pageAutoScroll = false; else pageUserScroll = performance.now();
+  pageDraw();
+}, { passive: true });
+$('pageCanvas').addEventListener('click', (e) => {
+  if (!engine || pageNaming) return;
+  const r = $('pageCanvas').getBoundingClientRect(), P = pageLayoutNow();
+  const x = e.clientX - r.left, y = e.clientY - r.top + $('pageScroll').scrollTop;
+  const tag = pageParts.find((p) => p.box && x >= p.box.x && x <= p.box.x + p.box.w && y >= p.box.y && y <= p.box.y + p.box.h);
+  let k = tag ? Math.max(0, kOfBar(P, tag.k)) : null;
+  if (tag && tag.k === 0 && P.bars[0].pickup) k = 0;
+  if (k == null) { const hit = pageHit(P, x, y); k = hit ? hit.k : null; }
+  pageSel = k == null || (pageSel && pageSel.k === k && !tag) ? null : { k };
+  pageFootUI(); pageDraw();
+});
+window.__page = { open: openPage, close: closePage, get layout() { return pageP; }, select: (k) => { pageSel = { k }; pageFootUI(); pageDraw(); } };
+
 // ---------- reading drill ----------
 // ⚙ > Reading drill: rounds of random quarter notes on the sheet music that wait for you, scored on notes read
 // right the first time and notes a minute (best kept per level). Starting one switches to Sheet music, both hands
@@ -2400,7 +2637,7 @@ function frame(now) {
       cutBands: cutBands(), cutMarks: engine.score.cuts?.map((c) => toCut(c.a, engine.score.cuts)), xmap: sheetX,
       ...keyView(),
     };
-    if (sheetView) {
+    if (pageOn) { /* the score page covers the player: only it is drawn */ } else if (sheetView) {
       sheetHits = [];
       // staff on top; under it a strip of falling notes at the usual speed, then the keys
       const sh = sheetH(H), strip = H - keyH - sh;
@@ -2443,6 +2680,7 @@ function frame(now) {
       : performance.now() - chordHint < 3000 ? 'Hold all the chord’s notes down together' : 'Waiting for you…');
     showLyrics(engine.score, engine.time);
     learnFrame();
+    if (pageOn) pageFrame();
   }
   requestAnimationFrame(frame);
 }

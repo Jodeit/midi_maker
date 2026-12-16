@@ -11,6 +11,15 @@ export function importMidi(bytes, title) {
     }));
   const end = Math.max(1, ...tracks.flatMap((t) => t.notes.map((n) => n.t + n.d)));
   const score = buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
+  // what the file's own grid is worth (beats.js gridKind): written music sits on it, a transcription doesn't
+  const ppq = m.header.ppq || 480, q = ppq / 4, tol = ppq / 48;
+  const ticks = m.tracks.flatMap((t) => t.notes.map((n) => n.ticks)).filter((x) => x != null);
+  const on = ticks.filter((x) => { const r = x % q; return r <= tol || q - r <= tol; }).length;
+  score.midi = {
+    sigs: (m.header.timeSignatures || []).map((s) => s.timeSignature.join('/')),
+    tempos: (m.header.tempos || []).length,
+    onGrid: ticks.length ? on / ticks.length : 0,
+  };
   // midi_maker notes how much of the video's lead-in it cut (server/pipeline.py), for chord sheets timed to the video
   for (const e of m.header.meta || []) {
     const k = /midi_maker:trimmed=([\d.]+)/.exec(e.text || '');

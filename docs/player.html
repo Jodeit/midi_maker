@@ -356,6 +356,26 @@
  #path button.step.on{background:var(--btn)}
  #path button.step.on .n{border-color:var(--accent)}
  #path button.step small{color:var(--dim)}
+ /* the score page: the whole song as printed sheet music, with the parts you learn it in */
+ #page{position:fixed;inset:0;z-index:40;background:var(--bg);display:flex;flex-direction:column}
+ #page .phead{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 14px 9px;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(180deg,#131d38,var(--panel));border-bottom:1px solid var(--line)}
+ body.light #page .phead{background:linear-gradient(180deg,#fff,#f5f7fb)}
+ #page .phead b{font-size:17px;flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ #page .phead button,#page .phead .chip{height:44px;border-radius:12px}
+ #page .phead .chip{min-width:120px}
+ #pageKey{color:var(--dim);font-size:13px;white-space:nowrap}
+ #page .bar1{display:flex;align-items:center;gap:4px;background:var(--btn);border-radius:12px;padding:0 4px 0 12px;height:44px;font-weight:600}
+ #page .bar1 small{font-size:10px;letter-spacing:.07em;text-transform:uppercase;color:var(--dim);margin-right:4px}
+ #page .bar1 button{width:36px;height:36px;padding:0;background:transparent}
+ #pageScroll{flex:1;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;position:relative}
+ #pageCanvas{position:sticky;top:0;display:block;width:100%}
+ #pageFoot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 14px;padding-bottom:max(8px,env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--panel);min-height:58px}
+ #pageFoot .what{flex:1 1 220px;min-width:0;color:var(--dim);font-size:13px;line-height:1.35}
+ #pageFoot .what b{color:var(--text);font-size:14px}
+ #pageFoot button{height:42px;border-radius:12px}
+ #pageFoot button.go{background:var(--accent);color:#04201b;font-weight:700}
+ #pageName{height:42px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 12px;font:inherit;width:12em}
+ #pageBtn{padding:4px 10px;font-size:13px;white-space:nowrap}
 </style></head><body>
 <header>
   <div class="bar">
@@ -380,7 +400,7 @@
   </div>
   </div>
   <div class="row2"><span id="clock">0:00 / 0:00</span><div id="seekBox"><input id="seek" type="range" min="0" max="1" step="0.01" value="0"><div id="loopBar" hidden><i id="loopBand"></i><b id="loopA" title="Drag to move the loop start" aria-label="Loop start"></b><b id="loopB" title="Drag to move the loop end" aria-label="Loop end"></b></div></div><span id="stats"></span></div>
-  <div id="map" hidden><button id="aboutBtn" type="button" title="Key, counting and how to practise this song">ⓘ Song</button><div id="strip" role="group" aria-label="Song map: tap a part to loop and learn it"></div></div>
+  <div id="map" hidden><button id="aboutBtn" type="button" title="Key, counting and how to practise this song">ⓘ Song</button><div id="strip" role="group" aria-label="Song map: tap a part to loop and learn it"></div><button id="pageBtn" type="button" title="The whole song as sheet music on one page, with its parts: move where a part starts, rename it, set the time signature">𝄞 Whole song</button></div>
   <!-- the hands as the engine sees them; set from Hands + "The other hand" -->
   <select id="rh" hidden><option value="you">I play</option><option value="auto">Computer</option><option value="hide">Hide</option></select>
   <select id="lh" hidden><option value="you">I play</option><option value="auto" selected>Computer</option><option value="hide">Hide</option></select>
@@ -397,6 +417,7 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Whole song on one page</b>: <b>𝄞 Whole song</b> (next to the song map) shows the song as printed sheet music, line under line, with its parts. Tap a bar to start a new part there, rename a part, or join it to the one before. <b>Time</b> sets 3/4 or 4/4; songs made on the iPad now follow the song's real beat.</li>
       <li><b>Trim a song</b>: ✎ Edit &gt; <b>✂ Cut measures</b>, tap a measure (and another to take in the ones between), then <b>Delete</b>. The notes, chords, lyrics and the recording all skip them. Edit shows the cuts again, so you can put one back.</li>
       <li><b>Free play</b>: ⚙︎ &gt; Keyboard &gt; <b>Free play</b> keeps your keyboard's piano sound going when you switch to another app or lock the screen, so you can play from a chord sheet anywhere, through AirPods or the speaker.</li>
       <li><b>Acoustic piano</b>: ⚙︎ &gt; Keyboard &gt; <b>Listen with mic</b> lets Keys hear a real piano through the iPad's microphone, for Wait for me and your score. Single notes work best.</li>
@@ -484,6 +505,17 @@
     <input id="wait" type="checkbox" checked hidden>
     <select id="other" hidden><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select>
   </div>
+  <div id="page" hidden role="dialog" aria-label="Whole song">
+    <div class="phead">
+      <button id="pageClose" type="button" title="Back to the player" aria-label="Back to the player">✕ Close</button>
+      <b id="pageTitle"></b><span id="pageKey"></span>
+      <label class="chip" title="Beats in a bar. Auto works it out from the song; change it if the bar lines look wrong"><small>Time</small><select id="pageTime"><option value="auto">Auto</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></label>
+      <span class="bar1" title="Move every bar line a beat earlier or later, when bar 1 starts on the wrong beat"><small>Bar lines</small><button id="bar1Back" type="button" aria-label="Bar lines a beat earlier">◀</button><button id="bar1Fwd" type="button" aria-label="Bar lines a beat later">▶</button></span>
+      <button id="pagePlay" type="button" title="Play or pause (the page follows)">▶ Play</button>
+    </div>
+    <div id="pageScroll"><canvas id="pageCanvas"></canvas><div id="pageSpacer"></div></div>
+    <div id="pageFoot"></div>
+  </div>
   <div id="optsScrim" hidden></div>
   <div id="opts" hidden role="dialog" aria-label="Settings">
     <div class="drawhead"><b>Settings</b><button id="optsClose" type="button" class="icon" title="Close settings (or swipe right)" aria-label="Close settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7"/><circle cx="12" cy="12" r="6.6"/></svg></button></div>
@@ -496,6 +528,7 @@
     <section>
       <h3>Learn</h3>
       <label title="Step by step from middle C to every key: scales, chords and reading, in the order piano courses teach them">Learning path <button id="pathBtn" type="button">Open</button></label>
+      <label title="The whole song as sheet music on one page, with its parts: move where a part starts, rename it, set the time signature">Whole song on one page <button id="pageOpen" type="button">Open</button></label>
       <label title="Random notes to read on the sheet music, one at a time. The music waits for each note; you're scored on notes right the first time and notes a minute">Reading drill <span class="pair"><select id="drillLevel"></select><button id="drillGo" type="button">Start</button></span></label>
     </section>
     <section>
