@@ -25,10 +25,11 @@ import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNote
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
+import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-3';
+export const PLAYER_VERSION = '2026.12.16-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -173,7 +174,23 @@ function compose() {
  *  remove never makes Simplify drop or bring back other notes. */
 /** Height of the sheet music area in sheet view: the rest above the keys shows falling notes. */
 const sheetH = (H) => (bothView ? Math.round((H - keyH) * 0.64) : H - keyH);
-const playable = (score) => transposed(withEdits(simplify(withoutSources(score), +$('simplify').value)));
+const playable = (score) => trimmed(transposed(withEdits(simplify(withoutSources(score), +$('simplify').value))));
+// ---------- Cut measures: the song trimmed (Edit > Cut measures; trim.js) ----------
+// Kept per song (every version) in localStorage player.cuts:<title> as [[a, b]] song seconds. While Edit is
+// open the whole song shows, with the cuts marked, so you can put one back.
+const cutsKey = () => song && !song.drill && 'player.cuts:' + song.title;
+function loadCuts() { try { return normCuts(JSON.parse(localStorage[cutsKey()] || '[]')); } catch { return []; } }
+function saveCuts(cuts) {
+  const k = cutsKey(); if (!k) return;
+  cuts = normCuts(cuts);
+  if (cuts.length) localStorage[k] = JSON.stringify(cuts.map((c) => [+c.a.toFixed(3), +c.b.toFixed(3)])); else delete localStorage[k];
+}
+const cutsNow = () => (song && !editing ? loadCuts() : []);
+function trimmed(sc) {
+  if (sc.drill) return sc;
+  const cuts = cutsNow();
+  return cuts.length ? cutScore(sc, cuts) : sc;
+}
 // ---------- Key: the song moved up or down ----------
 // Semitones, kept per song (-6..+6). The notes, the chord names and the sheet music move, and so does the
 // recording (backing.setShift). Edits are kept in the song's own key: Edit shows the song there while it's open.
@@ -243,7 +260,7 @@ function composeRaw(pt = part) {
 // empty spot to add a note there. Save keeps the changes, Cancel puts back what you had when you started.
 // Edits are kept per song and per Part (in localStorage) on top of the original, which is never changed:
 // Notes: Original in the gear switches back to it (and My edits to the edited version) at any time.
-const noteKey = (n) => n.key || (n.p0 ?? n.p) + '@' + n.t.toFixed(3); // key: the edit that moved this note to the other hand
+const noteKey = (n) => n.key || (n.p0 ?? n.p) + '@' + (n.t0 ?? n.t).toFixed(3); // key: the edit that moved this note to the other hand
 const editsKey = () => song && 'player.edits:' + song.title + ':' + (layer ? part : 'full');
 function loadEdits() {
   try {
@@ -259,7 +276,7 @@ function fingerEdits(notes) {
   for (const n of notes) {
     const k = noteKey(n);
     let f = e.fing[k];
-    if (f == null) for (const [kk, ff] of Object.entries(e.fing)) { const [p, t] = kk.split('@'); if (+p === (n.p0 ?? n.p) && Math.abs(+t - n.t) < 0.06) { f = ff; break; } }
+    if (f == null) for (const [kk, ff] of Object.entries(e.fing)) { const [p, t] = kk.split('@'); if (+p === (n.p0 ?? n.p) && Math.abs(+t - (n.t0 ?? n.t)) < 0.06) { f = ff; break; } }
     if (f != null) { n.f = f; n.myF = true; }
   }
 }
@@ -327,18 +344,25 @@ function startEdit() {
   engine.playing = false; piano.stopAll();
   const e = loadEdits();
   if (e.off) { e.off = false; saveEdits(e); refresh(compose()); } // editing works on your version
-  editing = { start: snapshot(), undo: [], sel: null, chord: null, chordNew: null };
+  editing = { start: snapshot(), undo: [], sel: null, chord: null, chordNew: null, cut: null, cutSel: null };
   pop('opts', false);
-  if (keyShift) { refresh(compose()); toast(`Editing in the song's own key (${songKey?.name || 'original'}). It moves back when you're done.`); }
+  const cut = loadCuts().length;
+  if (keyShift || cut) refresh(compose()); // the whole song, in its own key
+  if (keyShift) toast(`Editing in the song's own key (${songKey?.name || 'original'}). It moves back when you're done.`);
+  else if (cut) toast('The whole song shows while you edit; the measures you cut are marked.');
   editUI();
 }
 function endEdit(keep) {
   if (!editing) return;
   if (!keep) restoreSnapshot(editing.start);
+  const cutsBefore = JSON.stringify(JSON.parse(editing.start).x || []), cutsAfter = JSON.stringify(loadCuts());
   editing = null;
-  if (keyShift) refresh(compose());
+  if (keyShift || loadCuts().length || engine.score.cuts) refresh(compose());
   editUI();
-  toast(keep ? 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.' : 'Changes undone.');
+  const cut = loadCuts().reduce((n, c) => n + c.b - c.a, 0);
+  toast(!keep ? 'Changes undone.'
+    : cutsBefore !== cutsAfter ? (cut ? `Saved: the song is now ${fmt(engine.score.duration)} long. Edit shows the cuts again, to put any back.` : 'Saved: the whole song is back.')
+    : 'Changes saved. Switch back to the original any time: ⚙︎ > Notes.');
 }
 function change(fn, sel = editing.sel) {
   editing.undo.push(snapshot());
@@ -352,6 +376,7 @@ function change(fn, sel = editing.sel) {
 }
 const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
 function editTap(x, y) {
+  if (editing.cut) return cutTap(x, y);
   if (sheetView) { // sheet music: the nearest note head within a finger's width
     let best = null, bd = 22;
     for (const h of sheetHits) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.notes[0]; } }
@@ -428,6 +453,7 @@ $('editUndo').onclick = () => {
   restoreSnapshot(editing.undo.pop());
   editing.ghost = null;
   editing.sel = null; editing.chord = null; editing.chordNew = null;
+  if (editing.cut) editing.cut = { sel: null };
   editUI();
 };
 $('editChordBtn').onclick = () => { // "Add chord here" at the spot tapped
@@ -443,6 +469,71 @@ $('editChordDel').onclick = () => {
   const t = editing?.chord; if (t == null) return;
   changeChords((ce) => { ce[t.toFixed(3)] = ''; }, null);
 };
+// Cut measures: tap a measure, then another to take in the ones between, then Delete. A cut is marked; tap it
+// to put it back. Bars are those of the version you see (Edit shows the whole song).
+function cutTap(x, y) {
+  let t;
+  const sh = sheetView ? sheetH(H) : 0;
+  if (sheetView && y < sh) {
+    if (!sheetX.t) return;
+    t = sheetX.t(x);
+  } else { // falling notes (under the sheet music, they're a strip at the same speed)
+    const rollH = H - keyH - sh;
+    if (y - sh > rollH || rollH < 2) return;
+    t = engine.time + (rollH - (y - sh)) / ((H - keyH) / lookahead);
+  }
+  const c = cutAt(t, loadCuts());
+  if (c) { editing.cutSel = null; editing.cut = { put: c }; editUI(); return; }
+  const list = cutMeasures(), m = measureAt(list, t);
+  if (m < 0) return;
+  const s = editing.cut.sel;
+  if (!s) editing.cut = { sel: { i: m, j: m } };
+  else if (s.i === s.j && s.i === m) editing.cut = { sel: null };
+  else editing.cut = { sel: { i: Math.min(s.i, m), j: Math.max(s.j, m) } };
+  editing.cut.list = list;
+  editUI();
+}
+const cutMeasures = () => measures(engine.score.bars, engine.score.duration, engine.barLen);
+/** The measures selected or the cut tapped, as time bands for draw()/drawStaff(), plus the cuts. */
+function cutBands() {
+  if (!editing) return null;
+  const bands = loadCuts().map((c) => ({ a: c.a, b: c.b, kind: 'cut', on: editing.cut?.put && Math.abs(editing.cut.put.a - c.a) < 1e-3 }));
+  const s = editing.cut?.sel, list = editing.cut?.list;
+  if (s && list) bands.push({ a: list[s.i].a, b: list[s.j].b, kind: 'sel' });
+  return bands.length ? bands : null;
+}
+$('editCut').onclick = () => {
+  if (!editing) return;
+  editing.sel = null; editing.ghost = null; editing.chord = null; editing.chordNew = null;
+  editing.cut = editing.cut ? null : { sel: null };
+  if (editing.cut && engine.loop) { // a loop is set: start with its measures
+    const list = cutMeasures(), i = measureAt(list, engine.loop.a + 0.01), j = measureAt(list, engine.loop.b - 0.01);
+    if (i >= 0 && j >= i) editing.cut = { sel: { i, j }, list };
+  }
+  editUI();
+};
+$('editCutDel').onclick = () => {
+  const s = editing?.cut?.sel, list = editing?.cut?.list; if (!s || !list) return;
+  const a = list[s.i].a, last = s.j === list.length - 1;
+  const b = last ? list[s.j].b + 3600 : list[s.j].b; // the last measure: the rest of the recording goes too
+  if (s.i === 0 && last) { toast('That\'s the whole song: keep at least one measure.'); return; }
+  const label = measuresLabel(list, s.i, s.j);
+  changeCuts((cuts) => cuts.push({ a, b }));
+  toast(`Cut ${label}. Tap the mark to put it back; Save keeps it.`);
+};
+$('editCutPut').onclick = () => {
+  const c = editing?.cut?.put; if (!c) return;
+  changeCuts((cuts) => cuts.splice(0, cuts.length, ...cuts.filter((x) => Math.abs(x.a - c.a) > 1e-3)));
+};
+function changeCuts(fn) {
+  editing.undo.push(snapshot());
+  const cuts = loadCuts();
+  fn(cuts);
+  saveCuts(cuts);
+  editing.cut = { sel: null };
+  editing.sel = null; editing.ghost = null;
+  editUI();
+}
 $('editSave').onclick = () => endEdit(true);
 $('editCancel').onclick = () => endEdit(false);
 $('editBtn').onclick = () => {
@@ -454,6 +545,21 @@ function editUI() {
   $('editBtn').classList.toggle('on', !!editing);
   document.body.classList.toggle('editing', !!editing);
   if (!editing) return;
+  const cm = editing.cut;
+  $('editCut').classList.toggle('on', !!cm);
+  $('editCut').textContent = cm ? 'Done cutting' : '✂ Cut measures';
+  $('editCutDel').hidden = !cm?.sel; $('editCutPut').hidden = !cm?.put;
+  if (cm) {
+    $('editChordName').hidden = $('editChordSet').hidden = $('editChordDel').hidden = $('editChordBtn').hidden = true;
+    $('editAdd').hidden = $('editRemove').hidden = $('editHand').hidden = $('editFing').hidden = true;
+    $('editUndo').disabled = !editing.undo.length;
+    const n = cm.sel ? cm.sel.j - cm.sel.i + 1 : 0;
+    if (cm.sel) $('editCutDel').textContent = `Delete ${n} measure${n > 1 ? 's' : ''}`;
+    $('editWhat').textContent = cm.put ? 'Cut measures: put them back in the song?'
+      : cm.sel ? `${measuresLabel(cm.list, cm.sel.i, cm.sel.j)[0].toUpperCase()}${measuresLabel(cm.list, cm.sel.i, cm.sel.j).slice(1)} selected. Tap another measure to select up to it.`
+      : 'Tap a measure to cut, then another to take in the ones between. Drag to move through the song.';
+    return;
+  }
   const n = selected(), gh = editing.ghost;
   const ch = editing.chord != null ? (engine.score.chords || []).find((c) => Math.abs(c.t - editing.chord) < 0.01) : null;
   const chordRow = !!ch || editing.chordNew != null;
@@ -612,8 +718,15 @@ for (const b of $('youOther').querySelectorAll('button')) b.onclick = () => { $(
 function refresh(score) {
   if (!engine) return present(score);
   original = score;
-  const t = engine.time, playing = engine.playing, loop = engine.loop;
+  const playing = engine.playing;
   const sc = playable(original);
+  // the same spot in the music when cuts come or go (Edit shows the whole song)
+  const was = engine.score.cuts || [], now = sc.cuts || [];
+  const move = (x) => (was === now || x < 0 ? x : toCut(fromCut(x, was), now));
+  const t = move(engine.time);
+  let loop = engine.loop && { a: move(engine.loop.a), b: move(engine.loop.b) };
+  if (loop && loop.b - loop.a < 0.25) loop = null;
+  backing.setCuts(now);
   assignFingers(sc.notes);
   fingerEdits(sc.notes);
   piano.stopAll();
@@ -621,6 +734,7 @@ function refresh(score) {
   engine.loop = loop;
   engine.seek(t);
   engine.playing = playing;
+  $('seek').max = sc.duration.toFixed(2);
   simpLabel(sc);
   lyricKey = null;
   buildMap(true);
@@ -634,6 +748,7 @@ function present(score) {
   simpLabel(score);
   piano.stopAll();
   backing.clear(); // a new song: its own backing tracks (if any) come with setBacking
+  backing.setCuts(score.cuts || []);
   if (!engine) engine = new Engine(score, { play: handPlay, click: (down) => piano.click(down) });
   else engine.load(score);
   applyControls();
@@ -919,11 +1034,11 @@ function changeChords(fn, selChord = null) {
   refresh(compose());
   editUI();
 }
-const snapshot = () => JSON.stringify({ n: loadEdits(), c: loadChordEdits() });
+const snapshot = () => JSON.stringify({ n: loadEdits(), c: loadChordEdits(), x: loadCuts() });
 function restoreSnapshot(json) {
   const o = JSON.parse(json);
   const chordsChanged = JSON.stringify(o.c) !== JSON.stringify(loadChordEdits());
-  saveEdits(o.n); saveChordEdits(o.c);
+  saveEdits(o.n); saveChordEdits(o.c); saveCuts(o.x || []);
   if (chordsChanged) restoreLayer();
   refresh(compose());
 }
@@ -1020,7 +1135,7 @@ $('chGo').onclick = () => {
   } catch (e) { $('chordInfo').textContent = e.message; }
 };
 $('chSave').onclick = () => {
-  try { saveMidi(song && layer ? { ...withEdits(compose()), title: song.title + ' (' + MODES[part] + ')' } : makeFromChords()); } catch (e) { $('chordInfo').textContent = e.message; }
+  try { saveMidi(song && layer ? { ...cutScore(withEdits(compose()), loadCuts()), title: song.title + ' (' + MODES[part] + ')' } : makeFromChords()); } catch (e) { $('chordInfo').textContent = e.message; }
 };
 /** Score -> .mid download (two named tracks, so midi_maker and other players keep the hands). */
 function saveMidi(score) {
@@ -1078,8 +1193,15 @@ async function requestHeard() {
   };
   window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
 }
+const cutLyricsCache = new WeakMap();
 function showLyrics(score, t) {
-  const L = prepLyrics(score.lyrics);
+  // lined up with the vocals on the whole recording, then the cuts taken out
+  let L = prepLyrics(score.lyrics0 || score.lyrics);
+  if (L && score.cuts?.length) {
+    const c = cutLyricsCache.get(L), key = JSON.stringify(score.cuts);
+    if (c?.key === key) L = c.out;
+    else { const out = cutLyrics(L, score.cuts); cutLyricsCache.set(L, { key, out }); L = out; }
+  }
   const box = $('lyric');
   if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; lyricKey = ''; tick = null; } return; }
   if (lyricKey !== L) { // lay the words out once per set of lyrics
@@ -1524,6 +1646,7 @@ $('loop').onclick = () => {
 // Once a loop is set, its start and end can be dragged: the Start/End handles on the notes, or the
 // purple tabs on the seek bar. Edges snap to the nearest beat.
 const loopEdges = { axis: 'y', a: null, b: null }; // filled in by draw()/drawStaff() each frame
+const sheetX = {}; // drawStaff() leaves t(x) here: the song time at x on the sheet music (Cut measures taps)
 let loopGrab = null; // 'a' | 'b' while one is held (drawn brighter)
 function setLoopEdge(edge, t) {
   if (!engine?.loop) return;
@@ -1712,7 +1835,7 @@ if (window.__nativeMIDI) {
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-16a';
+  const NEWS = '2026-12-16b';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
@@ -2261,6 +2384,7 @@ function frame(now) {
       pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
       waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
+      cutBands: cutBands(), cutMarks: engine.score.cuts?.map((c) => toCut(c.a, engine.score.cuts)), xmap: sheetX,
       ...keyView(),
     };
     if (sheetView) {

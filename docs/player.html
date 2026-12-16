@@ -143,6 +143,8 @@
  #editWhat{font-size:14px;max-width:340px}
  #editChordName{font:inherit;font-size:16px;width:7em;padding:5px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg,#0b1020);color:inherit}
  #editChordName[hidden]{display:none}
+ #editCutDel{background:#ff7a59;border-color:#ff7a59;color:#2a0d05;font-weight:700}
+ #editCut.on{background:#ff7a5926;border-color:#ff7a59}
  body.editing #stage{box-shadow:inset 0 0 0 3px #ffffff40}
  #editBtn.on{background:#ffffff22;border-color:#fff;color:#fff}
  body.light #editBtn.on{background:#0b10201a;border-color:#0b1020;color:#0b1020}
@@ -395,6 +397,7 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Trim a song</b>: ✎ Edit &gt; <b>✂ Cut measures</b>, tap a measure (and another to take in the ones between), then <b>Delete</b>. The notes, chords, lyrics and the recording all skip them. Edit shows the cuts again, so you can put one back.</li>
       <li><b>Free play</b>: ⚙︎ &gt; Keyboard &gt; <b>Free play</b> keeps your keyboard's piano sound going when you switch to another app or lock the screen, so you can play from a chord sheet anywhere, through AirPods or the speaker.</li>
       <li><b>Acoustic piano</b>: ⚙︎ &gt; Keyboard &gt; <b>Listen with mic</b> lets Keys hear a real piano through the iPad's microphone, for Wait for me and your score. Single notes work best.</li>
       <li><b>Drag your loop</b>: once a loop is on, drag its <b>Start</b> and <b>End</b> tabs on the notes, or the purple tabs on the seek bar, to make it longer or shorter. They snap to the beat.</li>
@@ -416,6 +419,8 @@
     <button id="editChordBtn" type="button" hidden title="Put a chord change here">Add chord here</button>
     <input id="editChordName" type="text" hidden size="7" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="e.g. Em7">
     <button id="editChordSet" type="button" hidden>Change</button><button id="editChordDel" type="button" hidden>Remove chord</button>
+    <button id="editCutDel" type="button" hidden></button><button id="editCutPut" type="button" hidden>Put back</button>
+    <button id="editCut" type="button" title="Trim the song: take measures out of it (the recording too)">✂ Cut measures</button>
     <button id="editUndo" type="button">Undo</button>
     <button id="editCancel" type="button" title="Throw away the changes made since you pressed Edit">Cancel</button>
     <button id="editSave" type="button" class="on">Save</button></div>
