@@ -161,4 +161,19 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   b2.el.currentTime = 2.25;
   assert.ok(b2.clock(e, 0.016) <= 0.024 + 1e-9, 'at most half a frame faster');
 }
+// cut measures: the element plays the recording past the cuts, the note clock runs in trimmed time
+{
+  const b3 = new Backing(); await b3.set({ vocals: 'https://x/v' }); b3.select('vocals');
+  b3.setCuts([[4, 7]]);
+  const e = { playing: true, waiting: false, time: 5, speed: 1 };
+  b3.follow(e);
+  assert.equal(b3.el.currentTime, 8, 'trimmed 5 s is 8 s in the recording');
+  b3.starting = false; b3.el.paused = false; b3.el.currentTime = 8.005;
+  assert.equal(b3.clock(e, 0.016), 0.016, 'in step: no pull');
+  b3.el.currentTime = 4.5; // the element reached a cut: jump past it
+  e.time = 4.5 - 0; b3.follow(e);
+  assert.equal(b3.el.currentTime, 7.5);
+  b3.setCuts([]); e.time = 5; b3.follow(e);
+  assert.equal(b3.el.currentTime, 5, 'cuts gone: times match again');
+}
 console.log('player-backing ok');

@@ -5,6 +5,7 @@
 // sixteenth of the beat grid, chords, note values, rests, accidentals in the key, beams. drawStaff() then only
 // draws what is on screen each frame. Spacing is by beat (not seconds), so a song with a drifting tempo still
 // reads evenly. Glyphs come from Bravura (SMuFL, OFL licence), subset to fonts/bravura-keys.woff2.
+import { cutBand, CUT_COLOR } from './render.js';
 
 // ---------- beat grid ----------
 /** Beat position (fractional beat index) of time t on the score's beat grid; steady beats past either end. */
@@ -544,6 +545,19 @@ export function drawStaff(g, W, H, v) {
   if (v.loopEdges) {
     const xa = v.loop ? xOf(beatPos(beats, v.loop.a)) : null, xb = v.loop ? xOf(beatPos(beats, v.loop.b)) : null;
     Object.assign(v.loopEdges, { axis: 'x', a: xa, b: xb, min: panel, max: W + 30 }); // (not behind the clefs)
+  }
+
+  if (v.xmap) v.xmap.t = (x) => timeAtBeat(beats, sp.b(uNow + (x - playX) / s)); // song time at x (Edit taps)
+  // Edit > Cut measures: cuts and the measures selected to cut; while playing, a dashed line where a cut was
+  for (const c of v.cutBands || []) {
+    const xa = Math.max(panel, xOf(beatPos(beats, c.a))), xb = Math.min(W, xOf(beatPos(beats, c.b)));
+    if (xb > xa) cutBand(g, xa, 0, xb - xa, H, c, 'x');
+  }
+  for (const t of v.cutMarks || []) {
+    const x = xOf(beatPos(beats, t));
+    if (x < panel || x > W) continue;
+    g.strokeStyle = CUT_COLOR; g.lineWidth = 2; g.setLineDash([8, 6]);
+    g.beginPath(); g.moveTo(x, 0); g.lineTo(x, H); g.stroke(); g.setLineDash([]);
   }
 
   // staff lines

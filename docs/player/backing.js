@@ -25,6 +25,8 @@ export const PARTS = { vocals: 'Vocals', drums: 'Drums', bass: 'Bass', guitar: '
 export const TRACKS = { ...MIXES, ...PARTS };
 /** Mixer levels a song starts with: everything but the piano, which is yours to play. */
 export const DEFAULT_MIX = { vocals: 1, drums: 0.8, bass: 0.9, guitar: 0.9, piano: 0, other: 0.9 };
+import { normCuts, cutSamples, toCut, fromCut } from './trim.js';
+
 export const RATE = 32000;
 const DECODE_AT_ONCE = 3;
 
@@ -161,7 +163,24 @@ export class Backing {
     this.stretching = null;   // speed being stretched for
     this.shift = 0;           // semitones the recording moves (another key); needs Web Audio
     this.onshift = () => {};  // the copy in the new key is ready
+    this.cuts = [];           // measures cut out of the song (trim.js): the buffer leaves them out, the element skips them
+    this.cutsKey = '';
   }
+
+  /** Leave these parts of the recording out ([{ a, b }] in song seconds; trim.js). Song time after a cut is
+   *  earlier by its length, like the notes. Until the cut copy is ready the old buffer plays. */
+  setCuts(list) {
+    const cuts = normCuts(list), key = JSON.stringify(cuts);
+    if (key === this.cutsKey) return;
+    this.cuts = cuts; this.cutsKey = key;
+    if (this.node) this.stopNode(); // its times are the old ones: follow() starts it again in the right spot
+    if (!this.mixSamples) return;
+    const gen = this.gen, mix = this.mixSamples, speed = this.lastSpeed ?? 1;
+    this.rebuild(speed, () => gen !== this.gen || mix !== this.mixSamples || this.cutsKey !== key || (this.lastSpeed ?? 1) !== speed);
+  }
+  /** Song (trimmed) time <-> where that is in the recording the element plays. */
+  toAudio(t) { return this.cuts.length ? fromCut(t, this.cuts) : t; }
+  fromAudio(t) { return this.cuts.length ? toCut(t, this.cuts) : t; }
 
   /** Move the recording by n semitones (the song in another key). Until the moved copy is ready the old one
    *  plays; the <audio> element can't move pitch, so with a shift it stays quiet until the buffer is ready. */
@@ -454,7 +473,7 @@ export class Backing {
       if (this.el.currentTime > this.startAt + 0.01 || performance.now() - this.startWall > 1500) { this.starting = false; this.lastCT = -1; }
       else return 0;
     }
-    const err = this.audioTime() - engine.time;
+    const err = this.fromAudio(this.audioTime()) - engine.time;
     if (Math.abs(err) > 0.3) return dt;   // a jump: follow() re-seeks the audio
     if (Math.abs(err) < 0.015) return dt;
     const pull = (err * 0.15) / engine.speed;
@@ -465,12 +484,12 @@ export class Backing {
   follow(engine) {
     if (this.abuf) return this.followBuffer(engine);
     if (!this.active) { if (!this.el.paused) this.el.pause(); this.starting = false; this.pending = null; return; }
-    const dur = this.el.duration || Infinity;
+    const dur = this.fromAudio(this.el.duration || Infinity);
     this.want = engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur && !this.shift;
     const rate = Math.max(0.25, Math.min(4, engine.speed));
     if (this.el.playbackRate !== rate) this.el.playbackRate = rate;
     if (this.handOver(engine)) {
-      if (Math.abs(this.el.currentTime - engine.time) > 0.3) { this.pending = null; const u = this.src; this.src = null; this.swap(u); }
+      if (Math.abs(this.el.currentTime - this.toAudio(engine.time)) > 0.3) { this.pending = null; const u = this.src; this.src = null; this.swap(u); }
       return;
     }
     if (!this.want) {
@@ -479,8 +498,9 @@ export class Backing {
       return;
     }
     if (this.el.readyState === 0) return; // a new mix still loading: start it once it can seek
-    if (this.el.paused) return this.begin(engine.time);
-    if (Math.abs(this.el.currentTime - engine.time) > 0.3) this.begin(engine.time); // loop, seek or drift
+    const at = this.toAudio(engine.time);
+    if (this.el.paused) return this.begin(at);
+    if (Math.abs(this.el.currentTime - at) > 0.3) this.begin(at); // loop, seek, drift or a cut
   }
 
   begin(t) {
@@ -501,18 +521,20 @@ export class Backing {
   async rebuild(speed, stale = () => false) {
     const ctx = this.context();
     if (!ctx || !this.mixSamples) return;
-    const src = this.mixSamples, shift = this.shift, f = new Float32Array(src.length);
-    for (let i = 0; i < src.length; i++) f[i] = src[i] / 32768;
+    const src = this.mixSamples, shift = this.shift, cutsKey = this.cutsKey;
+    const cut = cutSamples(src, this.cuts, RATE), f = new Float32Array(cut.length);
+    for (let i = 0; i < cut.length; i++) f[i] = cut[i] / 32768;
     this.stretching = speed;
     // another key: stretch by speed / r and play r times as fast (r = the frequency ratio)
     const r = 2 ** (shift / 12);
-    const y = await stretch(f, speed / r, { cancelled: () => stale() || this.mixSamples !== src || this.shift !== shift });
-    if (!y || stale() || this.mixSamples !== src || this.shift !== shift) return;
+    const gone = () => stale() || this.mixSamples !== src || this.shift !== shift || this.cutsKey !== cutsKey;
+    const y = await stretch(f, speed / r, { cancelled: gone });
+    if (!y || gone()) return;
     if (this.stretching === speed) this.stretching = null;
     const buffer = ctx.createBuffer(1, Math.max(1, y.length), RATE);
     if (buffer.copyToChannel) buffer.copyToChannel(y, 0); else buffer.getChannelData(0).set(y);
     const was = this.node ? this.nodeTime() : null;
-    this.abuf = { buffer, speed, shift, r, per: speed / r }; // per: song seconds in one second of buffer
+    this.abuf = { buffer, speed, shift, r, per: speed / r, cutsKey }; // per: song seconds in one second of buffer
     if (was != null) this.startNode(was); // cross-fade to the new mix at the same spot
     if (shift) this.onshift();
   }
@@ -567,7 +589,9 @@ export class Backing {
   followBuffer(engine) {
     if (!this.el.paused) this.el.pause(); // the element only plays before the buffer is ready
     const dur = this.abuf.buffer.duration * this.abuf.per;
-    const want = this.playing.length > 0 && engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur;
+    // a buffer made before the cuts changed has the wrong music at these times: quiet until the new one is ready
+    const want = this.playing.length > 0 && engine.playing && !engine.waiting && engine.time >= 0 && engine.time < dur
+      && (this.abuf.cutsKey ?? '') === this.cutsKey;
     this.want = want;
     const speed = Math.max(0.25, Math.min(4, engine.speed));
     if (speed !== this.lastSpeed) {

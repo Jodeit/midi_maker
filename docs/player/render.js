@@ -66,6 +66,31 @@ export function layout(lo, hi, width) {
  *          waitAt: time of the chord the song is waiting for (or null), pulse: 0..1 (animates the wait glow),
  *          sel: key ('p@t') of the note selected in Edit mode, selChord: start time of the chord selected there }
  */
+export const CUT_COLOR = '#ff7a59';
+/** A band of time in Edit > Cut measures: a cut (hatched; brighter when tapped) or measures selected to cut. */
+export function cutBand(g, x, y, w, h, c, axis) {
+  g.save();
+  g.beginPath(); g.rect(x, y, w, h); g.clip();
+  if (c.kind === 'sel') {
+    g.fillStyle = 'rgba(255,122,89,0.22)'; g.fillRect(x, y, w, h);
+  } else {
+    g.fillStyle = c.on ? 'rgba(255,122,89,0.32)' : 'rgba(11,16,32,0.55)'; g.fillRect(x, y, w, h);
+    g.strokeStyle = 'rgba(255,122,89,0.55)'; g.lineWidth = 2;
+    g.beginPath();
+    for (let d = -h; d < w + h; d += 18) { g.moveTo(x + d, y + h); g.lineTo(x + d + h, y); }
+    g.stroke();
+  }
+  g.fillStyle = CUT_COLOR;
+  if (axis === 'y') { g.fillRect(x, y, w, 2); g.fillRect(x, y + h - 2, w, 2); } else { g.fillRect(x, y, 2, h); g.fillRect(x + w - 2, y, 2, h); }
+  const label = c.kind === 'sel' ? 'Selected to cut' : c.on ? 'Cut: Put back?' : '✂ Cut';
+  g.font = '700 13px system-ui, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'top';
+  const tw = g.measureText(label).width + 12, lx = axis === 'y' ? x + 40 : x + 6, ly = axis === 'y' ? Math.max(y + 6, Math.min(y + h - 24, y + h / 2 - 9)) : y + 30;
+  g.fillStyle = '#0b1020'; g.globalAlpha = 0.85; g.fillRect(lx, ly, tw, 20); g.globalAlpha = 1;
+  g.fillStyle = CUT_COLOR; g.fillText(label, lx + 6, ly + 3);
+  g.textBaseline = 'alphabetic';
+  g.restore();
+}
+
 export function draw(g, W, H, v) {
   const { lay, keyH } = v;
   const T = v.theme || THEMES.dark;
@@ -107,6 +132,20 @@ export function draw(g, W, H, v) {
     // where its edges are, for app.js to draw the drag handles over the notes and hit-test them
     if (v.loopEdges) Object.assign(v.loopEdges, { axis: 'y', a: ya, b: yb, min: -11, max: rollH + 11 });
   } else if (v.loopEdges) Object.assign(v.loopEdges, { a: null, b: null });
+
+  // Edit > Cut measures: the cuts (hatched, coral) and the measures selected to cut
+  for (const c of v.cutBands || []) {
+    const top = Math.max(0, yOf(c.b)), bot = Math.min(rollH, yOf(c.a));
+    if (bot <= top) continue;
+    cutBand(g, 0, top, W, bot - top, c, 'y');
+  }
+  // where measures were cut (playing): a dashed coral line
+  for (const t of v.cutMarks || []) {
+    const y = yOf(t);
+    if (y < 0 || y > rollH) continue;
+    g.strokeStyle = CUT_COLOR; g.lineWidth = 2; g.setLineDash([8, 6]);
+    g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); g.setLineDash([]);
+  }
 
   // notes (white-key lanes first so black-key notes sit on top)
   g.font = `600 ${Math.max(9, Math.min(13, lay.ww * 0.45))}px system-ui, sans-serif`;
