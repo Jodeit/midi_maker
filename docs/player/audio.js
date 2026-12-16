@@ -114,7 +114,8 @@ export class Piano {
   /** Key down/up from the player's own keyboard. fromKeyboard: it came from the MIDI keyboard, which sounds it itself
    *  when the song plays there too, so the iPad stays quiet and nothing is sent back. */
   down(p, vel = 0.7, fromKeyboard = false) {
-    const ipad = fromKeyboard ? !this.toKeyboard : this.onIpad;
+    // Free play in the app: the app sounds the keyboard itself (so it keeps playing in the background)
+    const ipad = fromKeyboard ? !this.toKeyboard && !(fromKeyboard === true && window.__nativePiano) : this.onIpad;
     if (ipad) this.sounded.set(p, performance.now());
     if (ipad) try {
       this.sustained.delete(p); // struck again under the pedal: this key-down's release takes care of it
