@@ -74,8 +74,8 @@ export function speller(key) {
 // step numbers: C4 = 28 (octave 4 * 7). Treble lines E4 G4 B4 D5 F5 = 30..38, bass G2 B2 D3 F3 A3 = 18..26.
 export const TREBLE = { bottom: 30, mid: 34, top: 38 };
 export const BASS = { bottom: 18, mid: 22, top: 26 };
-const CLEFS = { G: TREBLE, F: BASS };
-const HOME = { R: 'G', L: 'F' };
+export const CLEFS = { G: TREBLE, F: BASS };
+export const HOME = { R: 'G', L: 'F' };
 // key signature positions in treble clef (bass clef: two octaves = 14 steps lower)
 const SHARP_STEPS = [38, 35, 39, 36, 33, 37, 34], FLAT_STEPS = [34, 37, 33, 36, 32, 35, 31];
 
@@ -282,8 +282,10 @@ export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opt
     // rests fill the gaps, bar by bar; accidentals follow the key signature, changed by any accidental earlier in
     // the bar on that line or space (a note tied over from the bar before shows none)
     let pi = 0;
-    for (let bi = 0; bi < barStarts.length; bi++) {
-      const a = barStarts[bi], z = barEnd(bi);
+    // notes before bar 1 are a pickup: shown from its first note (no rests before it)
+    const pickup = pieces.length && pieces[0].b < barStarts[0] - EPS;
+    for (let bi = pickup ? -1 : 0; bi < barStarts.length; bi++) {
+      const a = bi < 0 ? pieces[0].b : barStarts[bi], z = barEnd(bi);
       if (a >= end) break;
       const inBar = [];
       while (pi < pieces.length && pieces[pi].b < z - EPS) { if (pieces[pi].b >= a - EPS) inBar.push(pieces[pi]); pi++; }
@@ -295,9 +297,10 @@ export function engrave(score, key, bpb = 4, hands = { R: 'you', L: 'you' }, opt
       }
       if (z > pos + EPS) rests(items, pos, z, a, inTrip);
       const state = new Map();
-      const spell = spellFor(barKey[bi]), alters = keyAlters(barKey[bi]?.sig || 0);
+      const bk = Math.max(0, bi);
+      const spell = spellFor(barKey[bk]), alters = keyAlters(barKey[bk]?.sig || 0);
       for (const c of inBar) {
-        c.clef = barClef[hand][bi];
+        c.clef = barClef[hand][bk];
         c.heads = c.ps.map((p) => {
           const sp = spell(p);
           const cur = state.has(sp.step) ? state.get(sp.step) : alters[sp.letter];
@@ -399,13 +402,13 @@ function rests(items, a, z, barA, inTrip) {
 
 // ---------- drawing ----------
 export const MUSIC_FONT = 'BravuraKeys';
-const G = {
+export const G = {
   brace: '', gClef: '', fClef: '', whole: '', half: '', black: '',
   flag8Up: '', flag8Down: '', flag16Up: '', flag16Down: '',
   flat: '', natural: '', sharp: '',
   restWhole: '', restHalf: '', restQuarter: '', rest8: '', rest16: '',
 };
-const digits = (n) => String(n).split('').map((d) => String.fromCharCode(0xE080 + +d)).join('');
+export const digits = (n) => String(n).split('').map((d) => String.fromCharCode(0xE080 + +d)).join('');
 const ACC = { 1: G.sharp, '-1': G.flat, 0: G.natural };
 const ACC_W = { 1: 1.0, '-1': 0.9, 0: 0.7 };
 
@@ -623,66 +626,7 @@ export function drawStaff(g, W, H, v) {
   g.globalAlpha = 1; g.shadowBlur = 0;
 
   // notes and rests
-  for (const staff of ['R', 'L']) {
-    const items = eng.staves[staff];
-    const mode = v.hands?.[staff] || 'you';
-    // first item on screen (binary search)
-    let i0 = 0, i1 = items.length;
-    while (i0 < i1) { const m = (i0 + i1) >> 1; if (items[m].b < bFrom - 4) i0 = m + 1; else i1 = m; }
-    const groups = new Map(), drawn = [], trips = new Map();
-    const staffTop = staff === 'R' ? L.trebleTop : L.bassTop;
-    for (let i = i0; i < items.length; i++) {
-      const it = items[i];
-      if (it.b > bTo + 4) break;
-      const x = xOf(it.b);
-      if (it.kind === 'rest') {
-        g.fillStyle = mode === 'auto' ? T.auto : ink; g.globalAlpha = 0.85;
-        drawRest(g, it, staffTop, s, x, xOf(it.b + it.val), mf);
-        g.globalAlpha = 1;
-        if (it.trip != null) drawn.push({ it, x, headW: s, top: staffTop + s * 0.5, bot: staffTop + 3.5 * s });
-        continue;
-      }
-      // stem direction: away from the head farthest from the middle line (beamed groups decide together)
-      const C = CLEFS[it.clef || HOME[staff]], yC = yIn(staff, it.clef || HOME[staff]);
-      const up = it.beam ? null : stemUp(it, C.mid);
-      const st = { it, x, up, yC, mid: C.mid };
-      drawn.push(st);
-      if (it.beam) { if (!groups.has(it.beam)) groups.set(it.beam, []); groups.get(it.beam).push(st); }
-      else drawChord(g, st, staff, v, L, s, mf, yC, C.bottom, C.top, mode, T, true);
-    }
-    for (const grp of groups.values()) {
-      const C = CLEFS[grp[0].it.clef || HOME[staff]];
-      drawBeamed(g, grp, staff, v, L, s, mf, grp[0].yC, C.bottom, C.top, mode, T, C.mid);
-    }
-    // ties to the next piece of the same notes, and a 3 over each triplet
-    for (const st of drawn) {
-      const it = st.it;
-      if (it.tie) drawTies(g, st, xOf(it.tie.b), staff, st.yC, s, mode, T);
-      if (it.trip != null) {
-        const t = trips.get(it.trip) || { x0: 1e9, x1: -1e9, top: 1e9, bot: -1e9, up: 0 };
-        t.x0 = Math.min(t.x0, st.x); t.x1 = Math.max(t.x1, st.x + (st.headW || s));
-        t.top = Math.min(t.top, st.top); t.bot = Math.max(t.bot, st.bot);
-        if (it.kind === 'chord') t.up += st.up ? 1 : -1;
-        t.beams = (t.beams || new Set()).add(it.kind === 'chord' && it.beam ? it.beam : 'x' + it.b);
-        trips.set(it.trip, t);
-      }
-    }
-    g.fillStyle = mode === 'auto' ? T.auto : ink;
-    g.font = `italic 700 ${Math.round(s * 1.1)}px Georgia, 'Times New Roman', serif`;
-    g.textAlign = 'center';
-    for (const t of trips.values()) { // above the stems when they point up, else below the heads
-      const above = t.up >= 0;
-      const y = above ? Math.min(t.top - s * 0.4, staffTop - s * 0.3) : Math.max(t.bot + s * 1.2, staffTop + 5.3 * s);
-      const xm = (t.x0 + t.x1) / 2;
-      g.fillText('3', xm, y);
-      if (t.beams.size > 1) { // not one beamed group: a bracket shows which notes the 3 covers
-        const yb = y - s * 0.4, hook = (above ? 1 : -1) * s * 0.5, gap = s * 0.6, lw2 = Math.max(1, s * 0.1);
-        g.fillRect(t.x0, yb, xm - gap - t.x0, lw2); g.fillRect(xm + gap, yb, t.x1 - xm - gap, lw2);
-        g.fillRect(t.x0, Math.min(yb, yb + hook), lw2, Math.abs(hook)); g.fillRect(t.x1 - lw2, Math.min(yb, yb + hook), lw2, Math.abs(hook));
-      }
-    }
-    g.textAlign = 'left';
-  }
+  drawItems(g, v, eng, L, s, mf, xOf, yIn, bFrom, bTo);
 
   // what's already played, behind the line, fades back so the music still to come stands out
   {
@@ -755,6 +699,75 @@ export function drawStaff(g, W, H, v) {
 
 const staffTopY = (staff, L) => (staff === 'R' ? L.trebleTop : L.bassTop);
 const staffBottom = (staff, L, s) => staffTopY(staff, L) + 4 * s;
+
+/**
+ * The notes, rests, beams, ties and triplet marks of both staves between beats bFrom and bTo: x = xOf(beat),
+ * y from yIn(staff, clef) on the grand staff at L (trebleTop, bassTop). Used by the scrolling staff and the page.
+ */
+export function drawItems(g, v, eng, L, s, mf, xOf, yIn, bFrom, bTo) {
+  const T = v.theme, ink = T.ink;
+  for (const staff of ['R', 'L']) {
+    const items = eng.staves[staff];
+    const mode = v.hands?.[staff] || 'you';
+    // first item on screen (binary search)
+    let i0 = 0, i1 = items.length;
+    const pad = v.exact ? 1e-6 : 4; // a page system draws exactly its own bars
+    while (i0 < i1) { const m = (i0 + i1) >> 1; if (items[m].b < bFrom - pad) i0 = m + 1; else i1 = m; }
+    const groups = new Map(), drawn = [], trips = new Map();
+    const staffTop = staff === 'R' ? L.trebleTop : L.bassTop;
+    for (let i = i0; i < items.length; i++) {
+      const it = items[i];
+      if (v.exact ? it.b >= bTo - 1e-6 : it.b > bTo + 4) break;
+      const x = xOf(it.b);
+      if (it.kind === 'rest') {
+        g.fillStyle = mode === 'auto' ? T.auto : ink; g.globalAlpha = 0.85;
+        drawRest(g, it, staffTop, s, x, xOf(it.b + it.val), mf);
+        g.globalAlpha = 1;
+        if (it.trip != null) drawn.push({ it, x, headW: s, top: staffTop + s * 0.5, bot: staffTop + 3.5 * s });
+        continue;
+      }
+      // stem direction: away from the head farthest from the middle line (beamed groups decide together)
+      const C = CLEFS[it.clef || HOME[staff]], yC = yIn(staff, it.clef || HOME[staff]);
+      const up = it.beam ? null : stemUp(it, C.mid);
+      const st = { it, x, up, yC, mid: C.mid };
+      drawn.push(st);
+      if (it.beam) { if (!groups.has(it.beam)) groups.set(it.beam, []); groups.get(it.beam).push(st); }
+      else drawChord(g, st, staff, v, L, s, mf, yC, C.bottom, C.top, mode, T, true);
+    }
+    for (const grp of groups.values()) {
+      const C = CLEFS[grp[0].it.clef || HOME[staff]];
+      drawBeamed(g, grp, staff, v, L, s, mf, grp[0].yC, C.bottom, C.top, mode, T, C.mid);
+    }
+    // ties to the next piece of the same notes, and a 3 over each triplet
+    for (const st of drawn) {
+      const it = st.it;
+      if (it.tie) drawTies(g, st, xOf(it.tie.b), staff, st.yC, s, mode, T);
+      if (it.trip != null) {
+        const t = trips.get(it.trip) || { x0: 1e9, x1: -1e9, top: 1e9, bot: -1e9, up: 0 };
+        t.x0 = Math.min(t.x0, st.x); t.x1 = Math.max(t.x1, st.x + (st.headW || s));
+        t.top = Math.min(t.top, st.top); t.bot = Math.max(t.bot, st.bot);
+        if (it.kind === 'chord') t.up += st.up ? 1 : -1;
+        t.beams = (t.beams || new Set()).add(it.kind === 'chord' && it.beam ? it.beam : 'x' + it.b);
+        trips.set(it.trip, t);
+      }
+    }
+    g.fillStyle = mode === 'auto' ? T.auto : ink;
+    g.font = `italic 700 ${Math.round(s * 1.1)}px Georgia, 'Times New Roman', serif`;
+    g.textAlign = 'center';
+    for (const t of trips.values()) { // above the stems when they point up, else below the heads
+      const above = t.up >= 0;
+      const y = above ? Math.min(t.top - s * 0.4, staffTop - s * 0.3) : Math.max(t.bot + s * 1.2, staffTop + 5.3 * s);
+      const xm = (t.x0 + t.x1) / 2;
+      g.fillText('3', xm, y);
+      if (t.beams.size > 1) { // not one beamed group: a bracket shows which notes the 3 covers
+        const yb = y - s * 0.4, hook = (above ? 1 : -1) * s * 0.5, gap = s * 0.6, lw2 = Math.max(1, s * 0.1);
+        g.fillRect(t.x0, yb, xm - gap - t.x0, lw2); g.fillRect(xm + gap, yb, t.x1 - xm - gap, lw2);
+        g.fillRect(t.x0, Math.min(yb, yb + hook), lw2, Math.abs(hook)); g.fillRect(t.x1 - lw2, Math.min(yb, yb + hook), lw2, Math.abs(hook));
+      }
+    }
+    g.textAlign = 'left';
+  }
+}
 
 function stemUp(it, mid) {
   const top = it.heads[it.heads.length - 1].step, bot = it.heads[0].step;
@@ -948,7 +961,7 @@ export function keyName(key) {
 }
 
 /** A key signature from x: sig sharps (or flats if negative); naturals = the cancelling naturals for it. */
-function drawSig(g, sig, x, yOf, s, clef, naturals) {
+export function drawSig(g, sig, x, yOf, s, clef, naturals) {
   const steps = (sig > 0 ? SHARP_STEPS : FLAT_STEPS).slice(0, Math.abs(sig));
   const glyph = naturals ? G.natural : sig > 0 ? G.sharp : G.flat;
   steps.forEach((step, i) => g.fillText(glyph, x + i * s * 1.05, yOf(null, clef === 'G' ? step : step - 14)));

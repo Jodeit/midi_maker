@@ -181,7 +181,7 @@ export function easiestShift(k) {
 /** Beats per bar and tempo from the score's grid. */
 export function meter(score) {
   const bars = score.bars || [], beats = score.beats || [];
-  let bpb = score.sheet?.beatsPerBar || 0;
+  let bpb = (score.meter && !score.meter.auto && score.meter.bpb) || score.sheet?.beatsPerBar || 0;
   if (!bpb && bars.length > 2) {
     const counts = [];
     for (let i = 0; i + 1 < Math.min(bars.length, 40); i++) counts.push(beats.filter((b) => b.t >= bars[i].t - 1e-6 && b.t < bars[i + 1].t - 1e-6).length);
@@ -237,6 +237,13 @@ export function difficulty(notes, a, b) {
   return sec.length / len + 0.6 * ons / len + (jumps ? 0.15 * jump / jumps : 0);
 }
 
+/** Parts with the same name, give or take a number ("Chorus 2", "Verse x2"), are the same music: learned once. */
+export function partGroup(name) {
+  const g = String(name || '').replace(/\s*\d+\s*$/, '').replace(/\s*[x×]\s*\d+$/i, '').trim();
+  const letter = /^part ([a-z])$/i.exec(g); // the map's own "Part A" (ticks were saved under "A")
+  return letter ? letter[1].toUpperCase() : g.toLowerCase() || 'part';
+}
+
 /**
  * Cut the song into sections for the map.
  * With lyrics that name their sections ([Verse 1], [Chorus] in a tab), those are the sections. Otherwise
@@ -245,7 +252,7 @@ export function difficulty(notes, a, b) {
  * Returns [{ a, b, barA, barB, name, group, diff, level: 0 easy | 1 harder | 2 hardest, order }]:
  * sections that repeat share a group and an order number, so you learn them once.
  */
-export function songMap(score) {
+export function songMap(score, custom = null) {
   const bars = (score.bars || []).filter((x) => x.t < score.duration - 0.25);
   const notes = score.notes;
   if (!notes.length || bars.length < 2) return [];
@@ -253,7 +260,17 @@ export function songMap(score) {
   const barT = (i) => (i < bars.length ? bars[i].t : end);
   let secs = [];
   const named = (score.lyrics || []).filter((l) => l.section && l.t != null && isFinite(l.t));
-  if (named.length >= 2) {
+  if (custom?.length) {
+    // your own parts (the score page): each starts at the bar nearest its time; the same name = the same music
+    for (const c of [...custom].sort((a, b) => a.t - b.t)) {
+      let i = barIndex(bars, c.t);
+      if (i + 1 < bars.length && bars[i + 1].t - c.t < c.t - bars[i].t) i++;
+      if (secs.length && secs[secs.length - 1].i === i) { secs[secs.length - 1].name = c.name; continue; }
+      secs.push({ i, name: c.name });
+    }
+    if (secs[0].i > 0) secs.unshift({ i: 0, name: 'Intro' });
+    secs.forEach((s) => { s.group = partGroup(s.name); });
+  } else if (named.length >= 2) {
     // a section starts at its first sung line, pulled back to that line's bar
     let lastName = null;
     for (const l of named) {
@@ -264,7 +281,7 @@ export function songMap(score) {
       secs.push({ i, name: l.section });
     }
     if (secs[0].i > 0) secs.unshift({ i: 0, name: 'Intro' });
-    secs.forEach((s) => { s.group = s.name.replace(/\s*\d+\s*$/, '').replace(/\s*[x×]\s*\d+$/i, '').trim().toLowerCase(); });
+    secs.forEach((s) => { s.group = partGroup(s.name); });
   } else {
     const per = bars.length > 72 ? 8 : 4;
     const phrases = [];
@@ -286,12 +303,12 @@ export function songMap(score) {
       secs.push({ i: ph.i, g: ph.g });
     }
     // name them in the order the music first appears
-    secs.forEach((s) => { s.group = String.fromCharCode(65 + Math.min(25, s.g)); s.name = 'Part ' + s.group; });
+    secs.forEach((s) => { s.name = 'Part ' + String.fromCharCode(65 + Math.min(25, s.g)); s.group = partGroup(s.name); });
   }
   secs = secs.map((s, k) => {
     const j = k + 1 < secs.length ? secs[k + 1].i : bars.length;
     const a = k === 0 ? 0 : barT(s.i), b = barT(j);
-    return { a, b, barA: bars[s.i].n, barB: (bars[j - 1] || bars[s.i]).n, name: s.name, group: s.group };
+    return { a, b, i: s.i, j, barA: bars[s.i].n, barB: (bars[j - 1] || bars[s.i]).n, name: s.name, group: s.group };
   }).filter((s) => s.b - s.a > 0.5);
   for (const s of secs) s.diff = difficulty(notes, s.a, s.b);
   // levels by rank within the song: easiest third, middle, hardest third
