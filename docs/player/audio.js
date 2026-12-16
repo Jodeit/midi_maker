@@ -78,7 +78,14 @@ export class Piano {
     for (const q of [p, p - 12, p - 19, p - 24]) { const t = this.sounded.get(q); if (t != null && now - t < ms) return q === p ? 'same' : 'overtone'; }
     return null;
   }
-  async start() { await this.Tone.start(); }
+  /** The context Tone plays through (the browser's own AudioContext). */
+  get rawContext() { try { return this.Tone.getContext().rawContext; } catch { return null; } }
+  async start() {
+    // Tone only resumes a 'suspended' context; on the iPad it can also be 'interrupted' (after making a song)
+    const raw = this.rawContext;
+    if (raw && raw.state !== 'running' && raw.state !== 'closed') raw.resume().catch(() => {});
+    await this.Tone.start();
+  }
   get voice() { return this.ready ? this.sampler : this.synth; }
   get toKeyboard() { return !!this.port && this.route !== 'ipad'; }
   get onIpad() { return !this.port || this.route !== 'keyboard'; }

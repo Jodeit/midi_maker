@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.16-3"
+let appBuild = "2026.12.16-4"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -148,6 +148,10 @@ struct PlayerWebView: UIViewRepresentable {
                     "m.receive(\(source),[\(bytes.map(String.init).joined(separator: ","))]);"
                 }.joined()
                 self?.webView?.evaluateJavaScript("(m=>{if(m){\(calls)}})(window.__nativeMIDI)", completionHandler: nil)
+            }
+            // the sound was turned back on (AudioWake): the page resumes its audio contexts
+            NotificationCenter.default.addObserver(forName: AudioWake.note, object: nil, queue: .main) { [weak self] _ in
+                self?.webView?.evaluateJavaScript("window.__resumeAudio && window.__resumeAudio()", completionHandler: nil)
             }
             // Free play turned on or off (the player's switch or the app's pill): the page keeps quiet for keyboard notes
             NativePiano.shared.onChange.append { [weak self] on in
@@ -301,6 +305,7 @@ struct PlayerWebView: UIViewRepresentable {
         /// (its "Continue where you left off" pill then offers the spot you were at).
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
             reopenAfterLoad = current != nil
+            AudioWake.activateSession() // the page's audio went with its process: make sure the new one can play
             if let url = loaded?.0 { PlayerWebView.load(webView, url) }
         }
         var reopenAfterLoad = false

@@ -399,7 +399,7 @@ export class Backing {
   /** Call from a tap or click: Safari only lets audio start that way the first time. */
   unlock() {
     const ctx = this.context();
-    if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch(() => {}); // 'interrupted' too (iPad)
     if (this.unlocked || !this.active) return;
     for (const el of [this.el, this.spare]) {
       if (!el.src && el !== this.el) continue;
@@ -579,7 +579,7 @@ export class Backing {
       if (this.node && want) { this.startNode(engine.time); return; } // the new rate, from here
     }
     if (!want) { this.stopNode(); return; }
-    if (!this.node) { this.ctx?.state === 'suspended' && this.ctx.resume().catch(() => {}); this.startNode(engine.time); return; }
+    if (!this.node) { this.ctx && this.ctx.state !== 'running' && this.ctx.state !== 'closed' && this.ctx.resume().catch(() => {}); this.startNode(engine.time); return; }
     if (Math.abs(this.nodeTime() - engine.time) > 0.3) this.startNode(engine.time); // loop, seek or drag
   }
 }

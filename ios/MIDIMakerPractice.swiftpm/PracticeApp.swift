@@ -10,11 +10,8 @@ struct PracticeApp: App {
     // background downloads from the Mac, and taps on "song is ready" notifications
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     init() {
-        // Play through the speaker even with the silent switch on, like any music app.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        // Small audio buffers: notes you play on a MIDI keyboard come out sooner (5 ms instead of ~23 ms).
-        try? AVAudioSession.sharedInstance().setPreferredIOBufferDuration(0.005)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        AudioWake.activateSession()
+        AudioWake.watch()
     }
 
     var body: some Scene {
@@ -93,10 +90,12 @@ struct ContentView: View {
                 if ProcessInfo.processInfo.arguments.contains("-KEYS_SHOW_SONGS") { showMake = true }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { center.sceneChanged(onScreen: true); CloudSync.shared.kick() }
+                if phase == .active { center.sceneChanged(onScreen: true); CloudSync.shared.kick(); AudioWake.wake() }
                 else if phase == .background { center.sceneChanged(onScreen: false) }
                 if phase != .active { CloudSync.shared.flush() } // what you just practised, before iOS suspends the app
             }
+            // a song just finished making (the model work can leave the sound interrupted): turn it back on
+            .onChange(of: center.justFinished?.id) { _, id in if id != nil { AudioWake.wake() } }
             .onChange(of: center.openRequest) { _, req in
                 guard let req else { return }
                 center.openRequest = nil
@@ -251,4 +250,38 @@ struct SettingsView: View {
 enum MacLink {
     static let key = "useMac"
     static var on: Bool { UserDefaults.standard.bool(forKey: key) }
+}
+
+/// Keeps the app's sound on. The audio session can end up inactive or interrupted (making a song on the iPad, a
+/// YouTube preview closing, another app taking the sound), and the player page's Web Audio then stays silent until
+/// it is resumed. `wake()` turns the session back on and asks the page to resume its audio (window.__resumeAudio).
+enum AudioWake {
+    static let note = Notification.Name("KeysAudioWake")
+
+    static func activateSession() {
+        let session = AVAudioSession.sharedInstance()
+        // Play through the speaker even with the silent switch on, like any music app.
+        if session.category != .playback && session.category != .playAndRecord {
+            try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        // Small audio buffers: notes you play on a MIDI keyboard come out sooner (5 ms instead of ~23 ms).
+        try? session.setPreferredIOBufferDuration(0.005)
+        try? session.setActive(true)
+    }
+
+    static func wake() {
+        activateSession()
+        NotificationCenter.default.post(name: note, object: nil)
+    }
+
+    private static var observers: [NSObjectProtocol] = []
+    static func watch() {
+        guard observers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
+            if type == .ended { wake() }
+        })
+        observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in wake() })
+    }
 }
