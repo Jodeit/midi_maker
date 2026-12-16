@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.16-2"
+let appBuild = "2026.12.16-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -55,7 +55,7 @@ struct PlayerWebView: UIViewRepresentable {
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appDevice = '\(thisDevice)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -136,11 +136,23 @@ struct PlayerWebView: UIViewRepresentable {
                 self?.webView?.evaluateJavaScript("window.__nativeMIDI && window.__nativeMIDI.destinations && window.__nativeMIDI.destinations(\(json))")
             }
             bridge.onMessages = { [weak self] batch in
+                // Free play with Keys in the background: the app sounds the notes (NativePiano); the page only hears
+                // keys let go, so none stays lit when you come back
+                var batch = batch
+                if UIApplication.shared.applicationState == .background {
+                    batch = batch.filter { !($0.1.count > 2 && $0.1[0] & 0xF0 == 0x90 && $0.1[2] > 0) }
+                    if batch.isEmpty { return }
+                }
                 // one JavaScript call per CoreMIDI callback (a chord arrives together), not one per note
                 let calls = batch.map { source, bytes in
                     "m.receive(\(source),[\(bytes.map(String.init).joined(separator: ","))]);"
                 }.joined()
                 self?.webView?.evaluateJavaScript("(m=>{if(m){\(calls)}})(window.__nativeMIDI)", completionHandler: nil)
+            }
+            // Free play turned on or off (the player's switch or the app's pill): the page keeps quiet for keyboard notes
+            NativePiano.shared.onChange.append { [weak self] on in
+                if on { self?.bridge.start() }
+                self?.sendAppState()
             }
         }
 
@@ -313,7 +325,8 @@ struct PlayerWebView: UIViewRepresentable {
         func sendAppState() {
             let d = UserDefaults.standard
             let st: [String: Any] = ["useMac": d.bool(forKey: MacLink.key), "playerURL": d.string(forKey: "playerURL") ?? defaultPlayerURL,
-                                     "icloud": CloudSync.enabled, "icloudState": CloudSync.shared.status]
+                                     "icloud": CloudSync.enabled, "icloudState": CloudSync.shared.status,
+                                     "freePlay": NativePiano.shared.on]
             guard let data = try? JSONSerialization.data(withJSONObject: st), let json = String(data: data, encoding: .utf8) else { return }
             webView?.evaluateJavaScript("window.__appState && window.__appState(\(json))")
         }
@@ -345,6 +358,7 @@ struct PlayerWebView: UIViewRepresentable {
                 switch m["set"] as? String {
                 case "useMac": d.set((m["on"] as? Bool) ?? false, forKey: MacLink.key)
                 case "icloud": CloudSync.shared.setEnabled((m["on"] as? Bool) ?? true)
+                case "freePlay": NativePiano.shared.set((m["on"] as? Bool) ?? false)
                 case "playerURL":
                     let u = (m["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
                     d.set(u.isEmpty || URL(string: u)?.scheme == nil ? defaultPlayerURL : u, forKey: "playerURL")

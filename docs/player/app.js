@@ -27,7 +27,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-1';
+export const PLAYER_VERSION = '2026.12.16-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1709,7 +1709,7 @@ if (window.__nativeMIDI) {
   // first time in the app: say what the warm-up is and where your songs are
   if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-15d';
+  const NEWS = '2026-12-16a';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
   const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
@@ -1720,6 +1720,12 @@ if (window.__nativeMIDI) {
     if ('useMac' in st) $('useMac').checked = !!st.useMac;
     if ('playerURL' in st) $('playerURL').value = st.playerURL;
     // iCloud: only in app builds that have it (nil = not offered)
+    // Free play: the app plays the keyboard (also in the background); this page stays quiet for keyboard notes
+    if ('freePlay' in st) {
+      window.__nativePiano = !!st.freePlay;
+      $('freePlayRow').hidden = false;
+      $('freePlay').checked = !!st.freePlay;
+    }
     if ('icloud' in st) {
       $('icloudRow').hidden = false;
       $('icloud').checked = !!st.icloud;
@@ -1729,6 +1735,12 @@ if (window.__nativeMIDI) {
   };
   window.__appState = appState;
   if (window.__appSettings) appState(window.__appSettings);
+  if (window.__appCanFreePlay) { $('freePlayRow').hidden = false; $('freePlay').checked = !!window.__nativePiano; }
+  $('freePlay').onchange = () => {
+    window.__nativePiano = $('freePlay').checked;
+    if (window.__nativePiano) piano.stopAll(); // notes the page was holding: the app takes over from here
+    window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'freePlay', on: $('freePlay').checked });
+  };
   $('icloud').onchange = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'icloud', on: $('icloud').checked });
   // on an iPhone, the words say iPhone (the page was written for the iPad)
   if (window.__appDevice && window.__appDevice !== 'iPad') {

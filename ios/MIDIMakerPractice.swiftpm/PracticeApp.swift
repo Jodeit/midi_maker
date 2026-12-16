@@ -79,12 +79,16 @@ struct ContentView: View {
             }
             // songs being made: a small pill under the player's toolbar, then "ready" with Play
             .overlay(alignment: .top) {
-                JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
-                    .padding(.top, vSize == .compact ? 100 : 62) // under the slimmer header of a phone on its side
+                VStack(spacing: 6) {
+                    JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
+                    FreePlayPill()
+                }
+                .padding(.top, vSize == .compact ? 100 : 62) // under the slimmer header of a phone on its side
             }
             .onAppear {
                 Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
                 CloudSync.shared.start() // songs, edits and progress on all your iPads and iPhones
+                _ = NativePiano.shared   // Free play left on last time: the piano is back on
                 // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet
                 if ProcessInfo.processInfo.arguments.contains("-KEYS_SHOW_SONGS") { showMake = true }
             }

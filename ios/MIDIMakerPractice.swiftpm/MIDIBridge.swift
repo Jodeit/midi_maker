@@ -31,6 +31,7 @@ final class MIDIBridge {
             let source = Int(bitPattern: sourceRef)
             let messages = MIDIBridge.messages(in: eventList)
             guard !messages.isEmpty else { return }
+            PianoVoices.shared.push(messages) // Free play sounds them right here, even with Keys in the background
             let batch = messages.map { (source, $0) }
             DispatchQueue.main.async { self?.onMessages?(batch) }
         }
