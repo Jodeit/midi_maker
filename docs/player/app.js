@@ -24,10 +24,11 @@ import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './source
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell } from './learn.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
+import { keepAudioAlive } from './wake.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-2';
+export const PLAYER_VERSION = '2026.12.16-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1647,6 +1648,8 @@ const micAllowed = mic.supported && (!window.__nativeMIDI || window.__appCanMic)
 $('micOn').closest('label').hidden = $('micBox').hidden = !micAllowed;
 micUI();
 if (localStorage['player.mic'] === '1' && micAllowed) micStart();
+// the piano, the song and the mic stay audible after the iPad interrupts the sound (making a song, a preview, …)
+keepAudioAlive(() => [piano.rawContext, backing.ctx, mic.ctx]);
 // the input level, as a bar under the switch
 (function micMeter() {
   if (mic.on) $('micLevel').style.width = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
