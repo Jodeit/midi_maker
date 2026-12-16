@@ -96,6 +96,12 @@ struct ContentView: View {
             }
             // a song just finished making (the model work can leave the sound interrupted): turn it back on
             .onChange(of: center.justFinished?.id) { _, id in if id != nil { AudioWake.wake() } }
+            // a song was just started from a tab (its sheet closed the drawer): open Songs, where it shows at the top
+            .onChange(of: center.showSongsRequest) { _, req in
+                guard req != nil, !showMake else { return }
+                showSettings = false
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = true }
+            }
             .onChange(of: center.openRequest) { _, req in
                 guard let req else { return }
                 center.openRequest = nil

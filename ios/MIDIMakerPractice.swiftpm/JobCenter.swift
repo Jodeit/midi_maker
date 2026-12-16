@@ -66,6 +66,8 @@ final class JobCenter: ObservableObject {
     @Published var openRequest: Song?
     /// Set when a song was just started from a tab: Songs closes the tab browser so it shows under Making now.
     @Published var showSongsRequest: UUID?
+    /// The song that was just started: Songs jumps back to the top, where it shows first with its progress bar.
+    @Published var scrollToJob: UUID?
 
     var active: [SongJob] { jobs.filter(\.isActive) }
 
@@ -117,6 +119,7 @@ final class JobCenter: ObservableObject {
         let dst = Self.folder(job.id).appendingPathComponent("input." + (file.pathExtension.isEmpty ? "audio" : file.pathExtension))
         do { try FileManager.default.moveItem(at: file, to: dst) } catch { try? FileManager.default.copyItem(at: file, to: dst) }
         jobs.append(job)
+        scrollToJob = job.id
         save()
         askToNotify()
         runNextDevice()
@@ -136,6 +139,7 @@ final class JobCenter: ObservableObject {
         }
         job.stage = "Waiting to start"
         jobs.append(job)
+        scrollToJob = job.id
         save()
         askToNotify()
         runNextDevice()
@@ -153,6 +157,7 @@ final class JobCenter: ObservableObject {
             job.hasTab = true
         }
         jobs.append(job)
+        scrollToJob = job.id
         save()
         askToNotify()
         let id = job.id
@@ -709,7 +714,8 @@ struct JobsSection: View {
     var body: some View {
         if !center.jobs.isEmpty {
             Section {
-                ForEach(center.jobs) { j in
+                // newest first, so the song you just picked is the top row of Songs
+                ForEach(center.jobs.reversed()) { j in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Image(systemName: j.kind == .mac ? "desktopcomputer" : "ipad")
@@ -734,6 +740,7 @@ struct JobsSection: View {
                         }
                     }
                     .padding(.vertical, 2)
+                    .id(j.id)
                 }
             } header: { Text("Making now") } footer: {
                 Text(MacLink.on
