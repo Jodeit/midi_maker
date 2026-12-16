@@ -516,6 +516,7 @@
       <button id="midiState" type="button" class="wide">Connect keyboard</button>
       <label id="soundRow" hidden title="Where the song's piano notes play">Song sound <select id="soundOut"><option value="ipad">iPad</option><option value="keyboard">Keyboard</option><option value="both">Both</option></select></label>
       <label id="soundPortRow" hidden>Send to <select id="soundPort"></select></label>
+      <label title="Your keyboard's sustain pedal on the iPad's piano sound: keys you let go keep ringing while it's down, like a real piano. Turn off if the sound gets blurry or muddy"><input id="pedalOn" type="checkbox" checked> Sustain pedal rings notes on</label>
       <label id="freePlayRow" hidden title="The app plays your keyboard's piano sound itself, so it keeps sounding when you switch to another app (a chord sheet, a song) or lock the screen, through the speaker or AirPods"><input id="freePlay" type="checkbox"> Free play: keep sounding in the background</label>
       <label title="For an acoustic piano (no MIDI): Keys listens through the microphone and counts the keys it hears, for Wait for me and your score. Single notes work best; big chords and very fast runs can be missed. Put the iPad on the music stand"><input id="micOn" type="checkbox"> Listen with mic (acoustic piano)</label>
       <div id="micBox"><div id="micMeter"><i id="micLevel"></i></div><small id="micState"></small></div>

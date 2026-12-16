@@ -33,3 +33,17 @@ test('sustain pedal holds released keys until it comes up', () => {
   midi.handle([0x80, 76, 0]);
   assert.deepEqual(log.splice(0), [['up', E]]);
 });
+
+test('with the pedal switched off, keys stop when let go', () => {
+  const piano = new Piano();
+  const midi = new MidiInput({ onDown: (p, v) => piano.down(p, v, true), onUp: (p) => piano.up(p), onPedal: (d) => piano.pedal(d) });
+  log.splice(0);
+  midi.handle([0xb0, 64, 127]);
+  midi.handle([0x90, 69, 100]); midi.handle([0x80, 69, 0]);
+  assert.deepEqual(log.splice(0), [['down', 440]], 'pedal down: held');
+  piano.usePedal = false;
+  assert.deepEqual(log.splice(0), [['up', 440]], 'switching off lets go of what the pedal held');
+  midi.handle([0xb0, 64, 127]);
+  midi.handle([0x90, 69, 100]); midi.handle([0x80, 69, 0]);
+  assert.deepEqual(log.splice(0), [['down', 440], ['up', 440]], 'pedal ignored');
+});
