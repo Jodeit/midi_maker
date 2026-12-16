@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- iCloud Drive container: songs, edits and progress on every iPad and iPhone with the same Apple ID (CloudSync.swift).
+	     Swift Playgrounds' app format can't list entitlements, so builds pass this file on the command line:
+	     xcodebuild ... CODE_SIGN_ENTITLEMENTS=$PWD/Keys.entitlements -allowProvisioningUpdates -->
+	<key>com.apple.developer.icloud-container-identifiers</key>
+	<array>
+		<string>iCloud.io.github.jodeit.midimaker.practice</string>
+	</array>
+	<key>com.apple.developer.icloud-services</key>
+	<array>
+		<string>CloudDocuments</string>
+	</array>
+	<key>com.apple.developer.ubiquity-container-identifiers</key>
+	<array>
+		<string>iCloud.io.github.jodeit.midimaker.practice</string>
+	</array>
+	<!-- making songs on the device (Demucs + Transkun) peaks around 2.5 GB: iPhones need the higher memory limit -->
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+</dict>
+</plist>

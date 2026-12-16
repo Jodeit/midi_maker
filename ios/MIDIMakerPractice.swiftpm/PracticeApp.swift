@@ -39,6 +39,7 @@ struct ContentView: View {
     @State private var pageHasUI = true
     @State private var loadError: String?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.verticalSizeClass) private var vSize
     @ObservedObject private var center = JobCenter.shared
 
     var body: some View {
@@ -79,16 +80,18 @@ struct ContentView: View {
             // songs being made: a small pill under the player's toolbar, then "ready" with Play
             .overlay(alignment: .top) {
                 JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
-                    .padding(.top, 62)
+                    .padding(.top, vSize == .compact ? 100 : 62) // under the slimmer header of a phone on its side
             }
             .onAppear {
                 Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
+                CloudSync.shared.start() // songs, edits and progress on all your iPads and iPhones
                 // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet
                 if ProcessInfo.processInfo.arguments.contains("-KEYS_SHOW_SONGS") { showMake = true }
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { center.sceneChanged(onScreen: true) }
+                if phase == .active { center.sceneChanged(onScreen: true); CloudSync.shared.kick() }
                 else if phase == .background { center.sceneChanged(onScreen: false) }
+                if phase != .active { CloudSync.shared.flush() } // what you just practised, before iOS suspends the app
             }
             .onChange(of: center.openRequest) { _, req in
                 guard let req else { return }
@@ -228,7 +231,7 @@ struct SettingsView: View {
                         Button("Reset player address") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
                         Button("Test on-device stem split", action: onSpike)
                         Toggle("Use my Mac to make songs", isOn: $useMac)
-                        Text("Off: everything is made on this iPad. On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running).")
+                        Text("Off: everything is made on this \(thisDevice). On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running).")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }

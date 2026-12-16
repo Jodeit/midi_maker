@@ -131,7 +131,7 @@ struct UseTabSheet: View {
                 Section {
                     if !backend.isEmpty {
                         Picker("Make it on", selection: $tabWhere) {
-                            Text("This iPad").tag("ipad")
+                            Text("This \(thisDevice)").tag("ipad")
                             Text("My Mac").tag("mac")
                         }
                         .pickerStyle(.segmented)
@@ -139,7 +139,7 @@ struct UseTabSheet: View {
                     if onMac { Toggle("Skip the video's intro", isOn: $trimIntro) }
                     if added {
                         Label(onMac ? "Added. Your Mac is making it. Taking you to Songs, where you can watch it get made."
-                                    : "Added. This iPad is making it (keep the app open). Taking you to Songs, where you can watch it get made.",
+                                    : "Added. This \(thisDevice) is making it (keep the app open). Taking you to Songs, where you can watch it get made.",
                               systemImage: "checkmark.circle.fill")
                             .foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
                     } else {
@@ -149,7 +149,7 @@ struct UseTabSheet: View {
                 } footer: {
                     Text(onMac
                          ? "Your Mac downloads the video, makes the two-hand MIDI, splits the song into vocals, drums, bass, guitar, piano and the rest for the mixer, and finds the beats. The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills. Skip the video's intro cuts talking or sound effects before the music starts; turn it off if a song's quiet opening gets cut."
-                         : "This iPad gets the video's audio, makes the two-hand MIDI and the vocals and band tracks, all on its own (a few minutes; it pauses if you leave the app). The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
+                         : "This \(thisDevice) gets the video's audio, makes the two-hand MIDI and the vocals and band tracks, all on its own (a few minutes; it pauses if you leave the app). The song is saved in Songs with this tab, and opens with the chords lined up. Then use Part to add the fills.")
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 Section("Or") {

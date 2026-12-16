@@ -79,6 +79,21 @@ enum SongLibrary {
         }
         d.set(["week": weekSecs, "streak": Double(streak), "at": Date().timeIntervalSince1970], forKey: "practiceWeek")
     }
+    /// Practice time from every device (CloudSync merges the player's logs): per song, and this week's total and streak,
+    /// counted the way the player does (docs/player/practice.js summary).
+    static func applyPracticeLog(songs: [String: Double], days: [String: Double]) {
+        let d = UserDefaults.standard
+        var all = (d.dictionary(forKey: practiceKey) as? [String: Double]) ?? [:]
+        for (t, secs) in songs { all[t] = max(all[t] ?? 0, secs) }
+        d.set(all, forKey: practiceKey)
+        let f = DateFormatter()
+        f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let back = { (n: Int) in f.string(from: Calendar.current.date(byAdding: .day, value: -n, to: Date())!) }
+        let week = (0..<7).reduce(0.0) { $0 + (days[back($1)] ?? 0) }
+        var streak = 0, i = (days[back(0)] ?? 0) >= 60 ? 0 : 1
+        while (days[back(i)] ?? 0) >= 60 { streak += 1; i += 1 }
+        d.set(["week": week, "streak": Double(streak), "at": Date().timeIntervalSince1970], forKey: "practiceWeek")
+    }
     private static func movePractice(from old: String, to new: String?) {
         var all = (UserDefaults.standard.dictionary(forKey: practiceKey) as? [String: Double]) ?? [:]
         guard let secs = all.removeValue(forKey: old) else { return }
@@ -125,6 +140,7 @@ enum SongLibrary {
         try? fm.removeItem(at: song.tabURL)
         movePlayed(from: song.title, to: nil)
         movePractice(from: song.title, to: nil)
+        CloudSync.shared.songRemoved(song.title) // and on your other devices
     }
 
     /// Moves a song and everything saved with it to a new name. False if that name is taken.
@@ -138,6 +154,7 @@ enum SongLibrary {
         if fm.fileExists(atPath: song.tabURL.path) { try? fm.moveItem(at: song.tabURL, to: new.tabURL) }
         movePlayed(from: song.title, to: new.title)
         movePractice(from: song.title, to: new.title)
+        CloudSync.shared.songRemoved(song.title) // the old name, on your other devices (the new one syncs as a new song)
         return true
     }
 
