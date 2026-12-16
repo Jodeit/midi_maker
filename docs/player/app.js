@@ -27,7 +27,7 @@ import * as practice from './practice.js';
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.15-32';
+export const PLAYER_VERSION = '2026.12.16-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1719,9 +1719,23 @@ if (window.__nativeMIDI) {
   const appState = (st) => {
     if ('useMac' in st) $('useMac').checked = !!st.useMac;
     if ('playerURL' in st) $('playerURL').value = st.playerURL;
+    // iCloud: only in app builds that have it (nil = not offered)
+    if ('icloud' in st) {
+      $('icloudRow').hidden = false;
+      $('icloud').checked = !!st.icloud;
+      $('icloudState').hidden = !st.icloudState;
+      $('icloudState').textContent = st.icloudState || '';
+    }
   };
   window.__appState = appState;
   if (window.__appSettings) appState(window.__appSettings);
+  $('icloud').onchange = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'icloud', on: $('icloud').checked });
+  // on an iPhone, the words say iPhone (the page was written for the iPad)
+  if (window.__appDevice && window.__appDevice !== 'iPad') {
+    const dev = window.__appDevice, w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n; (n = w.nextNode());) if (n.nodeValue.includes('iPad')) n.nodeValue = n.nodeValue.replaceAll('iPad', dev);
+    for (const el of document.querySelectorAll('[title*="iPad"]')) el.title = el.title.replaceAll('iPad', dev);
+  }
   $('useMac').onchange = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'useMac', on: $('useMac').checked });
   $('reloadBtn').onclick = () => tell('reload');
   $('playerURLUse').onclick = () => window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'playerURL', url: $('playerURL').value.trim() });

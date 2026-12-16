@@ -42,7 +42,7 @@ let package = Package(
         .executableTarget(
             name: "AppModule",
             path: ".",
-            exclude: ["BackgroundTasks.plist"],
+            exclude: ["BackgroundTasks.plist", "Keys.entitlements"],
             // Core ML models for the on-device stem split test (not in git: see Models/README.md).
             resources: [.copy("Models")]
         )

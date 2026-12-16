@@ -183,6 +183,7 @@
  #opts label.slide{flex-wrap:wrap;padding:6px 0;gap:4px 10px}
  #opts label.slide>span{flex:1 0 100%;display:flex;justify-content:space-between}
  #opts label.slide input{flex:1}
+ #icloudState{color:var(--dim);font-size:12px;margin:-2px 0 6px}
  #opts label.col{flex-direction:column;align-items:stretch;padding:8px 0;gap:6px}
  #opts input[type=url]{font:inherit;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text);-webkit-user-select:text;user-select:text}
  #opts .pair{display:flex;gap:6px;min-width:0}
@@ -249,7 +250,35 @@
  #chordInfo{color:var(--dim);margin-right:auto;align-self:center}
  /* narrow (iPad portrait, phones): the title gets its own line */
  @media (max-width:1000px){h1{flex:1 1 calc(100% - 230px)}.tools{order:-1}h1{order:-2}#songsBtn{order:-3}}
- @media (max-width:640px){.chip>small{display:none}.chip.menu{align-items:center;padding-bottom:0}.chip select{padding-top:0}.step #speedOut{padding-top:0}.step #speedOut small{display:none}}
+ @media (max-width:640px){.ctl{flex-wrap:wrap;max-width:100%}.chip>small{display:none}.chip.menu{align-items:center;padding-bottom:0}.chip select{padding-top:0}.step #speedOut{padding-top:0}.step #speedOut small{display:none}}
+ /* phones turned sideways (and other short screens): one slim row of controls, so the notes and keys get the room */
+ @media (max-height:500px){
+  header{gap:4px;padding:4px 10px 5px;padding-top:max(4px,env(safe-area-inset-top))}
+  header .bar{flex-wrap:nowrap;gap:5px}
+  h1,.tools,#songsBtn{order:0}
+  h1{flex:0 1 auto;min-width:3em;max-width:24vw;font-size:15px}
+  header .bar button,header .chip{height:36px;border-radius:10px}
+  header button.icon{width:36px}
+  #play{width:40px;height:40px;font-size:16px;box-shadow:none}
+  #loop,.withtxt{padding:0 8px}
+  #loopTxt,#mixTxt{display:none}
+  .ctl{flex:1 1 auto;min-width:0;gap:5px}
+  .chip>small{display:none}
+  .chip.menu{align-items:center;padding:0 24px 0 10px;min-width:0;flex:0 1 auto;font-size:13px}
+  .chip.menu>span{max-width:10em;min-width:0}
+  #youBtn,#verBtn{min-width:0}
+  #verBtn{flex:none}
+  #restart{display:none}
+  .step{flex:none}
+  .step button{width:30px}
+  .step #speedOut{padding-top:0;width:46px;font-size:13px}
+  .step #speedOut small{display:none}
+  .row2,#seek,#seekBox{height:24px}
+  #loopBand{top:9px}
+  #loopA,#loopB{height:24px}
+  #aboutBtn{padding:2px 8px;font-size:12px}
+  .seg{padding:1px 4px;font-size:11px}
+ }
  /* in the iPad app: the title opens Songs; the gear (top right) opens practice settings, with App settings at the bottom */
  body.app h1{cursor:pointer}
  #songsBtn{margin-right:-4px}
@@ -498,6 +527,8 @@
     </section>
     <section id="appSec" hidden>
       <h3>App</h3>
+      <label id="icloudRow" hidden title="Your songs, edits, practice time and progress on every iPad and iPhone signed in to your Apple ID"><input id="icloud" type="checkbox"> Sync with iCloud</label>
+      <div id="icloudState" class="note" hidden></div>
       <label title="Off: everything is made on this iPad. On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running)"><input id="useMac" type="checkbox"> Use my Mac to make songs</label>
       <button id="reloadBtn" type="button" class="wide" title="Load the player again (after an update)">Reload the player</button>
       <details id="advanced"><summary>Advanced</summary>

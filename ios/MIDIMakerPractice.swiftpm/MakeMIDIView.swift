@@ -207,7 +207,7 @@ struct MakeMIDIView: View {
                             .disabled(song == nil)
                         if let added { Label(added, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
                     } footer: {
-                        Text("Everything runs on this iPad, about half as long as the song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
+                        Text("Everything runs on this \(thisDevice), about half as long as the song. You can keep using the app meanwhile. If you leave the app it pauses, and carries on when you come back.")
                     }
                 } else if source == "ipad" {
                     Section {
@@ -239,7 +239,7 @@ struct MakeMIDIView: View {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
                         }
                     } footer: {
-                        Text("The song is downloaded and made on this iPad, a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here. A Spotify song link works too: Spotify doesn't share its audio, so the same song is looked up on YouTube for you to pick.")
+                        Text("The song is downloaded and made on this \(thisDevice), a few minutes for a 4 minute song (it pauses if you leave the app). Paste a link from the YouTube app's Share > Copy link, or search here. A Spotify song link works too: Spotify doesn't share its audio, so the same song is looked up on YouTube for you to pick.")
                     }
                     Section {
                         DisclosureGroup("Backup way, if YouTube stops working: a-Shell") {
@@ -296,7 +296,7 @@ struct MakeMIDIView: View {
                             }
                         }
                     } footer: {
-                        Text("Type a song name and pick it from the list, or paste a link. Your Mac does the work: it needs to be on, and on the same Wi-Fi (or Tailscale) as this iPad.")
+                        Text("Type a song name and pick it from the list, or paste a link. Your Mac does the work: it needs to be on, and on the same Wi-Fi (or Tailscale) as this \(thisDevice).")
                     }
                     .onChange(of: link) { typed() }
                     if searchingNow || !results.isEmpty || searchError != nil {
@@ -338,7 +338,7 @@ struct MakeMIDIView: View {
                         }
                     } header: { Text("Your Mac") } footer: {
                         if macStatus == false {
-                            Text("Check that your Mac is on and awake, and on the same Wi-Fi as this iPad (or that Tailscale is on on both).")
+                            Text("Check that your Mac is on and awake, and on the same Wi-Fi as this \(thisDevice) (or that Tailscale is on on both).")
                         } else if backend.isEmpty {
                             Text("One time only: on your Mac run ./mac-service.sh install, copy the link it prints, then tap Paste setup link.")
                         }
@@ -350,7 +350,7 @@ struct MakeMIDIView: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 if !report.isEmpty {
                     Section {
-                        DisclosureGroup("Timings of the last song made on this iPad") {
+                        DisclosureGroup("Timings of the last song made on this \(thisDevice)") {
                             Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
                             Button("Copy details") { UIPasteboard.general.string = report }
                         }
@@ -363,7 +363,9 @@ struct MakeMIDIView: View {
                 library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
             }
             // a song that just got made shows up in the list
-            .onChange(of: center.justFinished?.id) { library = SongLibrary.all() }
+            .onChange(of: center.justFinished?.id) { library = SongLibrary.all(); CloudSync.shared.kick() }
+            // songs that arrived from (or were deleted on) another iPad or iPhone
+            .onReceive(NotificationCenter.default.publisher(for: CloudSync.changed)) { _ in library = SongLibrary.all() }
             .navigationDestination(isPresented: $showTabs) {
                 UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong)
             }
@@ -599,7 +601,7 @@ enum MacBackend {
         return r
     }
     private static func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
-    private static let unreachable = Failure(errorDescription: "Mac not reachable. Check that it's on and awake, and on the same Wi-Fi as this iPad.")
+    private static let unreachable = Failure(errorDescription: "Mac not reachable. Check that it's on and awake, and on the same Wi-Fi as this \(thisDevice).")
 
     /// Hands the link to the Mac; returns its job id. The Mac works on it whatever the iPad does next.
     /// trim: let the Mac cut a music video's lead-in (talking, sound effects) before the music starts.

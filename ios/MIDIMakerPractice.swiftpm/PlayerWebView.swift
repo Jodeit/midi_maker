@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.15-11"
+let appBuild = "2026.12.16-1"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -55,7 +55,7 @@ struct PlayerWebView: UIViewRepresentable {
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appDevice = '\(thisDevice)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -72,6 +72,7 @@ struct PlayerWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator // lets the player hear an acoustic piano through the mic without asking every time
         context.coordinator.webView = webView
+        context.coordinator.connectSync()
         context.coordinator.loaded = (url, reloadToken)
         Self.load(webView, url)
         return webView
@@ -146,6 +147,35 @@ struct PlayerWebView: UIViewRepresentable {
         var current: Song?
         var splitting: Song?
 
+        /// iCloud sync reads and writes the page's localStorage (settings, edits, progress) through this web view.
+        func connectSync() {
+            let sync = CloudSync.shared
+            sync.readPage = { [weak self] done in
+                // only the real player's storage (a player address pointing at the Mac has its own, mostly empty, storage)
+                guard let wv = self?.webView, self?.pageHasUI == true, wv.url?.host == URL(string: defaultPlayerURL)?.host else { return done(nil) }
+                wv.callAsyncJavaScript("return JSON.stringify(Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])))",
+                                       arguments: [:], in: nil, in: .page) { result in
+                    guard case .success(let v) = result, let str = v as? String, let data = str.data(using: .utf8),
+                          let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return done(nil) }
+                    done(dict)
+                }
+            }
+            sync.writePage = { [weak self] set, done in
+                guard let wv = self?.webView, wv.url?.host == URL(string: defaultPlayerURL)?.host else { return done(false) }
+                let args: [String: Any] = ["set": set.mapValues { $0 as Any? ?? NSNull() }]
+                wv.callAsyncJavaScript("for (const [k, v] of Object.entries(set)) { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } return true",
+                                       arguments: args, in: nil, in: .page) { result in
+                    if case .success = result { done(true) } else { done(false) }
+                }
+            }
+            sync.reloadPage = { [weak self] in
+                guard let self, let wv = self.webView, let url = self.loaded?.0 else { return }
+                PlayerWebView.load(wv, url)
+            }
+            sync.songOpen = { [weak self] in self?.current != nil }
+            sync.onStatus = { [weak self] in self?.sendAppState() }
+        }
+
         nonisolated static func backingTracks(_ song: Song) -> [String: String] {
             var tracks: [String: String] = [:]
             for (name, url) in song.backing { tracks[name] = (try? Data(contentsOf: url))?.base64EncodedString() }
@@ -171,7 +201,7 @@ struct PlayerWebView: UIViewRepresentable {
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.splitting = nil
-                        guard parts else { report("window.__splitDone && window.__splitDone(\(titleJS)[0], 'This song is too long to split on the iPad.')"); return }
+                        guard parts else { report("window.__splitDone && window.__splitDone(\(titleJS)[0], 'This song is too long to split on the \(thisDevice).')"); return }
                         guard self.current?.id == song.id else { return }
                         self.webView?.callAsyncJavaScript("if (window.__player.setBacking) await window.__player.setBacking(tracks); window.__splitDone && window.__splitDone(title, '')",
                                                           arguments: ["tracks": Self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
@@ -189,6 +219,7 @@ struct PlayerWebView: UIViewRepresentable {
         /// tracks existed have no setBacking and just get the MIDI.
         func open(_ song: Song) {
             current = song
+            CloudSync.shared.kick()
             SongLibrary.markPlayed(song)
             // reading and encoding the recordings (tens of MB for a song split into parts) happens off the main
             // thread, so the Songs sheet closes and the app stays responsive meanwhile
@@ -281,7 +312,8 @@ struct PlayerWebView: UIViewRepresentable {
         /// The App section of the player's settings drawer shows these.
         func sendAppState() {
             let d = UserDefaults.standard
-            let st: [String: Any] = ["useMac": d.bool(forKey: MacLink.key), "playerURL": d.string(forKey: "playerURL") ?? defaultPlayerURL]
+            let st: [String: Any] = ["useMac": d.bool(forKey: MacLink.key), "playerURL": d.string(forKey: "playerURL") ?? defaultPlayerURL,
+                                     "icloud": CloudSync.enabled, "icloudState": CloudSync.shared.status]
             guard let data = try? JSONSerialization.data(withJSONObject: st), let json = String(data: data, encoding: .utf8) else { return }
             webView?.evaluateJavaScript("window.__appState && window.__appState(\(json))")
         }
@@ -312,6 +344,7 @@ struct PlayerWebView: UIViewRepresentable {
                 let d = UserDefaults.standard
                 switch m["set"] as? String {
                 case "useMac": d.set((m["on"] as? Bool) ?? false, forKey: MacLink.key)
+                case "icloud": CloudSync.shared.setEnabled((m["on"] as? Bool) ?? true)
                 case "playerURL":
                     let u = (m["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
                     d.set(u.isEmpty || URL(string: u)?.scheme == nil ? defaultPlayerURL : u, forKey: "playerURL")
@@ -340,7 +373,7 @@ struct PlayerWebView: UIViewRepresentable {
             case "songs": onMakeMIDI()      // tap on the song title
             case "settings": onSettings()   // older player pages: their App settings… button
             case "reload", "spike": onAppAction(message.body as! String)
-            case "appUI": pageHasUI = true; onPageUI(true)
+            case "appUI": pageHasUI = true; onPageUI(true); CloudSync.shared.kick()
             default: break
             }
         }
