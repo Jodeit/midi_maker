@@ -29,7 +29,7 @@ import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measure
 
 const $ = (id) => document.getElementById(id);
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-4';
+export const PLAYER_VERSION = '2026.12.16-5';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1711,19 +1711,24 @@ function keyDown(p, vel, fromKeyboard = false, ago = 0) {
   if (drill && engine.score.drill) drill.score.press(r);
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
 }
-function keyUp(p) { piano.up(p); pressed.delete(p); }
+// fromMic: the mic only guesses when a key came up (the sound fades), so that doesn't take back a chord key
+function keyUp(p, fromMic = false) {
+  piano.up(p); pressed.delete(p);
+  if (!fromMic && engine?.release(p)) chordHint = performance.now();
+}
+let chordHint = 0; // when Wait for me last took back a key let go before its whole chord was down
 
 // ---------- Listen with mic: an acoustic piano heard through the iPad's microphone ----------
 // The notes it hears count like a MIDI keyboard's: Wait for me, scoring, the reading drill.
 const micHeld = new Set();
 const mic = new Mic({
   onDown: (p, vel, info) => {
-    if (micHeld.has(p)) { micHeld.delete(p); keyUp(p); }
+    if (micHeld.has(p)) { micHeld.delete(p); keyUp(p, true); }
     micHeld.add(p);
     keyDown(p, vel, 'mic', info.ago);
     micSeen(p);
   },
-  onUp: (p) => { if (micHeld.delete(p)) keyUp(p); },
+  onUp: (p) => { if (micHeld.delete(p)) keyUp(p, true); },
   // the keys the song wants from you now: the chord it waits for or is about to reach (these are easier to hear)
   expected: () => {
     if (!engine || !(engine.hands.R === 'you' || engine.hands.L === 'you')) return null;
@@ -2434,6 +2439,8 @@ function frame(now) {
     setText('loopTxt', engine.loop ? 'Loop on' : engine._a != null ? 'Set end' : 'Loop');
     const hideWait = !(engine.waiting && engine.playing);
     if ($('waitNote').hidden !== hideWait) $('waitNote').hidden = hideWait;
+    if (!hideWait) setText('waitNote', engine.partChord ? 'Now the rest of the chord…'
+      : performance.now() - chordHint < 3000 ? 'Hold all the chord’s notes down together' : 'Waiting for you…');
     showLyrics(engine.score, engine.time);
     learnFrame();
   }

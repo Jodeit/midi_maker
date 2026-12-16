@@ -86,6 +86,30 @@ const e10 = new Engine(rep, { play() {} });
 e10.countIn = false; e10.seek(0); e10.playing = true;
 for (let i = 0; i < 60; i++) e10.tick(0.016);
 assert.equal(e10.waitAt, 0); assert.equal(e10.press(60), 'hit'); assert.equal(rep.notes[0].hit, true);
+// wait mode wants whole chords: keys of a chord count only when all are down together
+const ch = buildScore([{ name: 'Right', notes: [{ t: 0, d: .5, p: 60, v: 1 }, { t: 0.02, d: .5, p: 64, v: 1 }, { t: 0.04, d: .5, p: 67, v: 1 }, { t: 1, d: .5, p: 72, v: 1 }] }]);
+const e11 = new Engine(ch, { play() {} });
+e11.countIn = false; e11.seek(0); e11.playing = true;
+for (let i = 0; i < 40; i++) e11.tick(0.016);
+assert.equal(e11.waitAt, 0);
+assert.equal(e11.press(60), 'hit'); assert.equal(e11.press(64), 'hit');
+assert.equal(e11.partChord, true, 'part of the chord is down');
+e11.release(60); // let go of C before G is down: it doesn't count any more
+assert.equal(ch.notes[0].hit, false); assert.equal(e11.release(72), false);
+assert.equal(e11.press(67), 'hit');
+for (let i = 0; i < 30; i++) e11.tick(0.016);
+assert.equal(e11.waiting, true, 'still waiting: C was let go'); assert.ok(e11.time < 0.3);
+assert.equal(e11.press(60), 'hit'); // now all three are down
+assert.equal(e11.partChord, false);
+e11.release(60); e11.release(64); e11.release(67); // letting go of a whole chord keeps it
+assert.ok(ch.notes.slice(0, 3).every((n) => n.hit));
+for (let i = 0; i < 30; i++) e11.tick(0.016);
+assert.ok(e11.time > 0.4, 'moved on: ' + e11.time);
+// a single note counts at once; play along ignores releases
+assert.equal(e11.press(72), 'hit'); e11.release(72); assert.equal(ch.notes[3].hit, true);
+const e12 = new Engine(ch, { play() {} });
+e12.wait = false; e12.countIn = false; e12.seek(0); e12.playing = true; e12.tick(0.016);
+e12.press(60); e12.release(60); assert.equal(ch.notes[0].hit, true);
 // play along: streaks, misses end them, onEnd reports the run
 const e7 = new Engine(sc, { play() {} });
 let end = null; e7.onEnd = (p) => { end = p; };
