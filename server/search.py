@@ -1,20 +1,23 @@
 """YouTube search for the app's Songs screen: type-ahead suggestions and results ranked toward the song's
 own music video. Runs on the Mac (YouTube is reachable there); no API key."""
-import json, math, re, subprocess, sys, time, urllib.parse, urllib.request
+import json, math, re, subprocess, sys, threading, time, urllib.parse, urllib.request
 from pathlib import Path
 
 _CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
 
 
 def _cached(key, ttl, fn):
-    hit = _CACHE.get(key)
-    if hit and time.time() - hit[0] < ttl:
-        return hit[1]
+    with _CACHE_LOCK:
+        hit = _CACHE.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
     val = fn()
-    _CACHE[key] = (time.time(), val)
-    if len(_CACHE) > 500:
-        for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:100]:
-            _CACHE.pop(k, None)
+    with _CACHE_LOCK:
+        _CACHE[key] = (time.time(), val)
+        if len(_CACHE) > 500:
+            for k in sorted(_CACHE, key=lambda k: _CACHE[k][0])[:100]:
+                _CACHE.pop(k, None)
     return val
 
 
@@ -130,7 +133,7 @@ def name_for(url: str) -> str:
     def fetch():
         ytdlp = Path(sys.executable).parent / "yt-dlp"
         cmd = [str(ytdlp) if ytdlp.exists() else "yt-dlp", "--no-playlist", "--skip-download", "--no-warnings",
-               "--print", "%(.{title,track,artist,creator,channel,uploader})j", url]
+               "--print", "%(.{title,track,artist,creator,channel,uploader})j", "--", url]
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
         if out.returncode != 0:
             raise RuntimeError((out.stderr or "yt-dlp failed").strip().splitlines()[-1][:300])

@@ -46,4 +46,17 @@ lines = c.get(f"/api/jobs/{ids[2]}/wait?every=0.05", headers=H).data.decode().sp
 assert lines[0] == " " and '"done"' in lines[-1] and "Fake - Song" in lines[-1], lines[-1]
 assert c.get(f"/api/jobs/{ids[1]}", headers=H).json["error"] == "Cancelled"
 assert '"error"' in c.get("/api/jobs/eeeeeeeeee/wait", headers=H).data.decode()
+# font assets are served for self-hosted player (same-Wi-Fi / Docker)
+r = c.get("/player/fonts/bravura-keys.woff2")
+assert r.status_code == 200 and r.mimetype == "font/woff2", (r.status_code, r.mimetype)
+assert c.get("/player/fonts/../app.js").status_code == 404
+# check_url requires http(s) scheme
+assert app.check_url("https://youtu.be/abc")
+assert not app.check_url("file://youtube.com/etc/passwd")
+assert not app.check_url("javascript://youtube.com/%0aalert(1)")
+# /wait validates params (bad float -> 400; every=0 is clamped safely)
+assert c.get(f"/api/jobs/{ids[2]}/wait?every=notanumber", headers=H).status_code == 400
+assert c.get(f"/api/jobs/{ids[2]}/wait?every=0&max=0.05", headers=H).status_code == 200
+# auth rejects wrong key
+assert c.get("/api/ping", headers={"X-Key": "wrong"}).status_code == 401
 print("queue, cancel and wait ok")

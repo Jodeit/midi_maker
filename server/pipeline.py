@@ -4,7 +4,7 @@ yt-dlp -> Demucs (parts for the mixer) -> AMT-APC level1 piano cover of the whol
 arrange="transcribe" (per job, or MIDI_ARRANGE=transcribe for the server) transcribes the band without vocals and
 drums with Transkun V2 Aug instead, as songs were made before; AMT-APC failing falls back to that too.
 """
-import json, os, subprocess, sys, shutil
+import json, os, subprocess, sys, shutil, time
 from pathlib import Path
 
 import numpy as np
@@ -14,24 +14,48 @@ import soundfile as sf
 import apc, models
 from hands import split_hands
 
+
+class Cancelled(Exception):
+    pass
+
+
 KEEP_STEMS = ["piano", "other", "guitar", "bass"]  # everything but vocals/drums
 # Backing tracks the practice player can play along with the notes (see docs/player/backing.js)
 BACKING = {"vocals": ["vocals"], "band": ["drums", "bass", "other", "vocals", "guitar"]}
 # ...and each separated part on its own, for the player's mixer (vocals is already above)
 PARTS = ["drums", "bass", "guitar", "piano", "other"]
+SUBPROCESS_TIMEOUT = int(os.environ.get("MIDI_MAKER_STEP_TIMEOUT", 1800))
 
 
-def run(cmd, log):
+def run(cmd, log, cancelled=None, timeout=SUBPROCESS_TIMEOUT):
     log(" ".join(map(str, cmd)))
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + timeout if timeout else None
+    while True:
+        if cancelled and cancelled():
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+            raise Cancelled()
+        try:
+            out, err = p.communicate(timeout=0.5)
+            break
+        except subprocess.TimeoutExpired:
+            if deadline and time.monotonic() > deadline:
+                p.kill()
+                p.communicate()
+                raise RuntimeError(f"Command timed out after {timeout}s: {cmd[0]}")
     if p.returncode:
-        raise RuntimeError((p.stderr or p.stdout)[-600:])
+        raise RuntimeError((err or out)[-600:])
 
 
 ARRANGE = ("cover", "transcribe")
 
 
-def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arrange=None, trim=True, info=None) -> Path:
+def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arrange=None, trim=True, info=None, cancelled=None) -> Path:
     """arrange: "cover" (AMT-APC piano cover, the default) or "transcribe" (Transkun).
     trim: cut a music video's lead-in (talking, sound effects, silence) before the music starts.
     info, if given, gets "trimmed": the seconds cut from the start of the video."""
@@ -47,11 +71,16 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
            # title/artist, so the app can name the song "Song - Artist" instead of the video id
            "--print-to-file", "%(.{title,track,artist,creator,channel,uploader})j", str(workdir / "meta.json")]
     cookies = os.environ.get("YTDLP_COOKIES")  # optional: Netscape cookies.txt contents (hosted setups)
+    cf = None
     if cookies:
         cf = workdir / "cookies.txt"
         cf.write_text(cookies)
         cmd += ["--cookies", str(cf)]
-    run(cmd + [url], log)
+    try:
+        run(cmd + ["--", url], log, cancelled=cancelled)
+    finally:
+        if cf:
+            cf.unlink(missing_ok=True)
     wav = workdir / "audio.wav"
     try:
         from search import song_name
@@ -60,7 +89,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
         log(f"no song name: {e}")
 
     progress("Splitting the song into parts")
-    run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log)
+    run([sys.executable, "-m", "demucs", "-n", "htdemucs_6s", "-o", str(workdir / "stems"), str(wav)], log, cancelled=cancelled)
     stems = workdir / "stems" / "htdemucs_6s" / "audio"
     info["trimmed"] = 0.0
     if trim:
@@ -90,7 +119,9 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
     if engine == "cover":
         progress("Arranging for piano")
         try:
-            apc.cover(wav, raw, os.environ.get("APC_STYLE", "level1"), device(), log)
+            apc.cover(wav, raw, os.environ.get("APC_STYLE", "level1"), device(), log, cancelled=cancelled)
+        except Cancelled:
+            raise
         except Exception as e:  # keep making songs if AMT-APC can't be fetched or run
             log(f"AMT-APC failed, transcribing with Transkun instead: {e}")
             engine = "transcribe"
@@ -98,7 +129,7 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
         progress("Transcribing piano")
         weight, conf = models.ensure(log)
         run([str(bindir / "transkun"), str(novocals), str(raw), "--weight", str(weight),
-             "--conf", str(conf), "--device", device()], log)
+             "--conf", str(conf), "--device", device()], log, cancelled=cancelled)
 
     progress("Splitting hands")
     src = pretty_midi.PrettyMIDI(str(raw))
@@ -284,10 +315,15 @@ def save_backing(stems: Path, original: Path, workdir: Path, log=print):
 
 
 def device() -> str:
+    forced = (os.environ.get("MIDI_MAKER_DEVICE") or "").strip().lower()
+    if forced in ("cpu", "cuda", "mps"):
+        return forced
     try:
         import torch
         if torch.cuda.is_available():
             return "cuda"
+        if os.environ.get("MIDI_MAKER_MPS") == "1" and getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+            return "mps"
     except Exception:
         pass
     return "cpu"
