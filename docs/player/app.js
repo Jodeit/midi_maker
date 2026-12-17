@@ -44,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-2';
+export const PLAYER_VERSION = '2026.12.17-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -2823,11 +2823,15 @@ function updateKeyLayout() {
   if (keyZoom === 'focus') {
     const r = focusRange(sc, engine.hands, engine.loop);
     lay = layout(r.lo, r.hi, W, { mode: 'focus', pan: keyPan });
-    keyH = Math.max(84, Math.min(bothView ? 132 : 185, lay.ww * 4.2, H * (bothView ? 0.25 : 0.34)));
+    const frac = bothView ? 0.34 : sheetView ? 0.40 : 0.46;
+    const cap = bothView ? 270 : sheetView ? 330 : 380;
+    keyH = Math.round(Math.max(bothView ? 110 : 140, Math.min(cap, lay.ww * (bothView ? 2.8 : 3.8), H * frac)));
   } else if (keyZoom === 'real') {
     const r = realFollow ? focusRange(sc, engine.hands, engine.loop) : { lo: realAnchor, hi: realAnchor };
     lay = layout(r.lo, r.hi, W, { mode: 'real', keyWidthPx: realKeyPx, anchorPitch: realAnchor, follow: realFollow, pan: keyPan });
-    keyH = Math.max(88, Math.min(bothView ? 132 : 190, lay.ww * 2.2, H * (bothView ? 0.25 : 0.34)));
+    const frac = bothView ? 0.32 : sheetView ? 0.38 : 0.42;
+    const cap = bothView ? 250 : sheetView ? 310 : 360;
+    keyH = Math.round(Math.max(bothView ? 110 : 140, Math.min(cap, lay.ww * (bothView ? 2.4 : 3.0), H * frac)));
   } else {
     lay = layout(sc.lo, sc.hi, W);
     keyH = Math.max(70, Math.min(150, lay ? lay.ww * 5 : 100, H * 0.24));
