@@ -149,11 +149,22 @@ enum SongLibrary {
         let fm = FileManager.default
         let new = Song(midiURL: url(for: name + ".mid"))
         guard new.midiURL != song.midiURL, !fm.fileExists(atPath: new.midiURL.path) else { return false }
+        let now = Date()
         do { try fm.moveItem(at: song.midiURL, to: new.midiURL) } catch { return false }
-        for t in Song.tracks where fm.fileExists(atPath: song.backingURL(t).path) { try? fm.moveItem(at: song.backingURL(t), to: new.backingURL(t)) }
-        if fm.fileExists(atPath: song.tabURL.path) { try? fm.moveItem(at: song.tabURL, to: new.tabURL) }
+        try? fm.setAttributes([.modificationDate: now], ofItemAtPath: new.midiURL.path)
+        for t in Song.tracks where fm.fileExists(atPath: song.backingURL(t).path) {
+            if (try? fm.moveItem(at: song.backingURL(t), to: new.backingURL(t))) != nil {
+                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: new.backingURL(t).path)
+            }
+        }
+        if fm.fileExists(atPath: song.tabURL.path) {
+            if (try? fm.moveItem(at: song.tabURL, to: new.tabURL)) != nil {
+                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: new.tabURL.path)
+            }
+        }
         movePlayed(from: song.title, to: new.title)
         movePractice(from: song.title, to: new.title)
+        CloudSync.shared.clearDeleted(new.title)
         CloudSync.shared.songRemoved(song.title) // the old name, on your other devices (the new one syncs as a new song)
         return true
     }
@@ -165,7 +176,10 @@ enum SongLibrary {
     /// "Song - Artist" as a file name.
     static func safeName(_ s: String) -> String {
         let bad = CharacterSet(charactersIn: "/\\:?%*|\"<>")
-        let cleaned = s.components(separatedBy: bad).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        var cleaned = s.components(separatedBy: bad).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        while cleaned.hasPrefix(".") {
+            cleaned = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespaces)
+        }
         return cleaned.isEmpty ? "song" : String(cleaned.prefix(80))
     }
 }

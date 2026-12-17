@@ -152,12 +152,13 @@ struct DemucsSpikeView: View {
             try AudioIO.writeWAV(noVocals, left: mixL, right: mixR)
             try AudioIO.writeWAV(piano, left: stems[3][0], right: stems[3][1])
 
-            let device = UIDevice.current
+            let (deviceModel, osVersion) = await MainActor.run { (UIDevice.current.model, UIDevice.current.systemVersion) }
+            let ratio = songSec > 0 ? String(format: "%.2f", splitSec / songSec) : "0.00"
             let text = """
-            \(engine.rawValue) on \(device.model) (iPadOS \(device.systemVersion))
+            \(engine.rawValue) on \(deviceModel) (iPadOS \(osVersion))
             Song: \(Int(songSec)) s, \(timing.chunks) chunks
             Model load: \(String(format: "%.1f", loadSec)) s, audio decode: \(String(format: "%.1f", decodeSec)) s
-            Split: \(String(format: "%.1f", splitSec)) s = \(String(format: "%.2f", splitSec / songSec))x song length
+            Split: \(String(format: "%.1f", splitSec)) s = \(ratio)x song length
               network \(String(format: "%.1f", timing.modelSeconds)) s (\(String(format: "%.2f", timing.modelSeconds / Double(max(timing.chunks, 1)))) s/chunk), STFT \(String(format: "%.1f", timing.dspSeconds)) s
             Memory: peak \(Int(peak)) MB (app was \(Int(base)) MB before)
             """

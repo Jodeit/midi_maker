@@ -49,7 +49,10 @@ struct ContentView: View {
                       onSongsButton: { songsAnchor = $0; showMake = true },
                       onSettings: { showSettings = true },
                       onAppAction: { action in
-                          if action == "reload" { reloadToken = UUID() } else if action == "spike" { showSpike = true }
+                          if action == "reload" { reloadToken = UUID() }
+                          #if DEBUG
+                          if action == "spike" { showSpike = true }
+                          #endif
                       },
                       onPageUI: { pageHasUI = $0 },
                       onLoadFailed: { loadError = $0 })
@@ -83,7 +86,9 @@ struct ContentView: View {
                 .padding(.top, vSize == .compact ? 100 : 62) // under the slimmer header of a phone on its side
             }
             .onAppear {
+                #if DEBUG
                 Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
+                #endif
                 CloudSync.shared.start() // songs, edits and progress on all your iPads and iPhones
                 _ = NativePiano.shared   // Free play left on last time: the piano is back on
                 // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet
@@ -129,9 +134,11 @@ struct ContentView: View {
                                  onClose: { withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = false } })
                 }
             }
+            #if DEBUG
             .fullScreenCover(isPresented: $showSpike) {
                 DemucsSpikeView()
             }
+            #endif
     }
 }
 
@@ -234,11 +241,19 @@ struct SettingsView: View {
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                         Button("Use this player address") {
-                            playerURL = draft.trimmingCharacters(in: .whitespaces).isEmpty ? defaultPlayerURL : draft
+                            let trimmed = draft.trimmingCharacters(in: .whitespaces)
+                            if let u = URL(string: trimmed), PlayerWebView.isValidPlayerURL(u) {
+                                playerURL = trimmed
+                            } else {
+                                playerURL = defaultPlayerURL
+                                draft = defaultPlayerURL
+                            }
                             onReload()
                         }
                         Button("Reset player address") { playerURL = defaultPlayerURL; draft = defaultPlayerURL; onReload() }
+                        #if DEBUG
                         Button("Test on-device stem split", action: onSpike)
+                        #endif
                         Toggle("Use my Mac to make songs", isOn: $useMac)
                         Text("Off: everything is made on this \(thisDevice). On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running).")
                             .font(.footnote).foregroundStyle(.secondary)
@@ -285,8 +300,19 @@ enum AudioWake {
         guard observers.isEmpty else { return }
         let nc = NotificationCenter.default
         observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
-            let type = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            if type == .ended { wake() }
+            guard let rawType = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            switch type {
+            case .began:
+                break
+            case .ended:
+                let rawOpts = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                if AVAudioSession.InterruptionOptions(rawValue: rawOpts).contains(.shouldResume) {
+                    wake()
+                }
+            @unknown default:
+                break
+            }
         })
         observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { _ in wake() })
     }

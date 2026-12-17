@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import UIKit
 
 /// "iPad" or "iPhone", for words on screen.
 let thisDevice: String = {
@@ -46,6 +47,7 @@ final class CloudSync: NSObject {
     private let q = DispatchQueue(label: "keys.cloudsync")
     private var root: URL?
     private var query: NSMetadataQuery?
+    private var observers: [NSObjectProtocol] = []
     private var timer: Timer?
     private var items: [CloudItem] = []
     private var local: LocalState
@@ -88,6 +90,8 @@ final class CloudSync: NSObject {
     }
 
     func stop() {
+        for obs in observers { NotificationCenter.default.removeObserver(obs) }
+        observers.removeAll()
         query?.stop(); query = nil
         timer?.invalidate(); timer = nil
         root = nil
@@ -100,18 +104,26 @@ final class CloudSync: NSObject {
     }
 
     private func watch() {
+        for obs in observers { NotificationCenter.default.removeObserver(obs) }
+        observers.removeAll()
         let mq = NSMetadataQuery()
         mq.searchScopes = [NSMetadataQueryUbiquitousDataScope]
         mq.predicate = NSPredicate(format: "%K LIKE '*'", NSMetadataItemFSNameKey)
-        NotificationCenter.default.addObserver(self, selector: #selector(gathered), name: .NSMetadataQueryDidFinishGathering, object: mq)
-        NotificationCenter.default.addObserver(self, selector: #selector(gathered), name: .NSMetadataQueryDidUpdate, object: mq)
+        observers = [
+            NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidFinishGathering, object: mq, queue: .main) { [weak self] note in
+                self?.gathered(note)
+            },
+            NotificationCenter.default.addObserver(forName: .NSMetadataQueryDidUpdate, object: mq, queue: .main) { [weak self] note in
+                self?.gathered(note)
+            }
+        ]
         query = mq
         mq.start()
         // the page's own changes (settings, edits, practice) are read now and then while the app is open
         timer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in self?.kick() }
     }
 
-    @objc private func gathered(_ note: Notification) {
+    private func gathered(_ note: Notification) {
         guard let mq = query else { return }
         mq.disableUpdates()
         var list: [CloudItem] = []
@@ -147,7 +159,22 @@ final class CloudSync: NSObject {
     func flush() {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.flush() }; return }
         guard root != nil, let read = readPage else { return }
-        read { [weak self] snap in self?.pass(page: snap) }
+        var bgTask: UIBackgroundTaskIdentifier = .invalid
+        let endTask: () -> Void = {
+            DispatchQueue.main.async {
+                if bgTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgTask)
+                    bgTask = .invalid
+                }
+            }
+        }
+        bgTask = UIApplication.shared.beginBackgroundTask(withName: "CloudSync.flush") {
+            endTask()
+        }
+        read { [weak self] snap in
+            guard let self else { endTask(); return }
+            self.pass(page: snap, completion: endTask)
+        }
     }
 
     /// A song deleted or renamed here (SongLibrary): the other devices delete it too.
@@ -159,13 +186,23 @@ final class CloudSync: NSObject {
         kick()
     }
 
-    private func pass(page: [String: String]?) {
-        guard let root else { return }
+    /// Clears a deletion tombstone for `title` (when a song is saved or renamed to this title).
+    func clearDeleted(_ title: String) {
+        q.async { [self] in
+            if local.deleted.removeValue(forKey: title) != nil {
+                local.save()
+            }
+        }
+    }
+
+    private func pass(page: [String: String]?, completion: (() -> Void)? = nil) {
+        guard let root else { completion?(); return }
         let items = self.items
         q.async { [self] in
             let others = readOtherStates(root: root, items: items)
             let changedSongs = syncSongs(root: root, items: items, others: others)
-            let apply = page.map { mergeState(page: $0, others: others) } ?? [:]
+            let merged = page.map { mergeState(page: $0, others: others) }
+            let apply = merged?.apply ?? [:]
             writeOwnState(root: root)
             let firstApplied = local.firstApplied
             let songs = items.filter { $0.folder == "Songs" && $0.url.pathExtension == "mid" }.count
@@ -173,15 +210,22 @@ final class CloudSync: NSObject {
                 lastSync = Date()
                 setStatus("On. \(songs == 1 ? "1 song" : "\(songs) songs") in iCloud, synced with your other devices.")
                 if changedSongs { NotificationCenter.default.post(name: CloudSync.changed, object: nil) }
-                guard !apply.isEmpty, let write = writePage else { return }
+                guard !apply.isEmpty, let write = writePage else { completion?(); return }
                 let reload = !firstApplied && !songOpen() && apply.keys.contains { CloudSync.startupKeys.contains($0) }
                 write(apply) { [self] ok in
                     q.async { [self] in
                         if ok {
+                            if let pendingSeen = merged?.pendingSeen {
+                                local.seen = pendingSeen
+                            }
                             for (k, v) in apply { local.seen[k] = v }
+                            if let pendingPractice = merged?.pendingPractice {
+                                local.practiceApplied = pendingPractice
+                            }
                             local.firstApplied = true
                             local.save()
                         }
+                        completion?()
                     }
                     if ok && reload { reloadPage() }
                 }
@@ -217,10 +261,13 @@ final class CloudSync: NSObject {
         }
         var cloudFiles: [String: CloudItem] = [:]
         for it in items where it.folder == "Songs" { cloudFiles[it.url.lastPathComponent] = it }
-        // a song comes down only once every file of it is here (else the player would open it without its recording)
+        // a song comes down only once every file of it that needs downloading is here (else the player would open it without its recording)
         var waiting = Set<String>()
         for (name, c) in cloudFiles where !c.downloaded {
-            if let t = CloudSync.title(of: name) { waiting.insert(t) }
+            guard let t = CloudSync.title(of: name) else { continue }
+            let l = localFiles[name]
+            let needsDownload = (l == nil) || (l!.size != c.size && c.date > l!.date.addingTimeInterval(2))
+            if needsDownload { waiting.insert(t) }
         }
 
         var changed = false
@@ -262,10 +309,21 @@ final class CloudSync: NSObject {
         var err: NSError?
         NSFileCoordinator().coordinate(writingItemAt: dst, options: .forReplacing, error: &err) { url in
             let fm = FileManager.default
-            try? fm.removeItem(at: url)
+            let stageDir = try? fm.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: url, create: true)
+            let tmp = (stageDir ?? fm.temporaryDirectory).appendingPathComponent(".upload-" + UUID().uuidString)
+            defer {
+                try? fm.removeItem(at: tmp)
+                if let stageDir { try? fm.removeItem(at: stageDir) }
+            }
             do {
-                try fm.copyItem(at: src, to: url)
-                try fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+                try fm.copyItem(at: src, to: tmp)
+                try fm.setAttributes([.modificationDate: date], ofItemAtPath: tmp.path)
+                if fm.fileExists(atPath: url.path) {
+                    _ = try fm.replaceItemAt(url, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: url)
+                }
+                try? fm.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
             } catch { print("iCloud upload failed:", src.lastPathComponent, error) }
         }
     }
@@ -316,7 +374,7 @@ final class CloudSync: NSObject {
 
     /// Notes what the page changed since last time, merges in the other devices, and returns what the page should set
     /// (a nil value removes the key).
-    private func mergeState(page: [String: String], others: [DeviceState]) -> [String: String?] {
+    private func mergeState(page: [String: String], others: [DeviceState]) -> (apply: [String: String?], pendingSeen: [String: String?], pendingPractice: PracticeLog) {
         let now = Date().timeIntervalSince1970
         let first = local.seen.isEmpty && local.keys.isEmpty
         // 1. this device's own changes. The very first time, everything counts as old, so a device that's new to iCloud
@@ -334,6 +392,8 @@ final class CloudSync: NSObject {
         // practice: what the page added since the merged log was last handed to it is this device's own time
         let pagePractice = PracticeLog(json: page[CloudSync.practiceKey])
         local.practiceMine.add(pagePractice.minus(local.practiceApplied ?? PracticeLog()))
+        // Record that the current page practice delta has been absorbed so a failed writePage won't double-count it.
+        local.practiceApplied = pagePractice
         // 2. the newest value of each key, from any device
         for o in others {
             for (k, s) in o.keys where s.t > (local.keys[k]?.t ?? -1) { local.keys[k] = s }
@@ -346,19 +406,24 @@ final class CloudSync: NSObject {
         for (k, s) in local.keys where page[k] != s.v { apply[k] = s.v }
         let mergedJSON = merged.json
         if merged != pagePractice && !merged.isEmpty { apply[CloudSync.practiceKey] = mergedJSON }
-        local.practiceApplied = merged.isEmpty ? pagePractice : merged
-        local.seen = page.filter { !CloudSync.excluded.contains($0.key) }.mapValues { Optional($0) }
+        let pendingPractice = merged.isEmpty ? pagePractice : merged
+        let pendingSeen = page.filter { !CloudSync.excluded.contains($0.key) }.mapValues { Optional($0) }
+        // Only commit seen / merged practiceApplied immediately when there is nothing to write to the page;
+        // otherwise pass() commits them once writePage reports ok == true.
+        if apply.isEmpty {
+            local.practiceApplied = pendingPractice
+            local.seen = pendingSeen
+        }
         // the app's own Songs list: when each song was last played, and practice time
         var played = SongLibrary.playedDates
         for (t, when) in local.played where when > (played[t]?.timeIntervalSince1970 ?? 0) { played[t] = Date(timeIntervalSince1970: when) }
         for (t, d) in played { local.played[t] = max(local.played[t] ?? 0, d.timeIntervalSince1970) }
-        let finalPractice = merged.isEmpty ? pagePractice : merged
         DispatchQueue.main.async {
             UserDefaults.standard.set(played, forKey: "songPlayed")
-            SongLibrary.applyPracticeLog(songs: finalPractice.songs.mapValues { $0.secs }, days: finalPractice.days)
+            SongLibrary.applyPracticeLog(songs: pendingPractice.songs.mapValues { $0.secs }, days: pendingPractice.days)
         }
         local.save()
-        return apply
+        return (apply, pendingSeen, pendingPractice)
     }
 
     private func writeOwnState(root: URL) {

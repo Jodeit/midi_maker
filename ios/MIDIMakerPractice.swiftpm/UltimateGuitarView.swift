@@ -106,7 +106,8 @@ struct UltimateGuitarView: View {
                     }
                 }
             }
-            .onAppear { if autoUse && !waited { cover = true } }
+            .onAppear { model.active = true; if autoUse && !waited { cover = true } }
+            .onDisappear { model.active = false; model.afterLoad = nil }
             .onChange(of: picked?.id) { if picked == nil { cover = false } }
             .overlay(alignment: .bottom) {
                 if let note {
@@ -121,8 +122,11 @@ struct UltimateGuitarView: View {
     /// Official tab once the page has fetched its timed chords. Some pages fetch those only when the tab is in view,
     /// so the page is scrolled a little along the way. Then reads it, chords or not.
     private func waitForTab(_ web: WKWebView, tries: Int) {
+        guard model.active else { return }
         withReader(web) {
+            guard model.active else { return }
             web.evaluateJavaScript("window.__ugReader.status ? window.__ugReader.status() : '{\"ready\":true}'") { result, _ in
+                guard model.active else { return }
                 let st = (result as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(UGStatus.self, from: $0) }
                 let ready = st?.ready ?? false
                 // an ordinary tab with no chords at all won't get any: don't wait long for it
@@ -136,11 +140,15 @@ struct UltimateGuitarView: View {
     }
 
     private func useTab() {
-        guard let web = model.web else { return }
+        guard model.active, let web = model.web else { return }
         withReader(web) {
+            guard model.active else { return }
             let js = "JSON.stringify({ tab: window.__ugReader.tab(), meta: window.__ugReader.meta ? JSON.parse(window.__ugReader.meta()) : {}, videos: window.__ugReader.videos ? JSON.parse(window.__ugReader.videos()) : [], status: window.__ugReader.status ? JSON.parse(window.__ugReader.status()) : null })"
             web.evaluateJavaScript(js) { result, _ in
+                guard model.active else { return }
+                #if DEBUG
                 saveDebug(web)
+                #endif
                 guard let text = result as? String, let data = text.data(using: .utf8),
                       let r = try? JSONDecoder().decode(UGPicked.Read.self, from: data), !r.tab.isEmpty else {
                     cover = false
@@ -152,6 +160,7 @@ struct UltimateGuitarView: View {
         }
     }
 
+    #if DEBUG
     /// Keeps what the page held when a tab was read (Documents/ug-debug/<tab>.json, newest 20), so a tab that
     /// reads wrong can be looked at later.
     private func saveDebug(_ web: WKWebView) {
@@ -170,6 +179,7 @@ struct UltimateGuitarView: View {
             for u in old.dropFirst(20) { try? fm.removeItem(at: u) }
         }
     }
+    #endif
 
     /// Opens My Tabs (if not already there), waits for it to load, then reads its list.
     private func importLibrary() {
@@ -180,18 +190,21 @@ struct UltimateGuitarView: View {
     }
 
     private func readLibrary(_ web: WKWebView, tries: Int) {
+        guard model.active else { return }
         withReader(web) {
+            guard model.active else { return }
             web.evaluateJavaScript("window.__ugReader.library()") { result, error in
+                guard model.active else { return }
                 let r = (result as? String).flatMap { $0.data(using: .utf8) }.flatMap { try? JSONDecoder().decode(UGLibraryRead.self, from: $0) }
                 guard let r, !r.tabs.isEmpty else {
                     // the list can arrive a moment after the page: try again before giving up
                     if tries > 1 { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { readLibrary(web, tries: tries - 1) }; return }
                     if let r, r.signedIn == false || r.reason == "signed-out" {
                         note = "Sign in to Ultimate Guitar on this page first (top right), then tap Import My Tabs again."
-                    } else if let r {
-                        note = "Couldn't find your tabs on this page (\(r.reason), \(URL(string: r.url)?.path ?? r.url)). Tell Claude what the page shows."
+                    } else if r != nil {
+                        note = "Couldn't find your tabs on this page. Make sure your My Tabs list is open and try again."
                     } else {
-                        note = "Couldn't read My Tabs (\(error?.localizedDescription ?? "no answer from the page")). Tell Claude this message."
+                        note = "Couldn't read My Tabs (\(error?.localizedDescription ?? "no answer from the page")). Please try again."
                     }
                     return
                 }
@@ -199,13 +212,60 @@ struct UltimateGuitarView: View {
                 let unique = r.tabs.filter { seen.insert($0.url).inserted } // a tab can be both a favorite and your own
                 UGLibrary.save(unique)
                 note = r.reason == "links"
-                    ? "Imported only the \(unique.count) tabs shown on this page (the full list wasn't there). Tell Claude."
+                    ? "Imported the \(unique.count) tabs shown on this page."
                     : "Imported \(unique.count) tabs. They're under Ultimate Guitar in Songs."
             }
         }
     }
 
     private func withReader(_ web: WKWebView, then: @escaping () -> Void) { withUGReader(web, playerURL: playerURL, then: then) }
+}
+
+/// Session cache for the remotely fetched ug-reader.js so polling loops don't re-download it on every tick.
+private enum UGReaderCache {
+    private static var cachedURL: String?
+    private static var cachedJS: String?
+    private static var attempted = false
+    private static var waiters: [(String?) -> Void] = []
+
+    static func get(playerURL: String, completion: @escaping (String?) -> Void) {
+        if cachedURL != playerURL {
+            cachedURL = playerURL
+            cachedJS = nil
+            attempted = false
+            waiters.removeAll()
+        }
+        if attempted {
+            completion(cachedJS)
+            return
+        }
+        waiters.append(completion)
+        guard waiters.count == 1 else { return }
+        guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else {
+            finish(nil, for: playerURL)
+            return
+        }
+        var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
+        URLSession.shared.dataTask(with: req) { data, resp, _ in
+            let js: String?
+            if let data, (resp as? HTTPURLResponse)?.statusCode == 200,
+               let text = String(data: data, encoding: .utf8), text.contains("__ugReader") {
+                js = text
+            } else {
+                js = nil
+            }
+            DispatchQueue.main.async { finish(js, for: playerURL) }
+        }.resume()
+    }
+
+    private static func finish(_ js: String?, for playerURL: String) {
+        guard cachedURL == playerURL else { return }
+        cachedJS = js
+        attempted = true
+        let callbacks = waiters
+        waiters.removeAll()
+        for cb in callbacks { cb(js) }
+    }
 }
 
 /// Puts window.__ugReader into the page: the newest copy from the player's site when it can be fetched
@@ -215,19 +275,14 @@ func withUGReader(_ web: WKWebView, playerURL: String, then: @escaping () -> Voi
     // the site's copy wins only if it is at least as new as the one built into this app
     let pickNewest = ugReaderJS + "\n;window.__ugBuiltIn = window.__ugReader;0"
     let keepNewest = "if (!((window.__ugReader || {}).version >= (window.__ugBuiltIn || {}).version)) window.__ugReader = window.__ugBuiltIn;0"
-    guard let base = URL(string: playerURL), let url = URL(string: "player/ug-reader.js", relativeTo: base) else { return builtIn() }
-    var req = URLRequest(url: url); req.cachePolicy = .reloadIgnoringLocalCacheData; req.timeoutInterval = 6
-    URLSession.shared.dataTask(with: req) { data, resp, _ in
-        DispatchQueue.main.async {
-            guard let data, (resp as? HTTPURLResponse)?.statusCode == 200, let js = String(data: data, encoding: .utf8),
-                  js.contains("__ugReader") else { return builtIn() }
-            web.evaluateJavaScript(pickNewest) { _, _ in
-                web.evaluateJavaScript(js + "\n;0") { _, err in
-                    if err != nil { builtIn() } else { web.evaluateJavaScript(keepNewest) { _, _ in then() } }
-                }
+    UGReaderCache.get(playerURL: playerURL) { js in
+        guard let js else { return builtIn() }
+        web.evaluateJavaScript(pickNewest) { _, _ in
+            web.evaluateJavaScript(js + "\n;0") { _, err in
+                if err != nil { builtIn() } else { web.evaluateJavaScript(keepNewest) { _, _ in then() } }
             }
         }
-    }.resume()
+    }
 }
 
 /// A tab opened from My Tabs: to make a song from it, or just to look at it.
@@ -455,6 +510,8 @@ struct UGHiddenWeb: UIViewRepresentable {
     var afterLoad: (() -> Void)?
     /// Counts finished page loads (views watch it to act once a page is in).
     var loads = 0
+    /// False once the browser view disappears, cancelling pending polling loops.
+    var active = true
 }
 
 struct UGWebView: UIViewRepresentable {
@@ -506,7 +563,9 @@ func makeUGWebView(delegate: (WKNavigationDelegate & WKUIDelegate)?) -> WKWebVie
     config.userContentController.addUserScript(WKUserScript(source: ugDesktopJS, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     config.userContentController.addUserScript(WKUserScript(source: ugCaptureJS, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let web = WKWebView(frame: .zero, configuration: config)
+    #if DEBUG
     web.isInspectable = true
+    #endif
     web.allowsBackForwardNavigationGestures = true
     web.navigationDelegate = delegate
     web.uiDelegate = delegate

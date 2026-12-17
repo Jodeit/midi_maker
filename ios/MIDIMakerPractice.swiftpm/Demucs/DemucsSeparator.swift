@@ -309,10 +309,12 @@ public final class DemucsSeparator {
 
     /// x = x * a + b, in place.
     static func affine(_ x: inout [Float], _ a: Float, _ b: Float) {
+        guard !x.isEmpty else { return }
         var a = a, b = b
         let n = vDSP_Length(x.count)
         x.withUnsafeMutableBufferPointer { p in
-            vDSP_vsmsa(p.baseAddress!, 1, &a, &b, p.baseAddress!, 1, n)
+            guard let base = p.baseAddress else { return }
+            vDSP_vsmsa(base, 1, &a, &b, base, 1, n)
         }
     }
 
@@ -325,10 +327,22 @@ public final class DemucsSeparator {
     /// is one (no 60 MB copy per chunk), else through `floats`.
     static func withFloats<R>(_ a: MLMultiArray, _ body: (UnsafePointer<Float>) throws -> R) rethrows -> R {
         if a.dataType == .float32 && isDense(a) {
-            return try a.withUnsafeBufferPointer(ofType: Float.self) { try body($0.baseAddress!) }
+            return try a.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else {
+                    var zero: Float = 0
+                    return try withUnsafePointer(to: &zero, body)
+                }
+                return try body(base.assumingMemoryBound(to: Float.self))
+            }
         }
         let copy = floats(a)
-        return try copy.withUnsafeBufferPointer { try body($0.baseAddress!) }
+        return try copy.withUnsafeBufferPointer { buf in
+            guard let base = buf.baseAddress else {
+                var zero: Float = 0
+                return try withUnsafePointer(to: &zero, body)
+            }
+            return try body(base)
+        }
     }
 
     static func isDense(_ a: MLMultiArray) -> Bool {
@@ -345,13 +359,9 @@ public final class DemucsSeparator {
     static func floats(_ a: MLMultiArray) -> [Float] {
         let shape = a.shape.map(\.intValue), strides = a.strides.map(\.intValue)
         let count = shape.reduce(1, *)
+        guard count > 0 else { return [] }
         var out = [Float](repeating: 0, count: count)
-        var dense = true
-        var expect = 1
-        for d in stride(from: shape.count - 1, through: 0, by: -1) {
-            if shape[d] > 1 && strides[d] != expect { dense = false }
-            expect *= shape[d]
-        }
+        let dense = isDense(a)
         func index(_ flat: Int) -> Int {
             var rem = flat, off = 0
             for d in stride(from: shape.count - 1, through: 0, by: -1) {
@@ -359,24 +369,31 @@ public final class DemucsSeparator {
             }
             return off
         }
-        switch a.dataType {
-        case .float16:
-            let p = a.dataPointer.bindMemory(to: UInt16.self, capacity: count)
-            if dense {
-                out.withUnsafeMutableBufferPointer { dst in
-                    var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: p), height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
-                    var d = vImage_Buffer(data: dst.baseAddress!, height: 1, width: vImagePixelCount(count), rowBytes: count * 4)
-                    vImageConvert_Planar16FtoPlanarF(&src, &d, 0)
+        a.withUnsafeBytes { raw in
+            guard let rawBase = raw.baseAddress else { return }
+            switch a.dataType {
+            case .float16:
+                let p = rawBase.assumingMemoryBound(to: UInt16.self)
+                if dense {
+                    out.withUnsafeMutableBufferPointer { dst in
+                        guard let dstBase = dst.baseAddress else { return }
+                        var src = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: p), height: 1, width: vImagePixelCount(count), rowBytes: count * 2)
+                        var d = vImage_Buffer(data: dstBase, height: 1, width: vImagePixelCount(count), rowBytes: count * 4)
+                        vImageConvert_Planar16FtoPlanarF(&src, &d, 0)
+                    }
+                } else {
+                    for i in 0..<count { out[i] = Float(Float16(bitPattern: p[index(i)])) }
                 }
-            } else {
-                for i in 0..<count { out[i] = Float(Float16(bitPattern: p[index(i)])) }
-            }
-        default:
-            let p = a.dataPointer.bindMemory(to: Float.self, capacity: count)
-            if dense {
-                out.withUnsafeMutableBufferPointer { $0.baseAddress!.update(from: p, count: count) }
-            } else {
-                for i in 0..<count { out[i] = p[index(i)] }
+            default:
+                let p = rawBase.assumingMemoryBound(to: Float.self)
+                if dense {
+                    out.withUnsafeMutableBufferPointer { dst in
+                        guard let dstBase = dst.baseAddress else { return }
+                        dstBase.update(from: p, count: count)
+                    }
+                } else {
+                    for i in 0..<count { out[i] = p[index(i)] }
+                }
             }
         }
         return out

@@ -57,8 +57,8 @@ enum Pipeline {
             let stream: MixStream
             let found: Transcribed
 
-            if let saved = readMix(mixURL), ["vocals", "song"].allSatisfy({ fm.fileExists(atPath: staged.backingURL($0).path) }) {
-                stream = MixStream(left: saved.0, right: saved.1)
+            if ["vocals", "song"].allSatisfy({ fm.fileExists(atPath: staged.backingURL($0).path) }), let saved = readMix(mixURL) {
+                stream = saved
                 lines.append("Demucs: done before the app was closed (carried on from there)")
                 let steps = Steps(together: false, update: update)
                 steps.demucs(1)
@@ -72,11 +72,9 @@ enum Pipeline {
                 var t = CFAbsoluteTimeGetCurrent()
                 let (l, r) = try AudioIO.load(file)
                 lines.append("Reading the song \(f(CFAbsoluteTimeGetCurrent() - t)) s")
+                // Encode song.m4a before Demucs so l and r aren't retained alongside the neural network.
+                try AudioIO.writeM4A(staged.backingURL("song"), left: l, right: r)
                 stream = MixStream(count: l.count)
-                // the whole recording, for the player: encoded on the CPU while the GPU splits it
-                let songM4A = Task.detached(priority: .utility) { [l, r] in
-                    try AudioIO.writeM4A(staged.backingURL("song"), left: l, right: r)
-                }
                 let steps = Steps(together: opt.together, update: update)
                 steps.demucs(0)
                 t = CFAbsoluteTimeGetCurrent()
@@ -88,7 +86,6 @@ enum Pipeline {
                         split = try await SplitParts.run(left: consume l, right: consume r, into: staged, engine: opt.demucs,
                                                          mix: stream) { steps.demucs($0) }
                         demucsSec = CFAbsoluteTimeGetCurrent() - t
-                        try await songM4A.value
                         try writeMix(mixURL, stream)
                     } catch {
                         stream.fail(error)   // Transkun stops waiting for the rest of the song
@@ -99,7 +96,6 @@ enum Pipeline {
                     split = try await SplitParts.run(left: consume l, right: consume r, into: staged, engine: opt.demucs,
                                                      mix: stream) { steps.demucs($0) }
                     demucsSec = CFAbsoluteTimeGetCurrent() - t
-                    try await songM4A.value
                     try writeMix(mixURL, stream)
                     found = try transcribeAll(stream, opt, steps)
                 }
@@ -123,21 +119,34 @@ enum Pipeline {
 
             var song = staged
             if opt.saveToSongs {
-                // into Songs (replacing a song of the same name)
+                try Task.checkCancellation()
+                // into Songs (replacing a song of the same name safely without deleting before replacement succeeds)
                 song = Song(midiURL: SongLibrary.url(for: title + ".mid"))
-                for track in Song.tracks {
-                    try? fm.removeItem(at: song.backingURL(track))
-                    if fm.fileExists(atPath: staged.backingURL(track).path) { try fm.moveItem(at: staged.backingURL(track), to: song.backingURL(track)) }
+                let commitFile: (URL, URL) throws -> Void = { src, dst in
+                    if fm.fileExists(atPath: dst.path) {
+                        _ = try fm.replaceItemAt(dst, withItemAt: src)
+                    } else {
+                        try fm.moveItem(at: src, to: dst)
+                    }
                 }
-                try? fm.removeItem(at: song.midiURL)
-                try fm.moveItem(at: staged.midiURL, to: song.midiURL)
+                var replacedTracks = Set<String>()
+                for track in Song.tracks where fm.fileExists(atPath: staged.backingURL(track).path) {
+                    try commitFile(staged.backingURL(track), song.backingURL(track))
+                    replacedTracks.insert(track)
+                }
+                try commitFile(staged.midiURL, song.midiURL)
+                for track in Song.tracks where !replacedTracks.contains(track) {
+                    try? fm.removeItem(at: song.backingURL(track))
+                }
+                CloudSync.shared.clearDeleted(song.title)
             }
 
             let total = CFAbsoluteTimeGetCurrent() - t0
+            let ratio = songSec > 0 ? String(format: "%.2f", total / songSec) : "0.00"
             let (model, osVersion) = await MainActor.run { (UIDevice.current.model, UIDevice.current.systemVersion) }
             let report = (["\(opt.demucs.model == "HTDemucs6s_fp32" ? "fp32" : "fp16 GPU") on \(model), iPadOS \(osVersion)",
                            "Song \(f(songSec)) s -> \(rh.count) right + \(lh.count) left hand notes",
-                           "Total \(f(total)) s (\(String(format: "%.2f", total / songSec))x song length)"]
+                           "Total \(f(total)) s (\(ratio)x song length)"]
                           + lines + ["Peak memory \(Int(peak.value)) MB"]).joined(separator: "\n")
             return .success(Output(song: song, report: report, notes: notes))
         } catch {
@@ -213,21 +222,53 @@ enum Pipeline {
 
     /// The checkpoint: the mix Transkun hears, left then right, as raw floats.
     private static func writeMix(_ url: URL, _ mix: MixStream) throws {
+        let fm = FileManager.default
         let tmp = url.appendingPathExtension("tmp")
-        FileManager.default.createFile(atPath: tmp.path, contents: nil)
+        var moved = false
+        defer { if !moved { try? fm.removeItem(at: tmp) } }
+        fm.createFile(atPath: tmp.path, contents: nil)
         let h = try FileHandle(forWritingTo: tmp)
-        for p in [mix.left, mix.right] {
-            try h.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(p), count: mix.count * 4, deallocator: .none))
+        do {
+            for p in [mix.left, mix.right] {
+                try h.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(p), count: mix.count * 4, deallocator: .none))
+            }
+            try h.close()
+        } catch {
+            try? h.close()
+            throw error
         }
-        try h.close()
-        try? FileManager.default.removeItem(at: url)
-        try FileManager.default.moveItem(at: tmp, to: url)
+        if fm.fileExists(atPath: url.path) {
+            _ = try fm.replaceItemAt(url, withItemAt: tmp)
+        } else {
+            try fm.moveItem(at: tmp, to: url)
+        }
+        moved = true
     }
-    private static func readMix(_ url: URL) -> ([Float], [Float])? {
-        guard let d = try? Data(contentsOf: url), d.count >= 8, d.count % 8 == 0 else { return nil }
-        let all: [Float] = d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
-        let n = all.count / 2
-        return (Array(all[..<n]), Array(all[n...]))
+    private static func readMix(_ url: URL) -> MixStream? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let byteCount = (attrs[.size] as? NSNumber)?.intValue,
+              byteCount >= 8, byteCount % 8 == 0,
+              let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        let n = byteCount / 8
+        let channelBytes = n * 4
+        let stream = MixStream(count: n)
+        let chunkSize = 1 << 20
+        for dst in [UnsafeMutableRawPointer(stream.left), UnsafeMutableRawPointer(stream.right)] {
+            var offset = 0
+            while offset < channelBytes {
+                let want = min(chunkSize, channelBytes - offset)
+                guard let chunk = try? h.read(upToCount: want), !chunk.isEmpty else { return nil }
+                chunk.withUnsafeBytes { src in
+                    if let base = src.baseAddress {
+                        dst.advanced(by: offset).copyMemory(from: base, byteCount: chunk.count)
+                    }
+                }
+                offset += chunk.count
+            }
+        }
+        stream.publish(upTo: n)
+        return stream
     }
 }
 
@@ -254,6 +295,13 @@ enum ModelStore {
             let tmp = try MLModel.compileModel(at: pkg)
             try? fm.removeItem(at: compiled)
             try fm.moveItem(at: tmp, to: compiled)
+            let prefix = "\(name)-"
+            for item in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+                let fileName = item.lastPathComponent
+                if fileName.hasPrefix(prefix) && fileName.hasSuffix(".mlmodelc") && item != compiled {
+                    try? fm.removeItem(at: item)
+                }
+            }
         }
         let config = MLModelConfiguration()
         config.computeUnits = units

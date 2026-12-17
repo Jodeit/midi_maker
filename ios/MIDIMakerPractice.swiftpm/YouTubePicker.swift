@@ -47,13 +47,20 @@ struct YouTubePicker: View {
 
 /// The video id in a YouTube watch or shorts address, or nil.
 func youTubeID(_ url: URL?) -> String? {
-    guard let url, let host = url.host?.lowercased(), host.contains("youtube.com") || host == "youtu.be" else { return nil }
-    if host == "youtu.be" { let id = String(url.path.dropFirst()); return id.count == 11 ? id : nil }
+    guard let url, let host = url.host?.lowercased(),
+          host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be" else { return nil }
+    if host == "youtu.be" {
+        let id = String(url.path.dropFirst().prefix(while: { $0 != "/" }))
+        return YouTubeEmbed.isValidVideoID(id) ? id : nil
+    }
     if url.path == "/watch" {
         let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "v" }?.value
-        return id?.count == 11 ? id : nil
+        return id.flatMap { YouTubeEmbed.isValidVideoID($0) ? $0 : nil }
     }
-    if url.path.hasPrefix("/shorts/") { let id = String(url.path.dropFirst(8).prefix(11)); return id.count == 11 ? id : nil }
+    if url.path.hasPrefix("/shorts/") {
+        let id = String(url.path.dropFirst(8).prefix(11))
+        return YouTubeEmbed.isValidVideoID(id) ? id : nil
+    }
     return nil
 }
 
@@ -70,14 +77,20 @@ struct YouTubeWebView: UIViewRepresentable {
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         // YouTube changes pages without a navigation, so watch the address itself
-        context.coordinator.watch = web.observe(\.url, options: [.new]) { w, _ in
-            DispatchQueue.main.async { context.coordinator.check(w) }
+        context.coordinator.watch = web.observe(\.url, options: [.new]) { [weak coord = context.coordinator] w, _ in
+            DispatchQueue.main.async { coord?.check(w) }
         }
         web.load(URLRequest(url: start))
         return web
     }
 
     func updateUIView(_ web: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ web: WKWebView, coordinator: Coordinator) {
+        coordinator.watch?.invalidate()
+        coordinator.watch = nil
+        web.navigationDelegate = nil
+    }
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let onVideo: (String) -> Void

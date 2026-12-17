@@ -9,9 +9,17 @@ import Speech
 /// Measured on "Untitled Hymn" (Dec 14, SpeechAnalyzer): ~1 s for a 4-minute vocal track; line starts within ~0.5 s of the
 /// Mac's whisper words, and closer than whisper to where the singing actually starts.
 enum SungWords {
+    private static func oldRecognizer() -> SFSpeechRecognizer? {
+        for locale in [Locale(identifier: "en-US"), Locale.current] {
+            if let r = SFSpeechRecognizer(locale: locale), r.supportsOnDeviceRecognition { return r }
+        }
+        if let r = SFSpeechRecognizer(), r.supportsOnDeviceRecognition { return r }
+        return nil
+    }
+
     static var available: Bool {
         if #available(iOS 26.0, *) { return true }
-        return SFSpeechRecognizer(locale: Locale(identifier: "en-US"))?.supportsOnDeviceRecognition ?? false
+        return oldRecognizer() != nil
     }
 
     /// SpeechAnalyzer (iPadOS 26): as good as the Mac's whisper. Before that only SFSpeechRecognizer, which
@@ -41,7 +49,7 @@ enum SungWords {
     private static let piece = 50.0, overlap = 5.0
 
     private static func recognizeOld(_ url: URL) async throws -> [[String: Any]] {
-        guard let rec = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), rec.supportsOnDeviceRecognition else {
+        guard let rec = oldRecognizer() else {
             throw Failure.unavailable
         }
         let status = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
@@ -50,6 +58,7 @@ enum SungWords {
         guard status == .authorized else { throw Failure.notAllowed }
         let file = try AVAudioFile(forReading: url)
         let rate = file.processingFormat.sampleRate
+        guard rate > 0, file.length > 0 else { return [] }
         let total = Double(file.length) / rate
         var out: [[String: Any]] = []
         var start = 0.0
@@ -61,7 +70,7 @@ enum SungWords {
             defer { try? FileManager.default.removeItem(at: part) }
             file.framePosition = AVAudioFramePosition(start * rate)
             let frames = AVAudioFrameCount(len * rate)
-            guard let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { break }
+            guard frames > 0, let buf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frames) else { break }
             try file.read(into: buf, frameCount: frames)
             do {
                 let w = try AVAudioFile(forWriting: part, settings: file.processingFormat.settings)
@@ -80,6 +89,76 @@ enum SungWords {
     }
 
     private static func segments(_ rec: SFSpeechRecognizer, _ url: URL) async throws -> [SFTranscriptionSegment] {
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            private var got: [SFTranscriptionSegment] = []
+            private var seen = Set<Double>()
+            private var task: SFSpeechRecognitionTask?
+            private let continuation: CheckedContinuation<[SFTranscriptionSegment], Error>
+
+            init(_ continuation: CheckedContinuation<[SFTranscriptionSegment], Error>) {
+                self.continuation = continuation
+            }
+
+            func setTask(_ t: SFSpeechRecognitionTask) {
+                lock.lock(); task = t; lock.unlock()
+            }
+
+            func handle(result: SFSpeechRecognitionResult?, error: Error?) {
+                lock.lock()
+                if done { lock.unlock(); return }
+                if let result, result.isFinal || result.speechRecognitionMetadata != nil {
+                    for seg in result.bestTranscription.segments where !seen.contains(seg.timestamp) {
+                        seen.insert(seg.timestamp)
+                        got.append(seg)
+                    }
+                }
+                if let result, result.isFinal {
+                    done = true
+                    let out = got
+                    task = nil
+                    lock.unlock()
+                    continuation.resume(returning: out)
+                    return
+                }
+                if let error {
+                    done = true
+                    let out = got
+                    task = nil
+                    lock.unlock()
+                    // "no speech detected" ends a piece without (more) singing: not a failure
+                    if (error as NSError).code == 1110 || !out.isEmpty {
+                        continuation.resume(returning: out)
+                    } else {
+                        continuation.resume(throwing: error)
+                    }
+                    return
+                }
+                if result == nil {
+                    done = true
+                    let out = got
+                    task = nil
+                    lock.unlock()
+                    continuation.resume(returning: out)
+                    return
+                }
+                lock.unlock()
+            }
+
+            func timeout() {
+                lock.lock()
+                if done { lock.unlock(); return }
+                done = true
+                let out = got
+                let t = task
+                task = nil
+                lock.unlock()
+                t?.cancel()
+                continuation.resume(returning: out)
+            }
+        }
+
         let req = SFSpeechURLRecognitionRequest(url: url)
         req.requiresOnDeviceRecognition = true
         req.shouldReportPartialResults = false
@@ -87,26 +166,25 @@ enum SungWords {
         return try await withCheckedThrowingContinuation { c in
             // each utterance (singing between pauses) arrives as its own result, marked by its metadata; only
             // the piece's last one is final, so gather them all
-            var done = false, got: [SFTranscriptionSegment] = [], seen = Set<Double>()
-            let keep = { (r: SFSpeechRecognitionResult) in
-                for seg in r.bestTranscription.segments where !seen.contains(seg.timestamp) { seen.insert(seg.timestamp); got.append(seg) }
+            let state = State(c)
+            let task = rec.recognitionTask(with: req) { result, error in
+                state.handle(result: result, error: error)
             }
-            rec.recognitionTask(with: req) { result, error in
-                if done { return }
-                if let result, result.isFinal || result.speechRecognitionMetadata != nil { keep(result) }
-                if let result, result.isFinal { done = true; c.resume(returning: got); return }
-                if let error {
-                    done = true
-                    // "no speech detected" ends a piece without (more) singing: not a failure
-                    if (error as NSError).code == 1110 || !got.isEmpty { c.resume(returning: got) } else { c.resume(throwing: error) }
-                }
+            state.setTask(task)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 90) {
+                state.timeout()
             }
         }
     }
 
     @available(iOS 26.0, *)
     private static func recognize(_ url: URL) async throws -> [[String: Any]] {
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
+        let locale: Locale
+        if let en = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) {
+            locale = en
+        } else if let cur = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) {
+            locale = cur
+        } else {
             throw Failure.noLanguage
         }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
@@ -132,10 +210,16 @@ enum SungWords {
             }
             return out
         }
-        if let last = try await analyzer.analyzeSequence(from: file) {
-            try await analyzer.finalizeAndFinish(through: last)
-        } else {
+        do {
+            if let last = try await analyzer.analyzeSequence(from: file) {
+                try await analyzer.finalizeAndFinish(through: last)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+        } catch {
+            collect.cancel()
             await analyzer.cancelAndFinishNow()
+            throw error
         }
         let words = try await collect.value
         return words.sorted { ($0["t"] as? Double ?? 0) < ($1["t"] as? Double ?? 0) }

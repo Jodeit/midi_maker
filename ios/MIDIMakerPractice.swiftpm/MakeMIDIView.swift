@@ -1,6 +1,68 @@
 import CoreML
+import Security
 import SwiftUI
 import UniformTypeIdentifiers
+
+/// Stores the Mac backend access key in the iOS Keychain, migrating any legacy value from UserDefaults once.
+enum KeychainHelper {
+    private static let service = "io.github.jodeit.midimaker.practice"
+    private static let account = "backendKey"
+    private static let legacyDefaultsKey = "backendKey"
+
+    static var backendKey: String {
+        get {
+            if let value = read() { return value }
+            if let legacy = UserDefaults.standard.string(forKey: legacyDefaultsKey), !legacy.isEmpty {
+                save(legacy)
+                UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+                return legacy
+            }
+            return ""
+        }
+        set {
+            UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+            if newValue.isEmpty {
+                delete()
+            } else {
+                save(newValue)
+            }
+        }
+    }
+
+    private static func baseQuery() -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account]
+    }
+
+    private static func read() -> String? {
+        var q = baseQuery()
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func save(_ value: String) {
+        guard let data = value.data(using: .utf8) else { return }
+        let q = baseQuery()
+        let attrs: [String: Any] = [kSecValueData as String: data,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = q
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(add as CFDictionary, nil)
+        }
+    }
+
+    private static func delete() {
+        SecItemDelete(baseQuery() as CFDictionary)
+    }
+}
 
 /// Song file -> Demucs (drop vocals + drums) -> Transkun -> hand split -> two-hand MIDI, all on the device.
 /// The vocals and band stems are kept too, so the player can play them along with the falling notes.
@@ -18,7 +80,7 @@ struct MakeMIDIView: View {
     @AppStorage(MacLink.key) private var useMac = false
     /// The Mac's address, or "" while Keys is iPad-only (see MacLink).
     private var backend: String { useMac ? savedBackend : "" }
-    @AppStorage("backendKey") private var backendKey = ""
+    @State private var backendKey = KeychainHelper.backendKey
     @State private var link = ""
     @State private var song: URL?
     @State private var showImporter = false
@@ -252,7 +314,7 @@ struct MakeMIDIView: View {
                                 Button("Copy setup lines") { UIPasteboard.general.string = Self.aShellSetup; error = nil; added = "Setup lines copied. Paste them in a-Shell." }
                                     .buttonStyle(.borderless)
                                 Text("3. In the Shortcuts app, make a new shortcut called \u{201C}\(Self.shortcutName)\u{201D} with these actions:")
-                                Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py '[Shortcut Input]' && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Undercover Keys")
+                                Text("\u{2022} Receive URLs and Text from Share Sheet; if there's no input: Get Clipboard\n\u{2022} URL Encode [Shortcut Input]\n\u{2022} a-Shell: Execute Command  cd ~/Documents/undercover-keys && python3 ukget.py -- [URL Encoded Text] && open shortcuts://\n\u{2022} Wait to Return\n\u{2022} a-Shell: Get File  undercover-keys/song.m4a\n\u{2022} Open File in Undercover Keys")
                                     .font(.system(.footnote, design: .monospaced))
                                     .textSelection(.enabled)
                                 Text("4. Paste the link above, then tap Use a-Shell. To update a-Shell's downloader later, run the setup lines again.")
@@ -334,7 +396,7 @@ struct MakeMIDIView: View {
                             Button("Paste setup link") { pasteSetupLink() }.buttonStyle(.borderless)
                             TextField("Backend address", text: $savedBackend)
                                 .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                            TextField("Access key", text: $backendKey)
+                            SecureField("Access key", text: $backendKey)
                                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                         }
                     } header: { Text("Your Mac") } footer: {
@@ -344,9 +406,9 @@ struct MakeMIDIView: View {
                             Text("One time only: on your Mac run ./mac-service.sh install, copy the link it prints, then tap Paste setup link.")
                         }
                     }
-                    .onAppear { checkMac() }
+                    .onAppear { backendKey = KeychainHelper.backendKey; checkMac() }
                     .onChange(of: backend) { checkMac() }
-                    .onChange(of: backendKey) { checkMac() }
+                    .onChange(of: backendKey) { KeychainHelper.backendKey = backendKey; checkMac() }
                 }
                 if let error { Section { Text(error).foregroundStyle(.red) } }
                 if !report.isEmpty {
@@ -361,6 +423,7 @@ struct MakeMIDIView: View {
             .keysFormStyle()
             .onAppear {
                 if source == "link" && !useMac { source = "ipad" }
+                backendKey = KeychainHelper.backendKey
                 library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
                 // Songs opened because a song was just started (a tab, a shared file): show it at the top
                 if center.scrollToJob != nil { jumpToNewSong(proxy, delay: 0.45) }
@@ -451,7 +514,7 @@ struct MakeMIDIView: View {
         }
         let items = comps.queryItems ?? []
         if let b = items.first(where: { $0.name == "backend" })?.value { savedBackend = b }
-        if let k = items.first(where: { $0.name == "key" })?.value { backendKey = k }
+        if let k = items.first(where: { $0.name == "key" })?.value { backendKey = k; KeychainHelper.backendKey = k }
         if items.contains(where: { $0.name == "backend" }) { error = nil } else { error = "That isn't the setup link from your Mac." }
     }
 
@@ -480,8 +543,12 @@ struct MakeMIDIView: View {
             var changed = false
             for s in old {
                 guard let n = await MacBackend.name(for: "https://www.youtube.com/watch?v=\(s.title)", backend: base, key: key) else { continue }
-                if await MainActor.run(body: { !JobCenter.shared.active.isEmpty }) { break }  // don't move files under a running job
-                if SongLibrary.rename(s, to: SongLibrary.safeName(n)) { changed = true }
+                let renamed = await MainActor.run { () -> Bool? in
+                    guard JobCenter.shared.active.isEmpty else { return nil }  // don't move files under a running job
+                    return SongLibrary.rename(s, to: SongLibrary.safeName(n))
+                }
+                guard let renamed else { break }
+                if renamed { changed = true }
             }
             if changed { await MainActor.run { library = SongLibrary.all() } }
         }
@@ -582,7 +649,7 @@ enum MacBackend {
     static func name(for link: String, backend: String, key: String) async -> String? {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard var comps = URLComponents(string: base + "/api/name") else { return nil }
-        comps.queryItems = [URLQueryItem(name: "url", value: link), URLQueryItem(name: "key", value: key)]
+        comps.queryItems = [URLQueryItem(name: "url", value: link)]
         guard let url = comps.url else { return nil }
         var r = URLRequest(url: url, timeoutInterval: 60)
         r.setValue(key, forHTTPHeaderField: "X-Key")
@@ -594,9 +661,7 @@ enum MacBackend {
 
     static func ping(backend: String, key: String) async -> Bool {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard var comps = URLComponents(string: base + "/api/ping") else { return false }
-        comps.queryItems = [URLQueryItem(name: "key", value: key)]
-        guard let url = comps.url else { return false }
+        guard let url = URL(string: base + "/api/ping") else { return false }
         var r = URLRequest(url: url, timeoutInterval: 6)
         r.setValue(key, forHTTPHeaderField: "X-Key")
         guard let (_, resp) = try? await URLSession.shared.data(for: r) else { return false }
@@ -608,9 +673,9 @@ enum MacBackend {
     private static func request(_ path: String, backend: String, key: String, method: String = "GET",
                                 body: [String: String]? = nil, timeout: TimeInterval = 30) throws -> URLRequest {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard var comps = URLComponents(string: base + path) else { throw Failure(errorDescription: "The backend address isn't valid.") }
-        comps.queryItems = (comps.queryItems ?? []) + [URLQueryItem(name: "key", value: key)]
-        guard let url = comps.url else { throw Failure(errorDescription: "The backend address isn't valid.") }
+        guard let comps = URLComponents(string: base + path), let url = comps.url else {
+            throw Failure(errorDescription: "The backend address isn't valid.")
+        }
         var r = URLRequest(url: url, timeoutInterval: timeout)
         r.httpMethod = method
         r.setValue(key, forHTTPHeaderField: "X-Key")

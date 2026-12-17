@@ -181,13 +181,19 @@ final class JobCenter: ObservableObject {
 
     func cancel(_ id: UUID) {
         guard let j = job(id) else { return }
-        if j.kind == .device && deviceJob == id { deviceTask?.cancel() }
+        let runningOnDevice = (j.kind == .device && deviceJob == id)
+        if runningOnDevice { deviceTask?.cancel() }
         if j.kind == .mac, let macID = j.macID, j.isActive {
             MacTransfer.shared.cancel(jobID: id)
             Task { await MacBackend.cancel(macID, backend: j.backend, key: j.key) }
         }
         pollers[id]?.cancel(); pollers[id] = nil
-        remove(id)
+        runStart.removeValue(forKey: id)
+        jobs.removeAll { $0.id == id }
+        if !runningOnDevice {
+            try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(id.uuidString))
+        }
+        save()
     }
 
     func retry(_ id: UUID) {
@@ -205,6 +211,7 @@ final class JobCenter: ObservableObject {
     /// Takes a failed or finished job off the list.
     func remove(_ id: UUID) {
         jobs.removeAll { $0.id == id }
+        runStart.removeValue(forKey: id)
         try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(id.uuidString))
         save()
     }
@@ -408,23 +415,33 @@ final class JobCenter: ObservableObject {
 
     private func deviceEnded(_ id: UUID, _ r: Result<Pipeline.Output, Error>) {
         deviceTask = nil; deviceJob = nil
+        runStart.removeValue(forKey: id)
         UIApplication.shared.isIdleTimerDisabled = false
         let cut = leftScreenDuringRun
         leftScreenDuringRun = false
         switch r {
         case .success(let out):
             endContinuedProcessing(success: true)
-            if job(id)?.hasTab == true, let data = try? String(contentsOf: Self.folder(id).appendingPathComponent("tab.json"), encoding: .utf8) {
-                SongLibrary.saveTab(data, for: out.song)
+            if job(id) == nil {
+                // cancelled right as it finished: clean up its work directory now
+                try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(id.uuidString))
+            } else {
+                if job(id)?.hasTab == true, let data = try? String(contentsOf: Self.folder(id).appendingPathComponent("tab.json"), encoding: .utf8) {
+                    SongLibrary.saveTab(data, for: out.song)
+                }
+                done(id, song: out.song, report: out.report)
             }
-            done(id, song: out.song, report: out.report)
         case .failure(let e):
-            if job(id) == nil || e is CancellationError {
+            if job(id) == nil {
+                // user cancelled and removed this job: now safe to delete its work directory
+                try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(id.uuidString))
                 endContinuedProcessing(success: false)
             } else if cut {
-                // most likely iPadOS took the GPU (or the time) away when the app left the screen
-                update(id) { $0.state = .queued; $0.attempts -= 1; $0.stage = "Paused while the app was closed. Carries on when you come back." }
+                // most likely iPadOS took the GPU (or continued-processing time) away when the app left the screen
+                update(id) { $0.state = .queued; $0.attempts = max(0, $0.attempts - 1); $0.stage = "Paused while the app was closed. Carries on when you come back." }
                 save()
+                endContinuedProcessing(success: false)
+            } else if e is CancellationError {
                 endContinuedProcessing(success: false)
             } else {
                 endContinuedProcessing(success: false)
@@ -468,7 +485,7 @@ final class JobCenter: ObservableObject {
                 guard let self else { return }
                 self.leftScreenDuringRun = true
                 self.deviceTask?.cancel()
-                self.continued = nil
+                self.endContinuedProcessing(success: false)
             }
         }
     }
@@ -482,10 +499,11 @@ final class JobCenter: ObservableObject {
     }
 
     private func endContinuedProcessing(success: Bool) {
-        if #available(iOS 26.0, *), let t = continued as? BGContinuedProcessingTask {
+        let task = continued
+        continued = nil
+        if #available(iOS 26.0, *), let t = task as? BGContinuedProcessingTask {
             t.setTaskCompleted(success: success)
         }
-        continued = nil
     }
 
     // MARK: endings
@@ -494,8 +512,11 @@ final class JobCenter: ObservableObject {
         guard var j = job(id) else { return }
         j.state = .done; j.stage = "Ready"; j.progress = 1; j.songFile = song.name; j.report = report
         jobs.removeAll { $0.id == id }
+        runStart.removeValue(forKey: id)
         try? FileManager.default.removeItem(at: Self.root.appendingPathComponent(id.uuidString))
         save()
+        CloudSync.shared.clearDeleted(song.title)
+        CloudSync.shared.kick()
         if let report { UserDefaults.standard.set(report, forKey: "lastReport") }
         justFinished = j
         notify(title: "\(song.title) is ready", body: "Tap to practise it.", song: song)
@@ -503,6 +524,7 @@ final class JobCenter: ObservableObject {
 
     private func fail(_ id: UUID, _ message: String) {
         guard job(id) != nil else { return }
+        runStart.removeValue(forKey: id)
         update(id) { $0.state = .failed; $0.error = message; $0.stage = "" }
         save()
         if let j = job(id) {
@@ -558,9 +580,7 @@ final class MacTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendab
     func wait(for job: SongJob) {
         guard let macID = job.macID else { return }
         let base = job.backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard var comps = URLComponents(string: base + "/api/jobs/\(macID)/wait") else { return }
-        comps.queryItems = [URLQueryItem(name: "key", value: job.key)]
-        guard let url = comps.url else { return }
+        guard let url = URL(string: base + "/api/jobs/\(macID)/wait") else { return }
         var r = URLRequest(url: url)
         r.setValue(job.key, forHTTPHeaderField: "X-Key")
         let t = session.downloadTask(with: r)

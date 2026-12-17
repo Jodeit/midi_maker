@@ -16,10 +16,19 @@ final class MIDIBridge {
     private var connected: [MIDIEndpointRef] = []
     private var started = false
 
+    deinit {
+        for endpoint in connected where port != 0 {
+            MIDIPortDisconnectSource(port, endpoint)
+        }
+        connected = []
+        if port != 0 { MIDIPortDispose(port); port = 0 }
+        if outPort != 0 { MIDIPortDispose(outPort); outPort = 0 }
+        if client != 0 { MIDIClientDispose(client); client = 0 }
+    }
+
     func start() {
         if started { publishSources(); return }
-        started = true
-        MIDIClientCreateWithBlock("Keys" as CFString, &client) { [weak self] notification in
+        let clientStatus = MIDIClientCreateWithBlock("Keys" as CFString, &client) { [weak self] notification in
             switch notification.pointee.messageID {
             case .msgSetupChanged, .msgObjectAdded, .msgObjectRemoved:
                 DispatchQueue.main.async { self?.connectAllSources() }
@@ -27,7 +36,8 @@ final class MIDIBridge {
                 break
             }
         }
-        MIDIInputPortCreateWithProtocol(client, "Input" as CFString, ._1_0, &port) { [weak self] eventList, sourceRef in
+        guard clientStatus == noErr else { return }
+        let inStatus = MIDIInputPortCreateWithProtocol(client, "Input" as CFString, ._1_0, &port) { [weak self] eventList, sourceRef in
             let source = Int(bitPattern: sourceRef)
             let messages = MIDIBridge.messages(in: eventList)
             guard !messages.isEmpty else { return }
@@ -35,7 +45,17 @@ final class MIDIBridge {
             let batch = messages.map { (source, $0) }
             DispatchQueue.main.async { self?.onMessages?(batch) }
         }
-        MIDIOutputPortCreate(client, "Output" as CFString, &outPort)
+        guard inStatus == noErr else {
+            MIDIClientDispose(client); client = 0
+            return
+        }
+        let outStatus = MIDIOutputPortCreate(client, "Output" as CFString, &outPort)
+        guard outStatus == noErr else {
+            MIDIPortDispose(port); port = 0
+            MIDIClientDispose(client); client = 0
+            return
+        }
+        started = true
         connectAllSources()
     }
 

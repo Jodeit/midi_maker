@@ -46,10 +46,16 @@ public final class Transkun {
         let data = try Data(contentsOf: auxURL)
         let all = data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         var o = 0
-        func take(_ n: Int) -> [Float] { defer { o += n }; return Array(all[o..<o + n]) }
-        windows = take(6 * 4096); mel = take(2049 * 229)
-        velW1 = take(512 * 768); velB1 = take(512); velW2 = take(128 * 512); velB2 = take(128)
-        ofW1 = take(512 * 768); ofB1 = take(512); ofW2 = take(4 * 512); ofB2 = take(4)
+        func take(_ n: Int) throws -> [Float] {
+            guard o + n <= all.count else {
+                throw NSError(domain: "Transkun", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 has the wrong size"])
+            }
+            defer { o += n }
+            return Array(all[o..<o + n])
+        }
+        windows = try take(6 * 4096); mel = try take(2049 * 229)
+        velW1 = try take(512 * 768); velB1 = try take(512); velW2 = try take(128 * 512); velB2 = try take(128)
+        ofW1 = try take(512 * 768); ofB1 = try take(512); ofW2 = try take(4 * 512); ofB2 = try take(4)
         guard o == all.count else {
             throw NSError(domain: "Transkun", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 has the wrong size"])
         }
@@ -59,9 +65,12 @@ public final class Transkun {
     // MARK: - Whole song
 
     public func transcribe(left: [Float], right: [Float], progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
-        try left.withUnsafeBufferPointer { l in
+        let n = min(left.count, right.count)
+        guard n > 0 else { return ([], Timing()) }
+        return try left.withUnsafeBufferPointer { l in
             try right.withUnsafeBufferPointer { r in
-                try transcribe(count: l.count, left: l.baseAddress!, right: r.baseAddress!, progress: progress)
+                guard let lb = l.baseAddress, let rb = r.baseAddress else { return ([], Timing()) }
+                return try transcribe(count: n, left: lb, right: rb, progress: progress)
             }
         }
     }
@@ -151,7 +160,7 @@ public final class Transkun {
     private func transcribeSegment(_ seg: [[Float]], forcedStart: [Int], lastFrameIdx: Int,
                                    timing: inout Timing) throws -> ([TranscribedNote], [Int]) {
         var t0 = CFAbsoluteTimeGetCurrent()
-        let (features, T) = frontEnd(seg)
+        let (features, T) = try frontEnd(seg)
         timing.frontEnd += CFAbsoluteTimeGetCurrent() - t0
 
         t0 = CFAbsoluteTimeGetCurrent()
@@ -307,14 +316,22 @@ public final class Transkun {
 
     // MARK: - Front end (makeFrame + gain normalisation + MelSpectrum)
 
-    private func frontEnd(_ seg: [[Float]]) -> (MLMultiArray, Int) {
+    private func frontEnd(_ seg: [[Float]]) throws -> (MLMultiArray, Int) {
         let hop = Self.hop, n = Self.win, len = seg[0].count
         let T = Int((Double(len) / Double(hop)).rounded(.up)) + 1
         let padded = (T - 1) * hop + n
         // zero-padded signals with n/2 on the left
         let p = seg.map { ch -> [Float] in
             var out = [Float](repeating: 0, count: padded)
-            out.withUnsafeMutableBufferPointer { d in ch.withUnsafeBufferPointer { (d.baseAddress! + n / 2).update(from: $0.baseAddress!, count: len) } }
+            if len > 0 {
+                out.withUnsafeMutableBufferPointer { d in
+                    ch.withUnsafeBufferPointer { s in
+                        if let db = d.baseAddress, let sb = s.baseAddress {
+                            (db + n / 2).update(from: sb, count: len)
+                        }
+                    }
+                }
+            }
             return out
         }
         // mean / std over the frames tensor [2, T, n]: each sample counts once per frame it is in
@@ -327,7 +344,7 @@ public final class Transkun {
         }
         let N = Double(2 * T * n)
         let mean = sum / N
-        let std = ((sumSq - N * mean * mean) / (N - 1)).squareRoot()
+        let std = max(0, (sumSq - N * mean * mean) / max(1, N - 1)).squareRoot()
         let a = Float(1 / (std + 1e-8)), b = Float(-mean / (std + 1e-8))
 
         // power spectra, averaged over the 2 channels: power[(t*6 + w) * 2049 + k]. Both channels go through one
@@ -378,7 +395,7 @@ public final class Transkun {
         var count = Int32(melOut.count)
         melOut = vDSP.add(eps, melOut)
         melOut.withUnsafeMutableBufferPointer { vvlogf($0.baseAddress!, $0.baseAddress!, &count) }
-        let features = try! MLMultiArray(shape: [1, NSNumber(value: T), NSNumber(value: Self.nMels), NSNumber(value: Self.nWins)], dataType: .float32)
+        let features = try MLMultiArray(shape: [1, NSNumber(value: T), NSNumber(value: Self.nMels), NSNumber(value: Self.nWins)], dataType: .float32)
         let fp = features.dataPointer.bindMemory(to: Float.self, capacity: T * Self.nMels * Self.nWins)
         melOut.withUnsafeBufferPointer { lg in
             for t in 0..<T {

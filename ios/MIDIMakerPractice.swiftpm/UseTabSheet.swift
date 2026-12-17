@@ -43,7 +43,7 @@ struct UseTabSheet: View {
     @AppStorage(MacLink.key) private var useMac = false
     /// The Mac's address, or "" while Keys is iPad-only (see MacLink).
     private var backend: String { useMac ? savedBackend : "" }
-    @AppStorage("backendKey") private var backendKey = ""
+    private var backendKey: String { KeychainHelper.backendKey }
     @State private var video = ""
     @State private var pasted = ""
     @State private var added = false
@@ -87,6 +87,19 @@ struct UseTabSheet: View {
 
     private var name: String {
         SongLibrary.safeName([picked.title, picked.artist].filter { !$0.isEmpty }.joined(separator: " - "))
+    }
+
+    /// Validated canonical YouTube watch link parsed from `pasted`, or nil if empty/invalid.
+    private var validPastedLink: String? {
+        let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty else { return nil }
+        let urlString = p.lowercased().hasPrefix("http://") || p.lowercased().hasPrefix("https://") ? p : "https://" + p
+        guard let url = URL(string: urlString),
+              let scheme = url.scheme?.lowercased(), (scheme == "https" || scheme == "http"),
+              let host = url.host?.lowercased(),
+              (host == "youtube.com" || host.hasSuffix(".youtube.com") || host == "youtu.be"),
+              let id = YouTubeDirect.videoID(p) else { return nil }
+        return "https://www.youtube.com/watch?v=\(id)"
     }
 
     var body: some View {
@@ -144,7 +157,7 @@ struct UseTabSheet: View {
                             .foregroundStyle(Color(red: 0.18, green: 0.9, blue: 0.77))
                     } else {
                         Button("Make this song") { make() }
-                            .disabled(pasted.contains("http") ? false : video.isEmpty)
+                            .disabled(validPastedLink == nil && (!pasted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || video.isEmpty))
                     }
                 } footer: {
                     Text(onMac
@@ -195,7 +208,20 @@ struct UseTabSheet: View {
         guard !added else { return }
         error = nil
         let p = pasted.trimmingCharacters(in: .whitespacesAndNewlines)
-        let link = p.contains("http") ? p : "https://www.youtube.com/watch?v=\(video)"
+        let link: String
+        if !p.isEmpty {
+            guard let valid = validPastedLink else {
+                error = "That doesn't look like a YouTube video link."
+                return
+            }
+            link = valid
+        } else {
+            guard YouTubeEmbed.isValidVideoID(video) else {
+                error = "Pick a recording or paste a YouTube link first."
+                return
+            }
+            link = "https://www.youtube.com/watch?v=\(video)"
+        }
         if onMac {
             JobCenter.shared.makeOnMac(link: link, title: name, trim: trimIntro, tab: picked.data, backend: backend, key: backendKey)
         } else {
