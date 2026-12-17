@@ -1,13 +1,15 @@
 // Built-in 5-minute coffee-shop demos (100% public domain, instantly recognizable, single-note right-hand friendly
 // for zoomed-in iPad practice). Also exported as standard MIDI files for the iOS Song Library (docs/demos/*.mid).
-//   - rising (default): House of the Rising Sun (Traditional — iconic rock/folk arpeggio riff + melody)
-//   - canon:            Pachelbel's Canon in C major (great backup & duet, all white keys)
-//   - gymnopedie:       Erik Satie's Gymnopédie No. 1 (chill coffee-shop vibe, iPad-friendly left hand)
+//   - prelude (default): Bach's Prelude in C Major (BWV 846) — 100% single-note rolling arpeggios, timeless showcase
+//   - rising:            House of the Rising Sun (Traditional — iconic rock/folk arpeggio riff + melody)
+//   - canon:             Pachelbel's Canon in C major (great backup & duet, all white keys)
+//   - gymnopedie:        Erik Satie's Gymnopédie No. 1 (chill coffee-shop vibe, iPad-friendly left hand)
 import { buildScore, gridFromTempo } from './score.js';
 
 export const DEMOS = [
-  { id: 'rising', title: 'House of the Rising Sun', subtitle: 'Traditional · 5-min riff & melody' },
-  { id: 'canon', title: 'Canon in C - Pachelbel', subtitle: 'All white keys · great for duets' },
+  { id: 'prelude', title: 'Prelude in C - Bach', subtitle: 'BWV 846 · hypnotic 5-min arpeggios' },
+  { id: 'rising', title: 'House of the Rising Sun', subtitle: 'Traditional · rolling riff & melody' },
+  { id: 'canon', title: 'Canon in C - Pachelbel', subtitle: 'All white keys · fun for duets' },
   { id: 'gymnopedie', title: 'Gymnopédie No. 1 - Satie', subtitle: 'Slow coffee-shop classic' },
 ];
 export const DEMO_TITLE = DEMOS[0].title;
@@ -30,7 +32,105 @@ function helpers(bpm) {
   return { beat, at, push, seq };
 }
 
-/** Default demo: House of the Rising Sun (Traditional, A minor, 3/4 rolling 6/8 sway at 132 BPM, 32 bars). */
+/** Default demo: J.S. Bach — Prelude in C Major, BWV 846 (complete 35 bars, 4/4 at 76 BPM).
+ *  Each bar is two halves of [LH1, LH2 | RH1, RH2, RH3, RH1, RH2, RH3] — 100% single notes in the right hand! */
+export function makePreludeInC() {
+  const bpm = 76, { beat, at, push } = helpers(bpm);
+  const R = [], L = [];
+  // Bars 1–32: [chord, lh1, lh2, rh1, rh2, rh3]
+  const bars = [
+    ['C',       60, 64, 67, 72, 76], // 1
+    ['Dm7/C',   60, 62, 69, 74, 77], // 2
+    ['G7/B',    59, 62, 67, 74, 77], // 3
+    ['C',       60, 64, 67, 72, 76], // 4
+    ['Am/C',    60, 64, 69, 76, 81], // 5
+    ['D7/C',    60, 62, 66, 69, 74], // 6
+    ['G/B',     59, 62, 67, 74, 79], // 7
+    ['Cmaj7/B', 59, 60, 64, 67, 72], // 8
+    ['Am7',     57, 60, 64, 67, 72], // 9
+    ['D7',      50, 57, 62, 66, 72], // 10
+    ['G',       55, 59, 62, 67, 71], // 11
+    ['C#dim7',  55, 58, 64, 67, 73], // 12
+    ['Dm/F',    53, 57, 62, 69, 74], // 13
+    ['Bdim7',   53, 56, 62, 65, 71], // 14
+    ['C/E',     52, 55, 60, 67, 72], // 15
+    ['Fmaj7/E', 52, 53, 57, 60, 65], // 16
+    ['Dm7',     50, 53, 57, 60, 65], // 17
+    ['G7',      43, 50, 55, 59, 65], // 18
+    ['C',       48, 52, 55, 60, 64], // 19
+    ['C7',      48, 55, 58, 60, 64], // 20
+    ['Fmaj7',   41, 53, 57, 60, 64], // 21
+    ['F#dim7',  42, 48, 57, 60, 63], // 22
+    ['Abdim7',  44, 53, 59, 60, 62], // 23
+    ['G7',      43, 53, 55, 59, 62], // 24
+    ['C/G',     43, 52, 55, 60, 64], // 25
+    ['G7sus4',  43, 50, 55, 60, 65], // 26
+    ['G7',      43, 50, 55, 59, 65], // 27
+    ['F#dim7',  43, 51, 57, 60, 66], // 28
+    ['C/G',     43, 52, 55, 60, 67], // 29
+    ['G7sus4',  43, 50, 55, 60, 65], // 30
+    ['G7',      43, 50, 55, 59, 65], // 31
+    ['C7',      36, 48, 55, 58, 64], // 32
+  ];
+  bars.forEach(([, l1, l2, r1, r2, r3], idx) => {
+    for (const half of [0, 2]) {
+      const b = idx * 4 + half;
+      push(L, b, 1.95, l1, 0.56);
+      push(L, b + 0.25, 1.70, l2, 0.52);
+      push(R, b + 0.50, 0.30, r1, 0.68);
+      push(R, b + 0.75, 0.30, r2, 0.72);
+      push(R, b + 1.00, 0.30, r3, 0.76);
+      push(R, b + 1.25, 0.30, r1, 0.66);
+      push(R, b + 1.50, 0.30, r2, 0.70);
+      push(R, b + 1.75, 0.30, r3, 0.74);
+    }
+  });
+  // Bar 33 (F/C -> Dm7/C): sustained low C pedal + descending 16th-note ripple
+  {
+    const b = 32 * 4;
+    push(L, b, 3.9, 36, 0.60);
+    push(L, b + 0.25, 3.65, 48, 0.54);
+    const run33 = [53, 57, 60, 65, 60, 57, 60, 57, 53, 57, 53, 50, 53, 50];
+    run33.forEach((p, k) => push(R, b + 0.5 + k * 0.25, 0.28, p, 0.72));
+  }
+  // Bar 34 (G7/C): soaring cadenza over low C-B pedal
+  {
+    const b = 33 * 4;
+    push(L, b, 3.9, 36, 0.60);
+    push(L, b + 0.25, 3.65, 47, 0.54);
+    const run34 = [67, 71, 74, 77, 74, 71, 74, 71, 67, 71, 62, 65, 64, 62];
+    run34.forEach((p, k) => push(R, b + 0.5 + k * 0.25, 0.28, p, 0.76));
+  }
+  // Bar 35 (C): final resonant C major resolution
+  {
+    const b = 34 * 4;
+    push(L, b, 4.0, [36, 48], 0.64);
+    push(R, b, 4.0, [64, 67, 72], 0.80);
+  }
+
+  const duration = 35 * 4 * beat;
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[0].title,
+    gridFromTempo(bpm, 4, duration));
+  sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 4;
+  sc.sheet = { key: 'C', demo: true };
+  sc.chords = [
+    ...bars.map(([name], i) => ({ t: at(i * 4), d: +(4 * beat).toFixed(4), name })),
+    { t: at(32 * 4), d: +(4 * beat).toFixed(4), name: 'F/C' },
+    { t: at(33 * 4), d: +(4 * beat).toFixed(4), name: 'G7/C' },
+    { t: at(34 * 4), d: +(4 * beat).toFixed(4), name: 'C' },
+  ];
+  sc.sections = [
+    { t: at(0), name: 'Opening' },
+    { t: at(4 * 4), name: 'To G Major' },
+    { t: at(11 * 4), name: 'The Descent' },
+    { t: at(19 * 4), name: 'The Tension' },
+    { t: at(27 * 4), name: 'The Resolution' },
+  ];
+  return sc;
+}
+
+/** House of the Rising Sun (Traditional, A minor, 3/4 rolling 6/8 sway at 132 BPM, 32 bars). */
 export function makeRisingSun() {
   const bpm = 132, { beat, at, push, seq } = helpers(bpm);
   const R = [], L = [];
@@ -116,7 +216,7 @@ export function makeRisingSun() {
   push(L, 93, 3.0, [45, 52], 0.62);
 
   const duration = 96 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[0].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[1].title,
     gridFromTempo(bpm, 3, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 3;
@@ -190,7 +290,7 @@ export function makeCanon() {
   push(L, 64, 4, [48, 55, 60], 0.62);
 
   const duration = 68 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[1].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[2].title,
     gridFromTempo(bpm, 4, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 4;
@@ -242,7 +342,7 @@ export function makeGymnopedie() {
   ]);
 
   const duration = 51 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[2].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[3].title,
     gridFromTempo(bpm, 3, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 3;
@@ -262,10 +362,11 @@ export function makeGymnopedie() {
   return sc;
 }
 
-export function makeDemo(id = 'rising') {
+export function makeDemo(id = 'prelude') {
+  if (id === 'rising') return makeRisingSun();
   if (id === 'canon') return makeCanon();
   if (id === 'gymnopedie') return makeGymnopedie();
-  return makeRisingSun();
+  return makePreludeInC();
 }
 
 /** Encode a demo score as a Standard MIDI File (Type 1: meta track + Right Hand + Left Hand). */

@@ -200,7 +200,8 @@ struct DemoItem: Identifiable, Equatable {
 
 enum DemoCatalog {
     static let items: [DemoItem] = [
-        DemoItem(id: "rising", title: "House of the Rising Sun", subtitle: "Traditional \u{00B7} 5-min riff & melody"),
+        DemoItem(id: "prelude", title: "Prelude in C - Bach", subtitle: "BWV 846 \u{00B7} hypnotic 5-min arpeggios"),
+        DemoItem(id: "rising", title: "House of the Rising Sun", subtitle: "Traditional \u{00B7} rolling riff & melody"),
         DemoItem(id: "canon", title: "Canon in C - Pachelbel", subtitle: "All white keys \u{00B7} fun for duets"),
         DemoItem(id: "gymnopedie", title: "Gymnop\u{00E9}die No. 1 - Satie", subtitle: "Slow coffee-shop classic"),
     ]
