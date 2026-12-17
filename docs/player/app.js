@@ -28,7 +28,7 @@ import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
-import { makeDemo, DEMOS } from './demo.js';
+import { makeDemo } from './demo.js';
 
 const $ = (id) => document.getElementById(id);
 const storeSet = (k, v) => { try { localStorage[k] = v; } catch {} };
@@ -44,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-5';
+export const PLAYER_VERSION = '2026.12.17-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -831,8 +831,8 @@ async function loadFromQuery() {
   openDemo();
 }
 
-/** Open a built-in 5-minute coffee-shop demo in zoomed right-hand practice mode. */
-function openDemo(startChunk = false, id = $('demoSel')?.value || 'canon') {
+/** Open the built-in 5-minute demo in zoomed right-hand practice mode. */
+function openDemo(startChunk = false, id = 'rising') {
   const sc = makeDemo(id);
   // On first launch (or when explicitly starting the demo), focus tightly on the right hand for iPad touchscreen play
   let savedZoom = null;
@@ -852,8 +852,6 @@ function openDemo(startChunk = false, id = $('demoSel')?.value || 'canon') {
     if (engine && !engine.playing) togglePlay();
   }
 }
-for (const d of DEMOS) $('demoSel').append(new Option(d.label, d.id));
-$('demoBtn').onclick = () => { pop('opts', false); openDemo(true, $('demoSel').value); };
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0];

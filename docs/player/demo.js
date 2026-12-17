@@ -1,16 +1,16 @@
-// Built-in 5-minute coffee-shop demos (all 100% public domain, instantly recognizable, arranged for
-// zoomed-in one-hand iPad practice):
-//   - canon (default): Pachelbel's Canon in C major (all white keys, zero pickups, builds from lush theme to cascade)
-//   - gymnopedie:      Erik Satie's Gymnopédie No. 1 (chill coffee-shop classic)
-//   - furelise:        Beethoven's Für Elise (classic opening + theme + bright turn)
+// Built-in 5-minute coffee-shop demos (100% public domain, instantly recognizable, single-note right-hand friendly
+// for zoomed-in iPad practice). Also exported as standard MIDI files for the iOS Song Library (docs/demos/*.mid).
+//   - rising (default): House of the Rising Sun (Traditional — iconic rock/folk arpeggio riff + melody)
+//   - canon:            Pachelbel's Canon in C major (great backup & duet, all white keys)
+//   - gymnopedie:       Erik Satie's Gymnopédie No. 1 (chill coffee-shop vibe, iPad-friendly left hand)
 import { buildScore, gridFromTempo } from './score.js';
 
 export const DEMOS = [
-  { id: 'canon', label: 'Canon in C – Pachelbel' },
-  { id: 'gymnopedie', label: 'Gymnopédie No. 1 – Satie' },
-  { id: 'furelise', label: 'Für Elise – Beethoven' },
+  { id: 'rising', title: 'House of the Rising Sun', subtitle: 'Traditional · 5-min riff & melody' },
+  { id: 'canon', title: 'Canon in C - Pachelbel', subtitle: 'All white keys · great for duets' },
+  { id: 'gymnopedie', title: 'Gymnopédie No. 1 - Satie', subtitle: 'Slow coffee-shop classic' },
 ];
-export const DEMO_TITLE = 'Canon in C – Pachelbel (Demo)';
+export const DEMO_TITLE = DEMOS[0].title;
 
 function helpers(bpm) {
   const beat = 60 / bpm;
@@ -30,18 +30,123 @@ function helpers(bpm) {
   return { beat, at, push, seq };
 }
 
-/** Default demo: Pachelbel's Canon in C major (100% white keys, 4/4 at 76 BPM, 17 bars). */
+/** Default demo: House of the Rising Sun (Traditional, A minor, 3/4 rolling 6/8 sway at 132 BPM, 32 bars). */
+export function makeRisingSun() {
+  const bpm = 132, { beat, at, push, seq } = helpers(bpm);
+  const R = [], L = [];
+
+  // Rolling 6-eighth-note arpeggio bar (beats 0, 0.5, 1, 1.5, 2, 2.5) — 100% single notes!
+  const arp = (bar, [a, b, c, d], bass) => {
+    const b0 = bar * 3;
+    seq(R, b0, [
+      [a, 0.5, 0.76], [b, 0.5, 0.70], [c, 0.5, 0.74], [d, 0.5, 0.80], [c, 0.5, 0.70], [b, 0.5, 0.66],
+    ]);
+    push(L, b0, 2.8, bass, 0.58);
+  };
+  const AM = [57, 60, 64, 69], C = [60, 64, 67, 72], D = [62, 66, 69, 74], F = [60, 65, 69, 72], E = [59, 64, 68, 71];
+
+  // --- Chunk 1: The Riff (Bars 1–8, beats 0..24) — the legendary intro arpeggio (A3..D5, single notes!) ---
+  arp(0, AM, [45, 52]); // Am
+  arp(1, C,  [48, 55]); // C
+  arp(2, D,  [50, 57]); // D
+  arp(3, F,  [41, 48]); // F
+  arp(4, AM, [45, 52]); // Am
+  arp(5, E,  [40, 47]); // E
+  arp(6, AM, [45, 52]); // Am
+  arp(7, E,  [40, 47]); // E
+
+  // Left-hand rolling bass sway for the vocal verse & climb
+  const sway = (bar, [r, f, o]) => {
+    const b0 = bar * 3;
+    push(L, b0, 1.0, r, 0.58);
+    push(L, b0 + 1.0, 0.5, f, 0.50);
+    push(L, b0 + 1.5, 1.0, o, 0.54);
+    push(L, b0 + 2.5, 0.5, f, 0.48);
+  };
+
+  // --- Chunk 2: The Verse (Bars 9–16, beats 24..48) — "There is a house in New Orleans..." ---
+  seq(R, 24, [
+    [69, 1.0, 0.78], [71, 0.5, 0.72], [72, 1.0, 0.80], [72, 0.5, 0.74], // Bar 9  (Am): A4 B4 C5 C5
+    [76, 1.0, 0.82], [74, 0.5, 0.74], [72, 1.5, 0.78],                  // Bar 10 (C):  E5 D5 C5
+    [74, 1.5, 0.80], [69, 0.5, 0.70], [69, 1.0, 0.74],                  // Bar 11 (D):  D5 A4 A4
+    [72, 1.5, 0.80], [69, 0.5, 0.70], [69, 1.0, 0.74],                  // Bar 12 (F):  C5 A4 A4
+    [69, 1.0, 0.78], [71, 0.5, 0.72], [72, 1.0, 0.80], [72, 0.5, 0.74], // Bar 13 (Am): A4 B4 C5 C5
+    [76, 1.0, 0.82], [74, 0.5, 0.74], [72, 1.5, 0.78],                  // Bar 14 (C):  E5 D5 C5
+    [71, 1.5, 0.80], [68, 0.5, 0.72], [71, 1.0, 0.78],                  // Bar 15 (E):  B4 G#4 B4
+    [71, 2.5, 0.76], [null, 0.5],                                       // Bar 16 (E):  B4
+  ]);
+  sway(8,  [45, 52, 57]); // Am
+  sway(9,  [48, 55, 60]); // C
+  sway(10, [50, 57, 62]); // D
+  sway(11, [41, 48, 53]); // F
+  sway(12, [45, 52, 57]); // Am
+  sway(13, [48, 55, 60]); // C
+  sway(14, [40, 47, 52]); // E
+  sway(15, [40, 47, 56]); // E
+
+  // --- Chunk 3: The Climb (Bars 17–24, beats 48..72) — dramatic soaring second half ---
+  seq(R, 48, [
+    [76, 1.5, 0.84], [76, 0.5, 0.76], [76, 1.0, 0.82],                  // Bar 17 (Am): E5 E5 E5
+    [79, 1.0, 0.86], [76, 0.5, 0.76], [76, 1.5, 0.80],                  // Bar 18 (C):  G5 E5 E5
+    [74, 1.5, 0.82], [74, 0.5, 0.74], [74, 1.0, 0.78],                  // Bar 19 (D):  D5 D5 D5
+    [72, 1.0, 0.80], [69, 0.5, 0.72], [69, 1.5, 0.76],                  // Bar 20 (F):  C5 A4 A4
+    [69, 1.0, 0.78], [72, 0.5, 0.74], [76, 1.0, 0.82], [72, 0.5, 0.74], // Bar 21 (Am): A4 C5 E5 C5
+    [71, 1.5, 0.80], [68, 0.5, 0.72], [64, 1.0, 0.74],                  // Bar 22 (E):  B4 G#4 E4
+    [69, 1.5, 0.82], [72, 0.5, 0.74], [69, 1.0, 0.76],                  // Bar 23 (Am): A4 C5 A4
+    [71, 2.5, 0.78], [null, 0.5],                                       // Bar 24 (E):  B4
+  ]);
+  sway(16, [45, 52, 57]); // Am
+  sway(17, [48, 55, 60]); // C
+  sway(18, [50, 57, 62]); // D
+  sway(19, [41, 48, 53]); // F
+  sway(20, [45, 52, 57]); // Am
+  sway(21, [40, 47, 56]); // E
+  sway(22, [45, 52, 57]); // Am
+  sway(23, [40, 47, 56]); // E
+
+  // --- Chunk 4: The Outro Riff (Bars 25–32, beats 72..96) — brings the iconic riff home ---
+  arp(24, AM, [45, 52]); // Am
+  arp(25, C,  [48, 55]); // C
+  arp(26, D,  [50, 57]); // D
+  arp(27, F,  [41, 48]); // F
+  arp(28, AM, [45, 52]); // Am
+  arp(29, E,  [40, 47]); // E
+  arp(30, AM, [45, 52]); // Am
+  seq(R, 93, [[57, 0.5, 0.74], [60, 0.5, 0.76], [64, 0.5, 0.78], [69, 1.5, 0.84]]); // Bar 32: final Am roll
+  push(L, 93, 3.0, [45, 52], 0.62);
+
+  const duration = 96 * beat;
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[0].title,
+    gridFromTempo(bpm, 3, duration));
+  sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 3;
+  sc.sheet = { key: 'Am', demo: true };
+  const prog = [
+    'Am', 'C', 'D', 'F', 'Am', 'E', 'Am', 'E',
+    'Am', 'C', 'D', 'F', 'Am', 'C', 'E', 'E',
+    'Am', 'C', 'D', 'F', 'Am', 'E', 'Am', 'E',
+    'Am', 'C', 'D', 'F', 'Am', 'E', 'Am', 'Am',
+  ];
+  sc.chords = prog.map((name, i) => ({ t: at(i * 3), d: +(3 * beat).toFixed(4), name }));
+  sc.sections = [
+    { t: at(0), name: 'The Riff' },
+    { t: at(24), name: 'The Verse' },
+    { t: at(48), name: 'The Climb' },
+    { t: at(72), name: 'The Outro Riff' },
+  ];
+  return sc;
+}
+
+/** Pachelbel's Canon in C major (100% white keys, 4/4 at 76 BPM, 17 bars — fun backup & duet). */
 export function makeCanon() {
   const bpm = 76, { beat, at, push, seq } = helpers(bpm);
   const R = [], L = [];
-
-  // Lush rolling bass pattern over the iconic 8-chord progression: C G | Am Em | F C | F G
   const bassCycle = (bar0, style) => {
     const chords = [
-      [48, 55, 60], [43, 50, 55], // Bar 1: C, G
-      [45, 52, 57], [40, 47, 52], // Bar 2: Am, Em
-      [41, 48, 53], [48, 55, 60], // Bar 3: F, C
-      [41, 48, 53], [43, 50, 55], // Bar 4: F, G
+      [48, 55, 60], [43, 50, 55],
+      [45, 52, 57], [40, 47, 52],
+      [41, 48, 53], [48, 55, 60],
+      [41, 48, 53], [43, 50, 55],
     ];
     chords.forEach(([r, f, o], idx) => {
       const b = bar0 + idx * 2;
@@ -56,52 +161,39 @@ export function makeCanon() {
       }
     });
   };
-
-  // --- Chunk 1: The Theme (Bars 1–4, beats 0..16) — iconic singing half notes (G4..E5, 6 white keys) ---
   seq(R, 0, [
-    [76, 2, 0.78], [74, 2, 0.74], // E5 D5
-    [72, 2, 0.76], [71, 2, 0.72], // C5 B4
-    [69, 2, 0.74], [67, 2, 0.70], // A4 G4
-    [69, 2, 0.74], [71, 2, 0.76], // A4 B4
+    [76, 2, 0.78], [74, 2, 0.74], [72, 2, 0.76], [71, 2, 0.72],
+    [69, 2, 0.74], [67, 2, 0.70], [69, 2, 0.74], [71, 2, 0.76],
   ]);
   bassCycle(0, 'half');
-
-  // --- Chunk 2: The Flow (Bars 5–8, beats 16..32) — expressive quarter-note countermelody (G4..G5) ---
   seq(R, 16, [
-    [72, 1, 0.76], [76, 1, 0.78], [79, 1, 0.80], [74, 1, 0.74], // C: C5 E5 | G: G5 D5
-    [76, 1, 0.78], [72, 1, 0.74], [71, 1, 0.74], [67, 1, 0.70], // Am: E5 C5 | Em: B4 G4
-    [69, 1, 0.74], [72, 1, 0.76], [67, 1, 0.72], [76, 1, 0.78], // F: A4 C5 | C: G4 E5
-    [77, 1, 0.78], [72, 1, 0.74], [74, 1, 0.76], [71, 1, 0.74], // F: F5 C5 | G: D5 B4
+    [72, 1, 0.76], [76, 1, 0.78], [79, 1, 0.80], [74, 1, 0.74],
+    [76, 1, 0.78], [72, 1, 0.74], [71, 1, 0.74], [67, 1, 0.70],
+    [69, 1, 0.74], [72, 1, 0.76], [67, 1, 0.72], [76, 1, 0.78],
+    [77, 1, 0.78], [72, 1, 0.74], [74, 1, 0.76], [71, 1, 0.74],
   ]);
   bassCycle(16, 'arp');
-
-  // --- Chunk 3: The Cascade (Bars 9–12, beats 32..48) — the famous 8th-note party-piano run (E4..E5) ---
   const step4 = (b, [a, x, y, z]) => seq(R, b, [[a, 0.5, 0.78], [x, 0.5, 0.68], [y, 0.5, 0.72], [z, 0.5, 0.76]]);
-  step4(32, [76, 72, 74, 76]); // C:  E5 C5 D5 E5
-  step4(34, [74, 71, 72, 74]); // G:  D5 B4 C5 D5
-  step4(36, [72, 69, 71, 72]); // Am: C5 A4 B4 C5
-  step4(38, [71, 67, 69, 71]); // Em: B4 G4 A4 B4
-  step4(40, [69, 65, 67, 69]); // F:  A4 F4 G4 A4
-  step4(42, [67, 64, 65, 67]); // C:  G4 E4 F4 G4
-  step4(44, [69, 65, 67, 69]); // F:  A4 F4 G4 A4
-  step4(46, [71, 67, 69, 71]); // G:  B4 G4 A4 B4
+  step4(32, [76, 72, 74, 76]); step4(34, [74, 71, 72, 74]);
+  step4(36, [72, 69, 71, 72]); step4(38, [71, 67, 69, 71]);
+  step4(40, [69, 65, 67, 69]); step4(42, [67, 64, 65, 67]);
+  step4(44, [69, 65, 67, 69]); step4(46, [71, 67, 69, 71]);
   bassCycle(32, 'arp');
-
-  // --- Chunk 4: The Finale (Bars 13–17, beats 48..68) — harmonized theme resolving to a glowing C chord ---
   seq(R, 48, [
-    [[72, 76], 2, 0.80], [[71, 74], 2, 0.76], // C -> G
-    [[69, 72], 2, 0.78], [[67, 71], 2, 0.74], // Am -> Em
-    [[65, 69], 2, 0.76], [[64, 67], 2, 0.74], // F -> C
-    [[65, 69], 2, 0.78], [[67, 71], 2, 0.80], // F -> G
-    [[72, 76], 4, 0.84],                      // Bar 17: C major resolution
+    [[72, 76], 2, 0.80], [[71, 74], 2, 0.76],
+    [[69, 72], 2, 0.78], [[67, 71], 2, 0.74],
+    [[65, 69], 2, 0.76], [[64, 67], 2, 0.74],
+    [[65, 69], 2, 0.78], [[67, 71], 2, 0.80],
+    [[72, 76], 4, 0.84],
   ]);
   bassCycle(48, 'arp');
   push(L, 64, 4, [48, 55, 60], 0.62);
 
   const duration = 68 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMO_TITLE,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[1].title,
     gridFromTempo(bpm, 4, duration));
   sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 4;
   sc.sheet = { key: 'C', demo: true };
   const names = ['C', 'G', 'Am', 'Em', 'F', 'C', 'F', 'G'];
   sc.chords = [];
@@ -118,47 +210,42 @@ export function makeCanon() {
   return sc;
 }
 
-/** Erik Satie's Gymnopédie No. 1 (opening 20 bars, D major, 3/4 at 74 BPM — ultimate coffee-shop vibe). */
+/** Erik Satie's Gymnopédie No. 1 (iPad-friendly arrangement: single-note right hand + 2-note left-hand sway). */
 export function makeGymnopedie() {
   const bpm = 74, { beat, at, push, seq } = helpers(bpm);
   const R = [], L = [];
-  // Iconic swaying left-hand waltz: Gmaj7 (G2 -> B3+D4+F#4) <-> Dmaj7 (D2 -> A3+C#4+F#4)
-  const waltz = (bar, bass, chord) => {
+  // Gentle 2-note left-hand waltz (playable on iPad touchscreen, no 4-note stretches!)
+  const waltz = (bar, bass, dyad) => {
     const b = bar * 3;
     push(L, b, 2.8, bass, 0.50);
-    push(L, b + 1, 1.9, chord, 0.44);
+    push(L, b + 1, 1.9, dyad, 0.44);
   };
-  const G7 = [59, 62, 66], D7 = [57, 61, 66];
-  // Bars 0–3: hypnotic 4-bar accompaniment intro; Bars 4–19: the iconic floating melody
+  const G7 = [59, 66], D7 = [57, 61];
   for (let bar = 0; bar < 16; bar++) {
-    if (bar === 12) waltz(bar, 42, [57, 61, 66]);      // F#m7
-    else if (bar === 13) waltz(bar, 47, [59, 62, 66]); // Bm
-    else if (bar === 14) waltz(bar, 40, [59, 64, 67]); // Em
-    else if (bar === 15) waltz(bar, 45, [57, 61, 64]); // A7
+    if (bar === 12) waltz(bar, 42, [57, 61]);      // F#m7
+    else if (bar === 13) waltz(bar, 47, [59, 66]); // Bm
+    else if (bar === 14) waltz(bar, 40, [59, 64]); // Em
+    else if (bar === 15) waltz(bar, 45, [57, 64]); // A7
     else waltz(bar, bar % 2 === 0 ? 43 : 38, bar % 2 === 0 ? G7 : D7);
   }
   waltz(16, 38, D7);
-  // Melody starts at Bar 5 (beat 12): F#5 A5 G5 F#5 C#5 B4 C#5 D5 A4...
   seq(R, 12, [
-    [null, 1], [78, 1, 0.72], [81, 1, 0.76], // Bar 5: - F#5 A5
-    [79, 1, 0.74], [78, 1, 0.72], [73, 1, 0.70], // Bar 6: G5 F#5 C#5
-    [71, 1, 0.70], [73, 1, 0.72], [74, 1, 0.74], // Bar 7: B4 C#5 D5
-    [69, 3, 0.74],                               // Bar 8: A4 (held)
-    [66, 3, 0.72],                               // Bar 9: F#4 (held)
-    [66, 3, 0.70],                               // Bar 10: F#4
-    [66, 3, 0.68],                               // Bar 11: F#4
-    [66, 3, 0.70],                               // Bar 12: F#4
-    [null, 1], [78, 1, 0.74], [81, 1, 0.78],     // Bar 13: - F#5 A5
-    [79, 1, 0.76], [78, 1, 0.74], [73, 1, 0.72], // Bar 14: G5 F#5 C#5
-    [71, 1, 0.72], [73, 1, 0.74], [74, 1, 0.76], // Bar 15: B4 C#5 D5
-    [69, 3, 0.74],                               // Bar 16: A4
-    [73, 3, 0.76],                               // Bar 17: C#5
+    [null, 1], [78, 1, 0.72], [81, 1, 0.76],
+    [79, 1, 0.74], [78, 1, 0.72], [73, 1, 0.70],
+    [71, 1, 0.70], [73, 1, 0.72], [74, 1, 0.74],
+    [69, 3, 0.74],
+    [66, 3, 0.72], [66, 3, 0.70], [66, 3, 0.68], [66, 3, 0.70],
+    [null, 1], [78, 1, 0.74], [81, 1, 0.78],
+    [79, 1, 0.76], [78, 1, 0.74], [73, 1, 0.72],
+    [71, 1, 0.72], [73, 1, 0.74], [74, 1, 0.76],
+    [69, 3, 0.74], [73, 3, 0.76],
   ]);
 
   const duration = 51 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Gymnopédie No. 1 – Satie (Demo)',
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[2].title,
     gridFromTempo(bpm, 3, duration));
   sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 3;
   sc.sheet = { key: 'D', demo: true };
   sc.chords = [
     [0, 3, 'Gmaj7'], [3, 3, 'Dmaj7'], [6, 3, 'Gmaj7'], [9, 3, 'Dmaj7'],
@@ -175,66 +262,70 @@ export function makeGymnopedie() {
   return sc;
 }
 
-/** Beethoven's Für Elise (WoO 59, A minor, 3/4 at 126 BPM). */
-export function makeFurElise() {
-  const bpm = 126, { beat, at, push, seq } = helpers(bpm);
-  const R = [], L = [];
-  const lh = (barBeat, [a, b, c], lastDur = 0.55) => {
-    push(L, barBeat, 0.55, a, 0.56);
-    push(L, barBeat + 0.5, 0.55, b, 0.52);
-    push(L, barBeat + 1.0, lastDur, c, 0.54);
-  };
-  seq(R, 0, [
-    [null, 2.0], [76, 0.5, 0.72], [75, 0.5, 0.68],
-    [76, 0.5, 0.76], [75, 0.5, 0.68], [76, 0.5, 0.76], [71, 0.5, 0.72], [74, 0.5, 0.74], [72, 0.5, 0.70],
-    [69, 1.0, 0.78], [null, 0.5], [60, 0.5, 0.66], [64, 0.5, 0.70], [69, 0.5, 0.74],
-    [71, 1.0, 0.78], [null, 0.5], [64, 0.5, 0.66], [68, 0.5, 0.70], [71, 0.5, 0.74],
-    [72, 1.0, 0.80], [null, 0.5], [64, 0.5, 0.66], [76, 0.5, 0.74], [75, 0.5, 0.70],
-  ]);
-  lh(6, [45, 52, 57]); lh(9, [40, 52, 56]); lh(12, [45, 52, 57]);
-  seq(R, 15, [
-    [76, 0.5, 0.76], [75, 0.5, 0.68], [76, 0.5, 0.76], [71, 0.5, 0.72], [74, 0.5, 0.74], [72, 0.5, 0.70],
-    [69, 1.0, 0.78], [null, 0.5], [60, 0.5, 0.66], [64, 0.5, 0.70], [69, 0.5, 0.74],
-    [71, 1.0, 0.78], [null, 0.5], [64, 0.5, 0.68], [72, 0.5, 0.76], [71, 0.5, 0.72],
-    [69, 1.0, 0.80], [null, 0.5], [71, 0.5, 0.72], [72, 0.5, 0.74], [74, 0.5, 0.76],
-  ]);
-  lh(18, [45, 52, 57]); lh(21, [40, 52, 56]); lh(24, [45, 52, 57]);
-  seq(R, 27, [
-    [76, 1.5, 0.82], [67, 0.5, 0.68], [77, 0.5, 0.80], [76, 0.5, 0.76],
-    [74, 1.5, 0.80], [65, 0.5, 0.66], [76, 0.5, 0.78], [74, 0.5, 0.74],
-    [72, 1.5, 0.78], [64, 0.5, 0.66], [74, 0.5, 0.76], [72, 0.5, 0.72],
-    [71, 1.0, 0.78], [null, 0.5], [64, 0.5, 0.68], [76, 0.5, 0.74], [75, 0.5, 0.70],
-  ]);
-  lh(27, [48, 55, 60]); lh(30, [43, 55, 59]); lh(33, [45, 52, 57]); lh(36, [40, 52, 64]);
-  seq(R, 39, [
-    [76, 0.5, 0.76], [75, 0.5, 0.68], [76, 0.5, 0.76], [71, 0.5, 0.72], [74, 0.5, 0.74], [72, 0.5, 0.70],
-    [69, 1.0, 0.78], [null, 0.5], [60, 0.5, 0.66], [64, 0.5, 0.70], [69, 0.5, 0.74],
-    [71, 1.0, 0.78], [null, 0.5], [64, 0.5, 0.68], [72, 0.5, 0.76], [71, 0.5, 0.72],
-    [69, 2.5, 0.84],
-  ]);
-  lh(42, [45, 52, 57]); lh(45, [40, 52, 56]); lh(48, [45, 52, 57], 2.0);
-  const duration = 51 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Für Elise – Beethoven (Demo)',
-    gridFromTempo(bpm, 3, duration));
-  sc.demo = true;
-  sc.sheet = { key: 'Am', demo: true };
-  sc.chords = [
-    [6, 3, 'Am'], [9, 3, 'E'], [12, 3, 'Am'],
-    [18, 3, 'Am'], [21, 3, 'E'], [24, 3, 'Am'],
-    [27, 3, 'C'], [30, 3, 'G'], [33, 3, 'Am'], [36, 3, 'E'],
-    [42, 3, 'Am'], [45, 3, 'E'], [48, 3, 'Am'],
-  ].map(([b, d, name]) => ({ t: at(b), d: +(d * beat).toFixed(4), name }));
-  sc.sections = [
-    { t: at(0), name: 'The Hook' },
-    { t: at(15), name: 'The Answer' },
-    { t: at(27), name: 'The Bright Turn' },
-    { t: at(39), name: 'The Return' },
-  ];
-  return sc;
+export function makeDemo(id = 'rising') {
+  if (id === 'canon') return makeCanon();
+  if (id === 'gymnopedie') return makeGymnopedie();
+  return makeRisingSun();
 }
 
-export function makeDemo(id = 'canon') {
-  if (id === 'gymnopedie') return makeGymnopedie();
-  if (id === 'furelise') return makeFurElise();
-  return makeCanon();
+/** Encode a demo score as a Standard MIDI File (Type 1: meta track + Right Hand + Left Hand). */
+export function scoreToMidi(score) {
+  const ppq = 480;
+  const bpm = score.bpm || 120;
+  const bpb = score.bpb || 4;
+  const usPerBeat = Math.round(60_000_000 / bpm);
+  const toTick = (s) => Math.max(0, Math.round((s * bpm / 60) * ppq));
+  const enc = new TextEncoder();
+  const vlq = (v) => {
+    let n = Math.max(0, v | 0);
+    const out = [n & 0x7f];
+    while ((n >>= 7) > 0) out.push((n & 0x7f) | 0x80);
+    return out.reverse();
+  };
+  const metaText = (type, str) => {
+    const b = Array.from(enc.encode(str));
+    return [0xff, type, ...vlq(b.length), ...b];
+  };
+  const trackChunk = (events) => {
+    events.sort((a, b) => a.tick - b.tick || a.ord - b.ord);
+    const body = [];
+    let last = 0;
+    for (const e of events) {
+      body.push(...vlq(Math.max(0, e.tick - last)), ...e.bytes);
+      last = Math.max(last, e.tick);
+    }
+    body.push(0x00, 0xff, 0x2f, 0x00);
+    const len = body.length;
+    return [0x4d, 0x54, 0x72, 0x6b, (len >> 24) & 255, (len >> 16) & 255, (len >> 8) & 255, len & 255, ...body];
+  };
+
+  const meta = [
+    { tick: 0, ord: 0, bytes: metaText(0x03, score.title || 'Demo') },
+    { tick: 0, ord: 1, bytes: [0xff, 0x51, 0x03, (usPerBeat >> 16) & 255, (usPerBeat >> 8) & 255, usPerBeat & 255] },
+    { tick: 0, ord: 2, bytes: [0xff, 0x58, 0x04, bpb, 2, 24, 8] },
+  ];
+  if (score.sheet?.key) meta.push({ tick: 0, ord: 3, bytes: metaText(0x01, `midi_maker:key=${score.sheet.key}`) });
+  for (const s of score.sections || []) {
+    meta.push({ tick: 0, ord: 4, bytes: metaText(0x01, `midi_maker:section=${s.t.toFixed(3)}:${s.name}`) });
+  }
+  for (const c of score.chords || []) {
+    meta.push({ tick: 0, ord: 5, bytes: metaText(0x01, `midi_maker:chord=${c.t.toFixed(3)}:${c.d.toFixed(3)}:${c.name}`) });
+  }
+
+  const handTrack = (name, ch, hand) => {
+    const ev = [{ tick: 0, ord: 0, bytes: metaText(0x03, name) }];
+    for (const n of score.notes) {
+      if (n.hand !== hand) continue;
+      const t0 = toTick(n.t), t1 = Math.max(t0 + 1, toTick(n.t + n.d));
+      const p = Math.max(0, Math.min(127, Math.round(n.p)));
+      const vel = Math.max(1, Math.min(127, Math.round((n.v ?? 0.72) * 127)));
+      ev.push({ tick: t0, ord: 2, bytes: [0x90 | ch, p, vel] });
+      ev.push({ tick: t1, ord: 1, bytes: [0x80 | ch, p, 0] });
+    }
+    return trackChunk(ev);
+  };
+
+  const tracks = [trackChunk(meta), handTrack('Right Hand', 0, 'R'), handTrack('Left Hand', 1, 'L')];
+  const hdr = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, tracks.length, (ppq >> 8) & 255, ppq & 255];
+  return new Uint8Array([...hdr, ...tracks.flat()]);
 }

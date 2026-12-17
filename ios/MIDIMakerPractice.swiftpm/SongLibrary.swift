@@ -14,6 +14,7 @@ struct Song: Identifiable, Equatable {
     var id: String { midiURL.path }
     var name: String { midiURL.lastPathComponent }
     var title: String { midiURL.deletingPathExtension().lastPathComponent }
+    var isDemo: Bool { DemoCatalog.isDemo(title) }
 
     /// Backing tracks in the order the player lists them, and the file each lives in.
     static let tracks = ["vocals", "band", "song", "drums", "bass", "guitar", "piano", "other"]
@@ -181,5 +182,83 @@ enum SongLibrary {
             cleaned = String(cleaned.dropFirst()).trimmingCharacters(in: .whitespaces)
         }
         return cleaned.isEmpty ? "song" : String(cleaned.prefix(80))
+    }
+}
+
+/// Built-in starter demos seeded once into the Song Library (with a "Demo" badge), deletable and re-downloadable.
+struct DemoItem: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let subtitle: String
+    var remoteURL: URL { URL(string: "https://jodeit.github.io/midi_maker/demos/\(id).mid")! }
+    var localURL: URL { SongLibrary.url(for: title + ".mid") }
+    var bundleURL: URL? {
+        Bundle.module.url(forResource: id, withExtension: "mid", subdirectory: "Demos")
+            ?? Bundle.module.url(forResource: id, withExtension: "mid")
+    }
+}
+
+enum DemoCatalog {
+    static let items: [DemoItem] = [
+        DemoItem(id: "rising", title: "House of the Rising Sun", subtitle: "Traditional \u{00B7} 5-min riff & melody"),
+        DemoItem(id: "canon", title: "Canon in C - Pachelbel", subtitle: "All white keys \u{00B7} fun for duets"),
+        DemoItem(id: "gymnopedie", title: "Gymnop\u{00E9}die No. 1 - Satie", subtitle: "Slow coffee-shop classic"),
+    ]
+
+    private static let seededKey = "seededDemoIDs"
+
+    static func isDemo(_ title: String) -> Bool {
+        let low = title.lowercased()
+        return items.contains { $0.title.lowercased() == low }
+    }
+
+    static func subtitle(for title: String) -> String? {
+        let low = title.lowercased()
+        return items.first { $0.title.lowercased() == low }?.subtitle
+    }
+
+    /// Seeds each demo into Documents once (so deleting a demo keeps it deleted until the user re-downloads it).
+    static func seedIfNeeded() {
+        let d = UserDefaults.standard
+        var seeded = Set(d.stringArray(forKey: seededKey) ?? [])
+        let fm = FileManager.default
+        var changed = false
+        for (idx, item) in items.enumerated() where !seeded.contains(item.id) {
+            seeded.insert(item.id)
+            changed = true
+            guard !fm.fileExists(atPath: item.localURL.path), let src = item.bundleURL else { continue }
+            do {
+                try fm.copyItem(at: src, to: item.localURL)
+                // Order demos neatly (House of the Rising Sun first) below any songs the user already made
+                let stamp = Date(timeIntervalSince1970: 1_700_000_000 + Double((items.count - idx) * 60))
+                try? fm.setAttributes([.modificationDate: stamp], ofItemAtPath: item.localURL.path)
+            } catch {}
+        }
+        if changed { d.set(Array(seeded), forKey: seededKey) }
+    }
+
+    static func missing() -> [DemoItem] {
+        let fm = FileManager.default
+        return items.filter { !fm.fileExists(atPath: $0.localURL.path) }
+    }
+
+    /// Re-downloads a deleted demo from GitHub Pages (falling back to the app bundle if offline).
+    static func redownload(_ item: DemoItem) async throws -> Song {
+        var data: Data?
+        if let (remote, resp) = try? await URLSession.shared.data(from: item.remoteURL),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           remote.starts(with: Data("MThd".utf8)) {
+            data = remote
+        } else if let src = item.bundleURL {
+            data = try? Data(contentsOf: src)
+        }
+        guard let bytes = data else {
+            throw NSError(domain: "DemoCatalog", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not download \(item.title)."])
+        }
+        try bytes.write(to: item.localURL, options: .atomic)
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: item.localURL.path)
+        CloudSync.shared.clearDeleted(item.title)
+        CloudSync.shared.kick()
+        return Song(midiURL: item.localURL)
     }
 }

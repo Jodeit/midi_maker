@@ -106,6 +106,8 @@ struct MakeMIDIView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var filter = ""
     @State private var showAll = false
+    @State private var missingDemos: [DemoItem] = []
+    @State private var downloadingDemo: String?
     /// A song read from a pasted Spotify link, while its YouTube recording is picked.
     @State private var spotify: SpotifyTrack?
     @State private var readingSpotify = false
@@ -122,6 +124,13 @@ struct MakeMIDIView: View {
 
     /// "Played today · Vocals · 6 parts · Tab"
     static func details(_ song: Song) -> String {
+        if song.isDemo {
+            var bits: [String] = []
+            if let sub = DemoCatalog.subtitle(for: song.title) { bits.append(sub) }
+            let secs = SongLibrary.practiced(song)
+            if secs >= 60 { bits.append(SongLibrary.minutes(secs) + " practiced") }
+            return bits.isEmpty ? SongLibrary.when(song) : bits.joined(separator: " \u{00B7} ")
+        }
         let b = song.backing
         var bits = [SongLibrary.when(song)]
         let parts = ["drums", "bass", "guitar", "piano", "other"].filter { b[$0] != nil }.count
@@ -207,7 +216,16 @@ struct MakeMIDIView: View {
                                     HStack {
                                         VStack(alignment: .leading, spacing: 2) {
                                             // plain colours: inside a borderless button .primary/.secondary would take the teal tint
-                                            Text(song.title).foregroundStyle(Color.primary)
+                                            HStack(spacing: 6) {
+                                                Text(song.title).foregroundStyle(Color.primary)
+                                                if song.isDemo {
+                                                    Text("Demo")
+                                                        .font(.caption2.weight(.semibold))
+                                                        .padding(.horizontal, 6).padding(.vertical, 2)
+                                                        .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                                        .foregroundStyle(Color.accentColor)
+                                                }
+                                            }
                                             Text(Self.details(song)).font(.caption).foregroundStyle(Color.secondary)
                                         }
                                         Spacer()
@@ -222,13 +240,13 @@ struct MakeMIDIView: View {
                             }
                             .contextMenu {
                                 Button { renaming = song; newName = song.title; renameError = nil } label: { Label("Rename", systemImage: "pencil") }
-                                Button(role: .destructive) { SongLibrary.delete(song); library = SongLibrary.all() } label: { Label("Delete", systemImage: "trash") }
+                                Button(role: .destructive) { SongLibrary.delete(song); refreshLibrary() } label: { Label("Delete", systemImage: "trash") }
                             }
                         }
                         .onDelete { idx in
                             let shown = shownSongs
                             for i in idx { SongLibrary.delete(shown[i]) }
-                            library = SongLibrary.all()
+                            refreshLibrary()
                         }
                         if filter.isEmpty && library.count > Self.shortList {
                             Button(showAll ? "Show fewer" : "Show all \(library.count) songs") { withAnimation { showAll.toggle() } }
@@ -240,6 +258,40 @@ struct MakeMIDIView: View {
                             if let week = SongLibrary.weekLine { Text(week).foregroundStyle(Color.accentColor) }
                             if library.count > 1 { Text("Most recently played or made first.") }
                         }
+                    }
+                }
+                if !missingDemos.isEmpty {
+                    Section {
+                        ForEach(missingDemos) { item in
+                            Button {
+                                redownloadDemo(item)
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        HStack(spacing: 6) {
+                                            Text(item.title).foregroundStyle(Color.primary)
+                                            Text("Demo")
+                                                .font(.caption2.weight(.semibold))
+                                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                                .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                                .foregroundStyle(Color.accentColor)
+                                        }
+                                        Text(item.subtitle).font(.caption).foregroundStyle(Color.secondary)
+                                    }
+                                    Spacer()
+                                    if downloadingDemo == item.id {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "icloud.and.arrow.down").foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(downloadingDemo != nil)
+                        }
+                    } header: { Text("Deleted demos") } footer: {
+                        Text("Tap any demo to re-download it to your song library.")
                     }
                 }
                 Section {
@@ -424,7 +476,8 @@ struct MakeMIDIView: View {
             .onAppear {
                 if source == "link" && !useMac { source = "ipad" }
                 backendKey = KeychainHelper.backendKey
-                library = SongLibrary.all(); ugLibrary = UGLibrary.load(); renameIDSongs()
+                DemoCatalog.seedIfNeeded()
+                refreshLibrary(); ugLibrary = UGLibrary.load(); renameIDSongs()
                 // Songs opened because a song was just started (a tab, a shared file): show it at the top
                 if center.scrollToJob != nil { jumpToNewSong(proxy, delay: 0.45) }
             }
@@ -433,9 +486,9 @@ struct MakeMIDIView: View {
                 if center.scrollToJob != nil { jumpToNewSong(proxy, delay: 0.25) }
             }
             // a song that just got made shows up in the list
-            .onChange(of: center.justFinished?.id) { library = SongLibrary.all(); CloudSync.shared.kick() }
+            .onChange(of: center.justFinished?.id) { refreshLibrary(); CloudSync.shared.kick() }
             // songs that arrived from (or were deleted on) another iPad or iPhone
-            .onReceive(NotificationCenter.default.publisher(for: CloudSync.changed)) { _ in library = SongLibrary.all() }
+            .onReceive(NotificationCenter.default.publisher(for: CloudSync.changed)) { _ in refreshLibrary() }
             .navigationDestination(isPresented: $showTabs) {
                 UGLibraryView(onUseTab: onUseTab, onOpenSong: openSong)
             }
@@ -506,6 +559,30 @@ struct MakeMIDIView: View {
     }
 
     private func openSong(_ s: Song) { onOpen(s); dismiss() }
+
+    private func refreshLibrary() {
+        library = SongLibrary.all()
+        missingDemos = DemoCatalog.missing()
+    }
+
+    private func redownloadDemo(_ item: DemoItem) {
+        downloadingDemo = item.id
+        error = nil
+        Task {
+            do {
+                _ = try await DemoCatalog.redownload(item)
+                await MainActor.run {
+                    downloadingDemo = nil
+                    refreshLibrary()
+                }
+            } catch {
+                await MainActor.run {
+                    downloadingDemo = nil
+                    self.error = error.localizedDescription
+                }
+            }
+        }
+    }
 
     /// Reads the link run.sh prints (…/midi_maker/?backend=…&key=…) from the clipboard.
     private func pasteSetupLink() {
