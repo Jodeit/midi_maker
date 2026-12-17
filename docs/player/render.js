@@ -356,14 +356,15 @@ export function draw(g, W, H, v) {
     g.textAlign = 'left';
   }
 
-  // off-screen note indicators when zoomed in: subtle edge tags if upcoming notes fall below lay.lo or above lay.hi
+  // off-screen note indicators when zoomed in: only for hands you play (or visible hands in Just listen)
   if (lay.mode && lay.mode !== 'full') {
+    const hasYou = v.hands.R === 'you' || v.hands.L === 'you';
     let offLo = null, offHi = null;
     for (const n of v.score.notes) {
       if (n.t > v.time + v.lookahead) break;
       if (n.t + n.d < v.time - 0.05) continue;
       const mode = v.hands[n.hand];
-      if (mode === 'hide') continue;
+      if (hasYou ? mode !== 'you' : mode === 'hide') continue;
       const k = lay.keys.get(n.p);
       const vis = k && k.x + k.w > 2 && k.x < W - 2;
       if (vis) continue;
@@ -426,15 +427,16 @@ export function drawKeys(g, W, H, v) {
   };
   const mix = (col, p, f) => blend(col, lay.keys.get(p).black ? T.black : T.white, f);
   g.save(); g.beginPath(); g.rect(0, rollH, W, keyH); g.clip();
+  const labelBottom = keyH >= 200 ? 18 : 6; // stay cleanly above the iPad Home Indicator on tall keys
   for (const [p, k] of lay.keys) {
     if (k.black) continue;
     g.fillStyle = lit(p) || T.white;
     g.fillRect(k.x + 0.5, rollH + 1, k.w - 1, keyH - 1);
     if (p % 12 === 0 || (lay.ww >= 42 && (p % 12 === 5 || p === lay.lo))) {
       g.fillStyle = T.keyName;
-      g.font = `${Math.max(8, Math.min(13, k.w * 0.35))}px system-ui, sans-serif`;
+      g.font = `${Math.max(8, Math.min(14, k.w * 0.35))}px system-ui, sans-serif`;
       g.textAlign = 'center';
-      g.fillText(noteName(p), Math.max(12, Math.min(W - 12, k.x + k.w / 2)), H - 6);
+      g.fillText(noteName(p), Math.max(12, Math.min(W - 12, k.x + k.w / 2)), H - labelBottom);
     }
   }
   g.textAlign = 'left';
@@ -446,10 +448,10 @@ export function drawKeys(g, W, H, v) {
   }
   // the key's notes: a small dot on every key of its scale (D♭ major: all five black keys, F and C)
   if (v.scale) {
-    const r = Math.max(2.5, Math.min(5, lay.ww * 0.14));
+    const r = Math.max(2.5, Math.min(5.5, lay.ww * 0.14));
     for (const [p, k] of lay.keys) {
       if (!v.scale.has(p % 12) || lit(p)) continue;
-      const y = k.black ? rollH + keyH * 0.62 - r - 5 : H - r - (p % 12 === 0 || lay.ww >= 42 ? 22 : 7);
+      const y = k.black ? rollH + keyH * 0.62 - r - 6 : H - r - (p % 12 === 0 || lay.ww >= 42 ? labelBottom + 18 : labelBottom + 4);
       g.beginPath(); g.arc(k.x + k.w / 2, y, r, 0, Math.PI * 2);
       g.fillStyle = p % 12 === v.tonic ? T.hitLine : k.black ? '#8792b0' : '#9aa3b8';
       g.fill();
