@@ -115,13 +115,25 @@
  main{position:relative;flex:1;min-height:0}
  canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
  #msg{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--btn);padding:8px 14px;border-radius:10px;pointer-events:none;box-shadow:0 4px 18px #0006}
- #welcome{position:absolute;top:24px;left:50%;transform:translateX(-50%);width:min(460px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 8px 30px #0008;z-index:5}
- #welcome h2{margin:0 0 8px;font-size:18px;color:var(--accent)}#welcome p{margin:6px 0;line-height:1.4}
+ #welcome{position:absolute;top:16px;left:50%;transform:translateX(-50%);width:min(470px,calc(100% - 28px));background:color-mix(in srgb,var(--panel) 94%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:16px;padding:15px 18px 14px;box-shadow:0 12px 36px #0009,0 0 0 1px #ffffff0a inset;z-index:8;pointer-events:auto}
+ #welcome .tourTop{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+ #welcome .tourEyebrow{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);flex:1}
+ #welcome .tourDots{display:flex;gap:5px;align-items:center}
+ #welcome .tourDots i{width:7px;height:7px;border-radius:50%;background:var(--line);transition:all .2s}
+ #welcome .tourDots i.on{width:18px;border-radius:4px;background:var(--accent)}
+ #welcome .tourSkip{background:transparent;color:var(--dim);padding:4px 8px;font-size:12px;border-radius:8px}
+ #welcome .tourSkip:hover{color:var(--text);background:var(--btn)}
+ #welcome h2{margin:0 0 6px;font-size:18px;line-height:1.25;color:var(--text)}
+ #welcome p{margin:5px 0;line-height:1.45;color:color-mix(in srgb,var(--text) 88%,var(--dim))}
+ #welcome .tourPills{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+ #welcome .tourPills span{font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;background:var(--btn);border:1px solid var(--line);color:var(--text)}
+ #welcome .tourHint{margin-top:8px;padding:7px 10px;border-radius:10px;background:color-mix(in srgb,#ffc94d 14%,var(--bg));border:1px solid color-mix(in srgb,#ffc94d 45%,transparent);color:#ffd97a;font-size:12.5px;font-weight:600}
+ body.light #welcome .tourHint{color:#8a5a00;background:#fff8e6}
  #news{position:absolute;top:24px;left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;box-shadow:0 8px 30px #0008;z-index:5}
  #news h2{margin:0 0 8px;font-size:18px;color:var(--accent)}#news ul{margin:6px 0;padding-left:18px;line-height:1.4}#news li{margin:5px 0}
  #news .btns{display:flex;justify-content:flex-end;margin-top:10px}#news .go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:600}
- #welcome .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}#welcome .btns .go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:600}
- body.light #welcome{background:#fff;border-color:#dde3f0}
+ #welcome .btns{display:flex;gap:8px;justify-content:flex-end;align-items:center;margin-top:12px;flex-wrap:wrap}#welcome .btns .go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700}#welcome .btns .ghost{background:transparent;color:var(--dim);margin-right:auto}
+ body.light #welcome{background:rgba(255,255,255,0.95);border-color:#bfe8df}
  #msg:empty{display:none}#msg.err{background:#4a1f26;color:#ffd5d9}
  #resume{position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:2px;background:var(--panel);border:1px solid var(--accent);border-radius:22px;padding:3px;box-shadow:0 6px 24px #0008;z-index:4}
  #resume button{border:0;background:none;min-height:38px;padding:0 14px;border-radius:19px;font-weight:600;color:var(--accent)}
@@ -434,11 +446,26 @@
 <main>
   <canvas id="stage"></canvas>
   <div id="msg"></div>
-  <div id="welcome" hidden>
-    <h2>Play Bach’s Prelude in C in 5 minutes</h2>
-    <p>No keyboard needed — Keys zooms right into the <b>right hand</b> so you can play right on your iPad screen. Start with Bach’s <b>Prelude in C</b>: hypnotic one-note-at-a-time arpeggios broken into bite-sized chunks, so you can sit down and impress anyone at the next piano you see.</p>
-    <p>With <b>Wait for me</b> on, the music pauses for every note while the app plays the left hand underneath. Tap the title at the top left for your Song Library (including extra demos).</p>
-    <div class="btns"><button id="welcomeSongs" type="button">Open Songs</button><button id="welcomeOk" type="button" class="go">Start 5-min practice</button></div>
+  <div id="welcome" hidden role="dialog" aria-label="Welcome tour">
+    <div class="tourTop">
+      <span id="tourEyebrow" class="tourEyebrow">Welcome to Keys · 1 of 3</span>
+      <span id="tourDots" class="tourDots"><i class="on"></i><i></i><i></i></span>
+      <button id="tourSkip" type="button" class="tourSkip" title="Close tour">Skip</button>
+    </div>
+    <h2 id="tourTitle">Play Bach’s Prelude in C in 5 minutes</h2>
+    <p id="tourBody">No piano needed — play right on the screen, or connect a keyboard. Keys zooms into one hand at a time and breaks the piece into bite-sized chunks.</p>
+    <div id="tourPills" class="tourPills">
+      <span>↓ Falling notes</span>
+      <span>✋ Hand &amp; finger guide (1–5)</span>
+      <span>⏸ Wait for me</span>
+    </div>
+    <div id="tourHint" class="tourHint" hidden>Try tapping the glowing amber key right now — finger 1 (thumb) on G4!</div>
+    <div class="btns">
+      <button id="welcomeSongs" type="button" class="ghost">Open Songs</button>
+      <button id="tourBack" type="button" hidden>← Back</button>
+      <button id="tourJump" type="button">Start right away</button>
+      <button id="welcomeOk" type="button" class="go">Quick tour →</button>
+    </div>
   </div>
   <div id="news" hidden>
     <h2>New in Keys</h2>
@@ -605,6 +632,7 @@
       <label title="Step by step from middle C to every key: scales, chords and reading, in the order piano courses teach them">Learning path <button id="pathBtn" type="button">Open</button></label>
       <label title="The whole song as sheet music on one page, with its parts: move where a part starts, rename it, set the time signature">Whole song on one page <button id="pageOpen" type="button">Open</button></label>
       <label title="Random notes to read on the sheet music, one at a time. The music waits for each note; you're scored on notes right the first time and notes a minute">Reading drill <span class="pair"><select id="drillLevel"></select><button id="drillGo" type="button">Start</button></span></label>
+      <label title="Replay the interactive welcome tour with hand shadow and Bach's Prelude in C">Welcome tour <button id="tourReplay" type="button">Replay</button></label>
     </section>
     <section>
       <h3>Screen</h3>
@@ -615,6 +643,7 @@
       <label><input id="labels" type="checkbox"> Note names</label>
       <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
       <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
+      <label title="A translucent hand shadow over the keys showing a relaxed 1–5 finger posture for your active hand"><input id="handGuide" type="checkbox"> Hand shadow guide</label>
       <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
       <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>
       <label title="While a song plays, the top bar slides away to make room. Tap the music to bring it back"><input id="hideHead" type="checkbox" checked> Hide the top bar while playing</label>

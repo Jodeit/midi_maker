@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spot, save, load, label } from '../docs/player/resume.js';
+import { spot, sessionSpot, save, load, label } from '../docs/player/resume.js';
 
 const bars = Array.from({ length: 60 }, (_, i) => ({ t: i * 2, n: i + 1 }));
 const eng = (time, extra = {}) => ({ time, speed: 1, loop: null, score: { duration: 120 }, ...extra });
@@ -25,4 +25,14 @@ test('resume: where you left off, your loop and speed', () => {
   for (let i = 0; i < 70; i++) save(store, 'S' + i, { ...s, at: i });
   assert.equal(Object.keys(store).length, 60, 'only the latest 60 songs are kept');
   assert.ok(!('player.resume:S0' in store) && 'player.resume:S69' in store);
+});
+
+test('sessionSpot captures active Learn chunk/step even near bar 1 for instant reopen', () => {
+  const s = sessionSpot(eng(1.5, { speed: 0.6, loop: { a: 0, b: 12.6 } }), { sel: 0, step: 0, partName: 'Opening' });
+  assert.ok(s);
+  assert.equal(s.sel, 0);
+  assert.equal(s.step, 0);
+  assert.equal(s.speed, 60);
+  assert.equal(s.t, 1.5);
+  assert.equal(sessionSpot(eng(0.2), { sel: -1 }), null, 'ignores untouched start with no chunk or loop');
 });

@@ -34,6 +34,30 @@ export function load(store, key, duration) {
   } catch { return null; }
 }
 
+/**
+ * Full practice spot for automatic reopen: captures exact position, loop, speed, and active Learn chunk/step
+ * (even near the start of a song when a Learn chunk or loop is active).
+ */
+export function sessionSpot(engine, extra = {}) {
+  if (!engine?.score) return null;
+  const dur = engine.score.duration || 0;
+  const t = Math.max(0, Math.min(dur, engine.time || 0));
+  const loop = engine.loop && engine.loop.b > engine.loop.a
+    ? { a: +engine.loop.a.toFixed(2), b: +engine.loop.b.toFixed(2) } : null;
+  const sel = typeof extra.sel === 'number' && extra.sel >= 0 ? extra.sel : -1;
+  const step = typeof extra.step === 'number' && extra.step >= 0 ? extra.step : 0;
+  if (!loop && sel < 0 && (t < 1 || t > dur - 2)) return null;
+  return {
+    t: +t.toFixed(2),
+    loop,
+    speed: Math.round((engine.speed || 1) * 100),
+    sel,
+    step,
+    partName: extra.partName || null,
+    at: Date.now(),
+  };
+}
+
 /** "Continue from bar 24 · loop bars 24–28 · 70%" */
 export function label(s, bars) {
   const bar = (t) => {

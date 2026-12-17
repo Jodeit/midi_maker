@@ -54,6 +54,29 @@ enum SongLibrary {
 
     // When each song was last opened in the player (by title), so the songs you're learning stay at the top.
     private static let playedKey = "songPlayed"
+    private static let lastOpenedKey = "lastOpenedSongTitle"
+    static var lastOpenedTitle: String? {
+        get { UserDefaults.standard.string(forKey: lastOpenedKey) }
+        set {
+            if let v = newValue, !v.isEmpty { UserDefaults.standard.set(v, forKey: lastOpenedKey) }
+            else { UserDefaults.standard.removeObject(forKey: lastOpenedKey) }
+        }
+    }
+    /// The song the user was last practising (if its file still exists), so reopening the app returns right to it.
+    static func lastOpenedSong() -> Song? {
+        let fm = FileManager.default
+        if let t = lastOpenedTitle {
+            let u = url(for: t + ".mid")
+            if fm.fileExists(atPath: u.path) { return Song(midiURL: u) }
+        }
+        // Fallback for existing users upgrading to this build: most recently played song on disk.
+        let recent = playedDates.sorted { $0.value > $1.value }
+        for (title, _) in recent {
+            let u = url(for: title + ".mid")
+            if fm.fileExists(atPath: u.path) { return Song(midiURL: u) }
+        }
+        return nil
+    }
     static var playedDates: [String: Date] {
         (UserDefaults.standard.dictionary(forKey: playedKey) as? [String: Date]) ?? [:]
     }
@@ -61,9 +84,11 @@ enum SongLibrary {
         var d = playedDates
         d[song.title] = Date()
         UserDefaults.standard.set(d, forKey: playedKey)
+        lastOpenedTitle = song.title
     }
     private static func movePlayed(from old: String, to new: String?) {
         var d = playedDates
+        if lastOpenedTitle == old { lastOpenedTitle = new }
         guard let when = d.removeValue(forKey: old) else { return }
         if let new { d[new] = when }
         UserDefaults.standard.set(d, forKey: playedKey)
@@ -201,6 +226,8 @@ struct DemoItem: Identifiable, Equatable {
 enum DemoCatalog {
     static let items: [DemoItem] = [
         DemoItem(id: "prelude", title: "Prelude in C - Bach", subtitle: "BWV 846 \u{00B7} hypnotic 5-min arpeggios"),
+        DemoItem(id: "arabesque", title: "Arabesque No. 1 - Debussy", subtitle: "Deux Arabesques (L. 66) \u{00B7} dreamy E major waves"),
+        DemoItem(id: "minuet", title: "Minuet in A Major - Schubert", subtitle: "D. 334 \u{00B7} graceful 3/4 classical dance"),
         DemoItem(id: "rising", title: "House of the Rising Sun", subtitle: "Traditional \u{00B7} rolling riff & melody"),
         DemoItem(id: "canon", title: "Canon in C - Pachelbel", subtitle: "All white keys \u{00B7} fun for duets"),
         DemoItem(id: "gymnopedie", title: "Gymnop\u{00E9}die No. 1 - Satie", subtitle: "Slow coffee-shop classic"),
