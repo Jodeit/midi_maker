@@ -1,6 +1,6 @@
 // Learning helpers: finger numbers, key, song map, play-now notes.
 import assert from 'node:assert/strict';
-import { assignFingers, detectKey, songMap, nextNotes } from '../docs/player/learn.js';
+import { assignFingers, detectKey, songMap, nextNotes, splitPart, mergeParts, resizePart, partGroup } from '../docs/player/learn.js';
 import { buildScore } from '../docs/player/score.js';
 
 const run = (ps, hand) => assignFingers(ps.map((p, i) => ({ t: i * 0.3, d: 0.27, p, v: 0.7, hand }))).map((n) => n.f).join('');
@@ -35,4 +35,24 @@ assert.ok(m[1].diff > m[0].diff, 'B is busier');
 
 const nn = nextNotes(sc.notes, 0.6, { R: 'you', L: 'hide' }, { flats: false });
 assert.deepEqual(nn, { R: 'D' });
+
+// splitPart, mergeParts, resizePart for editable learning path chunks
+const sp = splitPart(m, 0); // Part A is 8 bars (0..8) -> splits at bar 4
+assert.equal(sp.length, m.length + 1);
+assert.equal(sp[1].i, 4);
+assert.notEqual(partGroup(sp[1].name), partGroup(sp[0].name), 'split half gets its own group');
+const spAt = splitPart(m, 0, 2, 'Intro');
+assert.equal(spAt[1].i, 2);
+assert.equal(spAt[1].name, 'Intro');
+const mgNext = mergeParts(m, 0, 1);
+assert.equal(mgNext.length, m.length - 1);
+assert.equal(mgNext[0].i, m[0].i);
+assert.equal(mgNext[1].i, m[2].i);
+const mgPrev = mergeParts(m, 1, -1);
+assert.deepEqual(mgPrev, mgNext);
+assert.equal(mergeParts(m, 0, -1), null);
+assert.equal(mergeParts(m, m.length - 1, 1), null);
+const rz = resizePart(m, 1, 6, 14, sc.bars.length);
+assert.ok(rz.some((p) => p.i === 6 && p.name === m[1].name));
+assert.ok(rz.some((p) => p.i === 14));
 console.log('learn ok');

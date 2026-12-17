@@ -108,3 +108,35 @@ console.log('sheet lines ok');
   assert.deepEqual(alignToWords(sheet, []).lyrics, sheet);
 }
 console.log('heard words ok');
+
+// 25s intro offset + unmatched middle line interpolated smoothly between matched anchors
+{
+  const { alignToWords, shiftLyrics, tickerX } = await import('../docs/player/lyrics.js');
+  const sheet = [
+    { t: 5, text: 'golden sunrise over mountains' },
+    { t: 10, text: 'whispers in the quiet breeze' }, // imagine speech recognition misses this line
+    { t: 15, text: 'midnight river shining brightly' },
+  ];
+  const heard = [
+    ['golden', 30.0], ['sunrise', 30.5], ['over', 31.0], ['mountains', 31.4],
+    ['midnight', 40.0], ['river', 40.5], ['shining', 41.0], ['brightly', 41.5],
+  ].map(([w, t]) => ({ w, t, end: t + 0.3 }));
+  const { lyrics: r, matched } = alignToWords(sheet, heard);
+  assert.equal(matched, 2);
+  assert.equal(r[0].t, 30.0);
+  assert.equal(r[2].t, 40.0);
+  assert.ok(Math.abs(r[1].t - 35.0) < 0.1, 'unmatched middle line interpolated at 35s, got ' + r[1].t);
+
+  // shiftLyrics shifts lines and word parts
+  const sh = shiftLyrics(r, -0.5);
+  assert.equal(sh[0].t, 29.5);
+  assert.equal(sh[0].parts[1].t, 30.0);
+
+  // tickerX maps timestamps to real rendered x positions (no drift when wide words push right)
+  const items = [{ t: 1.0, x: 150 }, { t: 1.2, x: 260 }, { t: 2.0, x: 400 }];
+  assert.equal(tickerX(items, 1.0, 150), 150);
+  assert.ok(Math.abs(tickerX(items, 1.1, 150) - 205) < 1e-6);
+  assert.equal(tickerX(items, 1.2, 150), 260);
+  assert.ok(Math.abs(tickerX(items, 1.6, 150) - 330) < 1e-6);
+}
+console.log('lyrics anchor interpolation + ticker ok');

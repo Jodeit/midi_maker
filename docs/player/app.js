@@ -12,16 +12,16 @@ import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { Mic } from './mic.js';
-import { layout, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
+import { layout, focusRange, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
 import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
-import { vocalEnvelope, refineLyrics, spreadWords, alignToWords } from './lyrics.js';
+import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, tickerX } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
-import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell } from './learn.js';
+import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
 import { pageLayout, drawPage, pageHit, barSystem } from './page.js';
 import * as resume from './resume.js';
@@ -43,13 +43,15 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.16-6';
+export const PLAYER_VERSION = '2026.12.17-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
 let fingers = false, nowOn = true, mapOn = true, keyDots = true;
+// Keyboard zoom: 'full' (whole song), 'focus' (active hand + section for iPad touchscreen), 'real' (1:1 MIDI key width)
+let keyZoom = 'full', keyPan = 0, realKeyPx = 122, realAnchor = 60, realFollow = false;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
 let sheetView = false, bothView = false, sheetEng = null, sheetHits = [];
 let hideHead = true, headPeek = 0; // the top bar slides away while playing; a tap on the music brings it back for a few seconds
@@ -381,6 +383,7 @@ function startEdit() {
   if (keyShift) toast(`Editing in the song's own key (${songKey?.name || 'original'}). It moves back when you're done.`);
   else if (cut) toast('The whole song shows while you edit; the measures you cut are marked.');
   editUI();
+  keyBarUI();
 }
 function endEdit(keep) {
   if (!editing) return;
@@ -389,6 +392,7 @@ function endEdit(keep) {
   editing = null;
   if (keyShift || loadCuts().length || engine.score.cuts) refresh(compose());
   editUI();
+  keyBarUI();
   const cut = loadCuts().reduce((n, c) => n + c.b - c.a, 0);
   toast(!keep ? 'Changes undone.'
     : cutsBefore !== cutsAfter ? (cut ? `Saved: the song is now ${fmt(engine.score.duration)} long. Edit shows the cuts again, to put any back.` : 'Saved: the whole song is back.')
@@ -738,12 +742,14 @@ function youUI() {
   for (const b of $('youHands').children) b.classList.toggle('on', b.dataset.v === h);
   for (const b of $('youMode').children) b.classList.toggle('on', (b.dataset.v === 'wait') === wait);
   for (const b of $('youOther').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === $('other').value);
+  for (const b of $('youZoomSeg').children) b.classList.toggle('on', b.dataset.v === $('keyZoom').value);
   $('youHow').hidden = h === 'listen';
   $('youOther').hidden = h !== 'right' && h !== 'left';
 }
-for (const b of $('youHands').children) b.onclick = () => { $('hands').value = b.dataset.v; handsToRL(); };
+for (const b of $('youHands').children) b.onclick = () => { $('hands').value = b.dataset.v; keyPan = 0; handsToRL(); };
 for (const b of $('youMode').children) b.onclick = () => { $('wait').checked = b.dataset.v === 'wait'; applyControls(); };
 for (const b of $('youOther').querySelectorAll('button')) b.onclick = () => { $('other').value = b.dataset.v; handsToRL(); };
+for (const b of $('youZoomSeg').children) b.onclick = () => { $('keyZoom').value = b.dataset.v; keyPan = 0; applyControls(); };
 /** Swap the notes in place (part or Simplify changed): same song, same spot, backing keeps playing. */
 function refresh(score) {
   if (!engine) return present(score);
@@ -786,6 +792,8 @@ function present(score) {
   document.title = score.title + ' · Keys';
   $('seek').max = score.duration.toFixed(2);
   lyricKey = null;
+  $('lyricSync').hidden = true;
+  keyPan = 0;
   engine.onLoop = (p) => { coachPass(p); alongResult(p, 'Loop'); };
   engine.onEnd = (p) => { alongResult(p, 'Song'); if (song) resume.save(localStorage, resumeKey(), null); };
   notesUI();
@@ -934,7 +942,7 @@ function makeLayer(text, ug, opts) {
     const heard = heardLayer(opts);
     if (!heard && !ug.lyrics) throw new Error('No chords found in the tab or the recording.');
     const cut = song.trimmed || 0;
-    const ly = ug.lyrics && ug.lyrics.map((l) => ({ ...l, t: l.t - cut }));
+    const ly = ug.lyrics && ug.lyrics.map((l) => ({ ...l, t: l.t - cut, parts: l.parts && l.parts.map((p) => ({ ...p, t: p.t - cut })) }));
     return { ...(heard || { notes: [], chords: [] }), lyrics: ly, heard: !!heard };
   }
   if (ug?.timed) {
@@ -1193,26 +1201,51 @@ const TICK_PX = 150;   // pixels per second of song
 const TICK_AT = 0.3;   // the "now" line, as a share of the width
 let vocalEnv = null, lyricKey = null, tick = null;
 const prepCache = new WeakMap();
+const lyricOffKey = () => song && !song.drill && 'player.lyricOff:' + song.title;
+function lyricOffNow() {
+  const k = lyricOffKey();
+  const v = k ? parseFloat(localStorage[k] || '0') : 0;
+  return isFinite(v) ? Math.round(v * 1000) / 1000 : 0;
+}
+function setLyricOff(v) {
+  const k = lyricOffKey();
+  const clean = Math.max(-60, Math.min(60, Math.round(v * 100) / 100));
+  if (k) { if (clean) storeSet(k, String(clean)); else storeDel(k); }
+  lyricKey = null;
+  lyricSyncUI();
+}
+function lyricSyncUI() {
+  const off = lyricOffNow();
+  $('lyricOffVal').textContent = (off > 0 ? '+' : '') + off.toFixed(1) + 's';
+  $('lyrRelisten').hidden = !(window.webkit?.messageHandlers?.midi && backing.parts?.vocals);
+}
 function prepLyrics(L) {
   if (!L?.length) return null;
   if (vocalEnv && !heard) requestHeard(); // once per song
+  const off = lyricOffNow();
   let c = prepCache.get(L);
-  if (!c || c.env !== vocalEnv || c.heard !== heard) {
+  if (!c || c.env !== vocalEnv || c.heard !== heard || c.off !== off) {
     let out = spreadWords(vocalEnv ? refineLyrics(L, vocalEnv) : L);
-    // the words heard in the vocal track (speech recognition on the Mac) put each word where it's sung
-    if (heard?.length) out = spreadWords(alignToWords(out, heard).lyrics);
-    c = { env: vocalEnv, heard, out }; prepCache.set(L, c);
+    // the words heard in the vocal track (speech recognition on the iPad/Mac) put each word where it's sung
+    if (heard?.length) out = spreadWords(alignToWords(out, heard, vocalEnv).lyrics);
+    if (off) out = shiftLyrics(out, off);
+    c = { env: vocalEnv, heard, off, out }; prepCache.set(L, c);
   }
   return c.out;
 }
 
-// ---------- sung words, from speech recognition on your Mac (through the iPad app), once per song ----------
+// ---------- sung words, from speech recognition on your iPad/Mac, once per song ----------
 let heard = null, heardAsked = null;
-function loadHeard() { try { return JSON.parse(localStorage['player.heard:' + (song?.title || '')] || 'null'); } catch { return null; } }
-async function requestHeard() {
+function loadHeard() {
+  try {
+    const arr = JSON.parse(localStorage['player.heard:' + (song?.title || '')] || 'null');
+    return Array.isArray(arr) && arr.length ? arr : null;
+  } catch { return null; }
+}
+async function requestHeard(force = false) {
   const v = backing.parts?.vocals;
   const lyr = layer?.lyrics || song?.lyrics;
-  if (!song || heard || !v || !lyr?.length || !window.webkit?.messageHandlers?.midi || heardAsked === song.title) return;
+  if (!song || (!force && heard) || !v || !lyr?.length || !window.webkit?.messageHandlers?.midi || (!force && heardAsked === song.title)) return;
   const title = song.title;
   heardAsked = title;
   const half = new Int16Array(v.length >> 1); // 16 kHz is all speech recognition wants
@@ -1220,9 +1253,13 @@ async function requestHeard() {
   const b64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(wav(half, RATE / 2)); });
   if (!song || song.title !== title) return;
   window.__heardWords = (forTitle, result) => {
-    if (!result || result.error) { console.warn('sung words:', result?.error); return; }
+    if (!result || result.error) { console.warn('sung words:', result?.error); if (force) toast('Could not hear lyrics on the vocal track.'); return; }
+    if (!Array.isArray(result.words) || !result.words.length) return;
     storeSet('player.heard:' + forTitle, JSON.stringify(result.words));
-    if (song?.title === forTitle) { heard = result.words; lyricKey = null; }
+    if (song?.title === forTitle) {
+      heard = result.words; lyricKey = null;
+      if (force) toast('Lyrics lined up with the vocals.');
+    }
   };
   window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
 }
@@ -1236,7 +1273,7 @@ function showLyrics(score, t) {
     else { const out = cutLyrics(L, score.cuts); cutLyricsCache.set(L, { cuts: score.cuts, out }); L = out; }
   }
   const box = $('lyric');
-  if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; lyricKey = ''; tick = null; } return; }
+  if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; $('lyricSync').hidden = true; lyricKey = ''; tick = null; } return; }
   if (lyricKey !== L) { // lay the words out once per set of lyrics
     lyricKey = L;
     const track = document.createElement('div');
@@ -1254,24 +1291,27 @@ function showLyrics(score, t) {
         const x = Math.max(p.t * TICK_PX, right + 4);
         const w = Object.assign(document.createElement('span'), { className: 'w', textContent: p.text.trim() });
         w.style.left = x + 'px'; track.append(w);
-        items.push({ t: p.t, el: w });
+        items.push({ t: p.t, x, el: w });
         right = x + 11 * p.text.trim().length; // about the width at 20px; refined below
       }
       right += 30; // a gap between lines
     }
     box.replaceChildren(track, Object.assign(document.createElement('div'), { className: 'now' }));
     box.hidden = false;
-    // measure the real widths and push later words right where they would overlap
+    // measure the real widths and push later words right where they would overlap, keeping their true x
     let edge = -Infinity;
     for (const el of track.children) {
       const x = Math.max(parseFloat(el.style.left), edge + (el.classList.contains('sec') ? 24 : 6));
       el.style.left = x + 'px';
       edge = x + el.offsetWidth;
     }
-    tick = { track, items, sung: -1 };
+    for (const it of items) it.x = parseFloat(it.el.style.left);
+    tick = { track, items, sung: -1, lines: L };
   }
   const W = box.clientWidth;
-  tick.track.style.transform = `translateX(${(W * TICK_AT - t * TICK_PX).toFixed(1)}px)`;
+  // Scroll smoothly across actual word x positions so wide/fast words cross the "now" marker right on time
+  const px = tickerX(tick.items, t, TICK_PX);
+  tick.track.style.transform = `translateX(${(W * TICK_AT - px).toFixed(1)}px)`;
   let k = tick.sung;
   while (k + 1 < tick.items.length && tick.items[k + 1].t <= t + 0.03) k++;
   while (k >= 0 && tick.items[k].t > t + 0.03) k--;
@@ -1283,6 +1323,34 @@ function showLyrics(score, t) {
     tick.sung = k;
   }
 }
+$('lyric').onclick = () => {
+  if (!tick?.items?.length) return;
+  lyricSyncUI();
+  $('lyricSync').hidden = !$('lyricSync').hidden;
+};
+$('lyrBack5').onclick = () => setLyricOff(lyricOffNow() - 0.5);
+$('lyrBack1').onclick = () => setLyricOff(lyricOffNow() - 0.1);
+$('lyrFwd1').onclick = () => setLyricOff(lyricOffNow() + 0.1);
+$('lyrFwd5').onclick = () => setLyricOff(lyricOffNow() + 0.5);
+$('lyrReset').onclick = () => setLyricOff(0);
+$('lyrClose').onclick = () => { $('lyricSync').hidden = true; };
+$('lyrNow').onclick = () => {
+  if (!engine || !tick?.lines?.length) return;
+  const now = Math.max(0, engine.time);
+  const lines = tick.lines.filter((l) => l.text && l.t != null);
+  if (!lines.length) return;
+  let best = lines[0], bd = Infinity;
+  for (const l of lines) { const d = Math.abs(l.t - now); if (d < bd) { bd = d; best = l; } }
+  setLyricOff(lyricOffNow() + (now - best.t));
+  toast(`Synced "${best.text.slice(0, 28)}" to now`);
+};
+$('lyrRelisten').onclick = () => {
+  if (!song) return;
+  storeDel('player.heard:' + song.title);
+  heard = null; heardAsked = null; lyricKey = null;
+  toast('Listening to vocals to line up lyrics…');
+  requestHeard(true);
+};
 // the vocal track arrives with the mixer's parts: line the lyrics up with it
 function useVocals() {
   if (backing.parts === useVocals.parts) return;
@@ -1327,11 +1395,13 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
   mapOn = $('mapOn').checked;
-  const prevBoth = bothView, prevSheet = sheetView;
+  const prevBoth = bothView, prevSheet = sheetView, prevZoom = keyZoom;
   sheetView = $('view').value !== 'falling';
   bothView = $('view').value === 'both';
+  keyZoom = $('keyZoom').value || 'full';
   hideHead = $('hideHead').checked;
-  if (bothView !== prevBoth || sheetView !== prevSheet || !lay || W !== canvas.clientWidth || H !== canvas.clientHeight) resize();
+  if (bothView !== prevBoth || sheetView !== prevSheet || keyZoom !== prevZoom || !lay || W !== canvas.clientWidth || H !== canvas.clientHeight) resize();
+  else if (keyZoom !== 'full') updateKeyLayout();
   $('rhythmRow').hidden = !sheetView;
   document.body.classList.toggle('sheet', sheetView);
   mapShow();
@@ -1339,6 +1409,7 @@ function applyControls() {
   storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     fingers, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
+    keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
   }));
@@ -1354,7 +1425,13 @@ try {
   localStorage['player.viewBoth'] = '1';
   if (s.hideHead === false) $('hideHead').checked = false;
   if (s.rhythm) $('rhythm').value = s.rhythm;
+  if (s.keyZoom) $('keyZoom').value = keyZoom = s.keyZoom;
+  if (s.realKeyPx >= 60 && s.realKeyPx <= 160) realKeyPx = s.realKeyPx;
+  if (s.realAnchor >= 21 && s.realAnchor <= 108) realAnchor = s.realAnchor;
+  if (typeof s.realFollow === 'boolean') realFollow = s.realFollow;
 } catch {}
+$('keyWidthSlider').value = String(realKeyPx);
+$('keyFollowChk').checked = realFollow;
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
 const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); applyControls(); };
 $('slower').onclick = () => setSpeed(+$('speed').value - 5);
@@ -1363,8 +1440,9 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
+$('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
@@ -1676,7 +1754,8 @@ $('loop').onclick = () => {
   else if (!engine.loop) {
     const a = engine._a, b = Math.max(engine.time, a + 0.5);
     engine.loop = { a: Math.min(a, b), b: Math.max(a, b) }; engine._a = null;
-  } else { engine.loop = null; engine._a = null; }
+    if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
+  } else { engine.loop = null; engine._a = null; if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); } }
 };
 // Once a loop is set, its start and end can be dragged: the Start/End handles on the notes, or the
 // purple tabs on the seek bar. Edges snap to the nearest beat.
@@ -1693,6 +1772,8 @@ function loopDone() {
   loopGrab = null;
   const l = engine?.loop;
   if (l && (engine.time < l.a - 0.05 || engine.time >= l.b)) { engine.seek(l.a); piano.stopAll(); }
+  if (coach && sel >= 0) coachUI();
+  if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
 }
 for (const edge of ['a', 'b']) {
   const tab = $(edge === 'a' ? 'loopA' : 'loopB');
@@ -2037,8 +2118,9 @@ function buildMap(keep) {
   mapShow();
   if (!was) { if (coach || sel >= 0) closeCoach(false); return; }
   sel = map.findIndex((s) => s.barA === was.barA && s.barB === was.barB);
+  if (sel < 0) sel = map.findIndex((s) => s.i === was.i);
   if (sel < 0) closeCoach(true);
-  else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.a = map[sel].a; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); }
+  else { engine.loop = { a: map[sel].a, b: map[sel].b }; coach.a = map[sel].a; coach.steps = stepsFor(map[sel]); coach.step = Math.min(coach.step, coach.steps.length - 1); coachUI(); stripUI(); if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); } }
 }
 function mapShow() { $('map').hidden = !mapOn || map.length < 2 || !!engine?.score.drill; // a drill has no parts to learn
   if ($('map').hidden) pop('about', false); }
@@ -2092,10 +2174,12 @@ function selectPart(i) {
   applyStep();
   $('coach').hidden = false;
   stripUI();
+  if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
 }
 function applyStep() {
   const st = coach.steps[coach.step];
   $('hands').value = st.hands;
+  keyPan = 0;
   handsToRL();
   setSpeed(st.speed);
   coach.streak = 0;
@@ -2108,7 +2192,9 @@ function closeCoach(restore) {
   if (sel >= 0 && engine?.loop && engine.loop.a === coach?.a) engine.loop = null;
   coach = null; sel = -1;
   $('coach').hidden = true;
+  $('coachRenameRow').hidden = true;
   stripUI();
+  if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
 }
 const toast = (t) => { say(t); clearTimeout(toast.t); toast.t = setTimeout(() => { if ($('msg').textContent === t) say(''); }, 3500); };
 /** The loop went round: count a clean pass (9 in 10 of your notes right, wrong keys count against you). */
@@ -2195,7 +2281,100 @@ function coachUI() {
   $('coachNext').hidden = coach.finished || coach.step + 1 >= coach.steps.length;
   const done = loadLearned().has(s.group);
   $('coachDone').textContent = done ? 'Untick this part' : '✓ I can play this';
+  const canEdit = !!partsKey() && map.length > 0 && engine.score.bars?.length >= 2;
+  $('coachParts').hidden = !canEdit;
+  if (canEdit) {
+    const loopMoved = !!engine.loop && (Math.abs(engine.loop.a - s.a) > 0.25 || Math.abs(engine.loop.b - s.b) > 0.25);
+    $('coachSaveLoop').hidden = !loopMoved;
+    $('coachMergePrev').hidden = sel <= 0;
+    $('coachMergeNext').hidden = sel >= map.length - 1;
+    const canSplit = s.j - s.i >= 2;
+    $('coachSplit').hidden = !canSplit;
+    if (canSplit) {
+      const curBar = barIdxNear(engine.time);
+      const inside = curBar > s.i && curBar < s.j;
+      $('coachSplit').textContent = inside ? `Split at bar ${engine.score.bars[curBar].n}` : 'Split in half';
+    }
+    $('coachResetParts').hidden = !loadParts();
+  }
 }
+function barIdxNear(t) {
+  const bars = engine?.score?.bars || [];
+  if (!bars.length) return 0;
+  let lo = 0, hi = bars.length - 1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (bars[m].t <= t + 0.05) lo = m; else hi = m - 1; }
+  if (lo + 1 < bars.length && bars[lo + 1].t - t < t - bars[lo].t) lo++;
+  return lo;
+}
+function coachEditParts(nextList, focusIdx) {
+  if (!nextList?.length) return;
+  editParts(() => nextList);
+  const idx = Math.max(0, Math.min(map.length - 1, focusIdx));
+  if (map[idx]) {
+    sel = idx;
+    if (!coach) coach = { prev: { hands: $('hands').value, speed: $('speed').value }, step: 0, streak: 0, last: null, finished: false };
+    engine.loop = { a: map[idx].a, b: map[idx].b };
+    coach.a = map[idx].a; coach.steps = stepsFor(map[idx]); coach.step = Math.min(coach.step, coach.steps.length - 1);
+    $('coach').hidden = false;
+    coachUI(); stripUI();
+    if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
+  }
+}
+$('coachMergePrev').onclick = () => {
+  if (sel <= 0) return;
+  const next = mergeParts(map, sel, -1);
+  if (next) { coachEditParts(next, sel - 1); toast(`Merged into ${map[sel].name}`); }
+};
+$('coachMergeNext').onclick = () => {
+  if (sel < 0 || sel >= map.length - 1) return;
+  const next = mergeParts(map, sel, 1);
+  if (next) { coachEditParts(next, sel); toast(`Merged into ${map[sel].name}`); }
+};
+$('coachSplit').onclick = () => {
+  const s = map[sel];
+  if (!s || s.j - s.i < 2) return;
+  const curBar = barIdxNear(engine.time);
+  const at = curBar > s.i && curBar < s.j ? curBar : null;
+  const next = splitPart(map, sel, at);
+  if (next) { coachEditParts(next, sel); toast(`Split into ${map[sel].name} & ${map[sel + 1]?.name || ''}`); }
+};
+$('coachSaveLoop').onclick = () => {
+  const s = map[sel], l = engine?.loop, bars = engine?.score?.bars;
+  if (!s || !l || !bars?.length) return;
+  const newI = barIdxNear(l.a);
+  let newJ = l.b >= engine.score.duration - 0.3 ? bars.length : barIdxNear(l.b);
+  if (newJ <= newI) newJ = Math.min(bars.length, newI + 1);
+  const next = resizePart(map, sel, newI, newJ, bars.length);
+  if (next) {
+    const targetIdx = next.findIndex((p) => p.i === newI);
+    coachEditParts(next, targetIdx >= 0 ? targetIdx : sel);
+    toast(`Saved bars ${map[sel].barA}–${map[sel].barB} to ${map[sel].name}`);
+  }
+};
+$('coachRename').onclick = () => {
+  const s = map[sel];
+  if (!s) return;
+  $('coachRenameInp').value = s.name;
+  $('coachRenameRow').hidden = false;
+  setTimeout(() => { $('coachRenameInp').focus(); $('coachRenameInp').select(); }, 0);
+};
+function saveCoachRename() {
+  const s = map[sel], name = $('coachRenameInp').value.trim().slice(0, 40);
+  $('coachRenameRow').hidden = true;
+  if (s && name && name !== s.name) {
+    const next = map.map((p, k) => ({ i: p.i, name: k === sel ? name : p.name }));
+    coachEditParts(next, sel);
+  }
+}
+$('coachRenameSave').onclick = saveCoachRename;
+$('coachRenameCancel').onclick = () => { $('coachRenameRow').hidden = true; };
+$('coachRenameInp').onkeydown = (e) => { if (e.key === 'Enter') saveCoachRename(); if (e.key === 'Escape') $('coachRenameRow').hidden = true; };
+$('coachResetParts').onclick = () => {
+  const k = partsKey();
+  if (k) storeDel(k);
+  pageChanged();
+  toast('Back to automatic parts');
+};
 $('coachClose').onclick = () => closeCoach(true);
 $('coachNext').onclick = () => nextStep(false);
 $('coachDone').onclick = () => {
@@ -2400,16 +2579,24 @@ function pageFootUI() {
   if (part) {
     if (isStart) {
       out.push(el('button', 'Rename', '', () => { pageNaming = true; pageFootUI(); }));
-      if (pi > 0) out.push(el('button', 'Join with ' + map[pi - 1].name, '', () => editParts((list) => list.filter((p) => p.i !== part.i))));
+      if (part.j - part.i >= 2) out.push(el('button', 'Split in half', '', () => {
+        const next = splitPart(map, pi);
+        if (next) editParts(() => next);
+      }));
     } else if (bar.i >= 0) {
-      out.push(el('button', 'New part starts here', '', () => {
-        const used = new Set(map.map((s) => s.name));
-        let c = 0; while (used.has('Part ' + String.fromCharCode(65 + c)) && c < 25) c++;
-        const name = 'Part ' + String.fromCharCode(65 + c);
-        editParts((list) => [...list, { i: bar.i, name }]);
-        pageNaming = true; pageFootUI();
+      out.push(el('button', 'Split here', '', () => {
+        const next = splitPart(map, pi, bar.i);
+        if (next) { editParts(() => next); pageNaming = true; pageFootUI(); }
       }));
     }
+    if (pi > 0) out.push(el('button', '← Merge with ' + map[pi - 1].name, '', () => {
+      const next = mergeParts(map, pi, -1);
+      if (next) editParts(() => next);
+    }));
+    if (pi + 1 < map.length) out.push(el('button', 'Merge with ' + map[pi + 1].name + ' →', '', () => {
+      const next = mergeParts(map, pi, 1);
+      if (next) editParts(() => next);
+    }));
     out.push(el('button', 'Learn this part', 'go', () => { const idx = partOfK(P, k); closePage(); if (sel !== idx) selectPart(idx); }));
   }
   out.push(el('button', '✕', '', () => { pageSel = null; pageNaming = false; pageFootUI(); pageDraw(); }));
@@ -2426,7 +2613,7 @@ function editParts(fn) {
   const list = fn(map.map((s) => ({ i: s.i, name: s.name })))
     .filter((p) => bars[p.i])
     .map((p) => ({ t: +fromCut(p.i === 0 ? Math.min(bars[0].t, 0) : bars[p.i].t, cuts).toFixed(3), name: p.name }));
-  localStorage[partsKey()] = JSON.stringify([...hidden, ...list].sort((a, b) => a.t - b.t));
+  storeSet(partsKey(), JSON.stringify([...hidden, ...list].sort((a, b) => a.t - b.t)));
   pageChanged();
 }
 function pageChanged() {
@@ -2461,6 +2648,8 @@ function openPage() {
   menu(null); pop('opts', false);
   pageOn = true; pageSel = null; pageNaming = false; pageP = null;
   $('page').hidden = false;
+  $('lyricSync').hidden = true;
+  keyBarUI();
   $('pageTitle').textContent = engine.score.title;
   pageTimeUI(); pageFootUI();
   // start at the line you're on
@@ -2627,15 +2816,79 @@ function keyView() {
 }
 
 
-// ---------- frame loop ----------
+// ---------- frame loop & keyboard zoom layout ----------
+function updateKeyLayout() {
+  if (!engine || !W || !H) return;
+  const sc = engine.score;
+  if (keyZoom === 'focus') {
+    const r = focusRange(sc, engine.hands, engine.loop);
+    lay = layout(r.lo, r.hi, W, { mode: 'focus', pan: keyPan });
+    keyH = Math.max(84, Math.min(bothView ? 132 : 185, lay.ww * 4.2, H * (bothView ? 0.25 : 0.34)));
+  } else if (keyZoom === 'real') {
+    const r = realFollow ? focusRange(sc, engine.hands, engine.loop) : { lo: realAnchor, hi: realAnchor };
+    lay = layout(r.lo, r.hi, W, { mode: 'real', keyWidthPx: realKeyPx, anchorPitch: realAnchor, follow: realFollow, pan: keyPan });
+    keyH = Math.max(88, Math.min(bothView ? 132 : 190, lay.ww * 2.2, H * (bothView ? 0.25 : 0.34)));
+  } else {
+    lay = layout(sc.lo, sc.hi, W);
+    keyH = Math.max(70, Math.min(150, lay ? lay.ww * 5 : 100, H * 0.24));
+    if (bothView) keyH = Math.max(60, Math.round(keyH * 0.75)); // Both: smaller keys leave the music more room
+  }
+  keyBarUI();
+}
+function keyBarUI() {
+  const bar = $('keyBar');
+  const show = keyZoom !== 'full' && !!lay && !pageOn && !editing;
+  bar.hidden = !show;
+  if (!show) return;
+  bar.style.bottom = Math.round(keyH + 8) + 'px';
+  const isReal = keyZoom === 'real';
+  $('keyOctL').hidden = !isReal;
+  $('keyOctR').hidden = !isReal;
+  $('keyCalBtn').hidden = !isReal;
+  if (!isReal) $('keyCal').hidden = true;
+  $('keyReset').textContent = isReal ? 'C4' : 'Fit';
+  $('keyRangeTxt').textContent = `${noteName(lay.lo)}–${noteName(lay.hi)}` + (isReal ? ` · ${realKeyPx}px` : '');
+  $('keyWidthOut').textContent = `${realKeyPx}px (~${(realKeyPx / 5.2).toFixed(1)}mm)`;
+  $('keyCalBtn').classList.toggle('on', !$('keyCal').hidden);
+}
+function panKeys(deltaWhites) {
+  if (keyZoom === 'real' && !realFollow) {
+    // shift realAnchor cleanly in white-key steps so it persists
+    keyPan += deltaWhites;
+    updateKeyLayout();
+    const mid = Math.round((lay.lo + lay.hi) / 2);
+    realAnchor = Math.max(21, Math.min(108, mid));
+    keyPan = 0;
+    applyControls();
+  } else {
+    keyPan += deltaWhites;
+    updateKeyLayout();
+  }
+}
+$('keyPanL').onclick = () => panKeys(-1);
+$('keyPanR').onclick = () => panKeys(1);
+$('keyOctL').onclick = () => panKeys(-7);
+$('keyOctR').onclick = () => panKeys(7);
+$('keyReset').onclick = () => {
+  keyPan = 0;
+  if (keyZoom === 'real') { realAnchor = 60; applyControls(); }
+  else updateKeyLayout();
+};
+$('keyCalBtn').onclick = () => { $('keyCal').hidden = !$('keyCal').hidden; keyBarUI(); };
+$('keyFullBtn').onclick = () => { $('keyZoom').value = 'full'; keyPan = 0; applyControls(); };
+$('keyWidthSlider').oninput = () => { realKeyPx = +$('keyWidthSlider').value; applyControls(); };
+$('keyFollowChk').onchange = () => { realFollow = $('keyFollowChk').checked; keyPan = 0; applyControls(); };
+
 function resize() {
   const dpr = devicePixelRatio || 1;
   W = canvas.clientWidth; H = canvas.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (engine) lay = layout(engine.score.lo, engine.score.hi, W);
-  keyH = Math.max(70, Math.min(150, lay ? lay.ww * 5 : 100, H * 0.24));
-  if (bothView) keyH = Math.max(60, Math.round(keyH * 0.75)); // Both: smaller keys leave the music more room
+  if (engine) updateKeyLayout();
+  else {
+    keyH = Math.max(70, Math.min(150, 100, H * 0.24));
+    if (bothView) keyH = Math.max(60, Math.round(keyH * 0.75));
+  }
 }
 addEventListener('resize', resize);
 new ResizeObserver(() => resize()).observe(canvas); // the top bar sliding away resizes the music

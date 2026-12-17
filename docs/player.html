@@ -156,9 +156,27 @@
  #scoreTiming.good{color:var(--accent)} #scoreTiming.off{color:#ffc94d}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
- #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:none;
+ #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:auto;cursor:pointer;
    background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
  #lyric[hidden],#lyric:empty{display:none}
+ #lyricSync{position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;
+   max-width:calc(100% - 20px);background:color-mix(in srgb,var(--panel) 95%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+   border:1px solid var(--line);border-radius:14px;padding:6px 10px;box-shadow:0 6px 24px #0007}
+ #lyricSync[hidden]{display:none}
+ #lyricSync button{min-height:36px;padding:4px 10px;font-size:13px;border-radius:10px}
+ #lyricSync button.go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700}
+ #lyricOffVal{font-variant-numeric:tabular-nums;font-size:13px;font-weight:700;min-width:3.8em;text-align:center;color:var(--accent)}
+ #keyBar{position:absolute;right:10px;z-index:5;display:flex;flex-wrap:wrap;gap:4px;align-items:center;
+   max-width:calc(100% - 20px);background:color-mix(in srgb,var(--panel) 90%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+   border:1px solid var(--line);border-radius:12px;padding:4px 6px;box-shadow:0 4px 16px #0006}
+ #keyBar[hidden]{display:none}
+ #keyBar button{min-height:34px;min-width:34px;padding:3px 9px;font-size:12px;border-radius:8px}
+ #keyBar button.on{background:var(--on);border-color:var(--accent);color:var(--accent)}
+ #keyBar .krange{font-size:12px;font-weight:600;color:var(--dim);padding:0 4px;font-variant-numeric:tabular-nums;white-space:nowrap}
+ #keyCal{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:4px 6px 2px;border-top:1px solid var(--line);width:100%}
+ #keyCal[hidden]{display:none}
+ #keyCal input[type=range]{flex:1;min-width:120px}
+ #keyCal label{font-size:12px;white-space:nowrap}
  .pop{position:absolute;top:60px;right:10px;z-index:5;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
  #mixer .mixhead,#coach .mixhead,#about .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
  #mixer .mixhead b,#coach .mixhead b,#about .mixhead b{flex:1;font-size:15px}
@@ -308,7 +326,15 @@
  body.light #now{text-shadow:0 1px 4px #fff}
  #coach{min-width:0;width:min(330px,calc(100% - 20px));padding:10px 12px 12px}
  #coach #coachTitle{cursor:pointer}
- #coach.mini ol,#coach.mini #coachTip,#coach.mini .acts,#coach.mini #coachSub,#coach.mini #coachTitle{display:none}
+ #coach.mini ol,#coach.mini #coachTip,#coach.mini .acts,#coach.mini #coachSub,#coach.mini #coachTitle,#coach.mini #coachParts,#coach.mini #coachRenameRow{display:none}
+ #coachParts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+ #coachParts[hidden]{display:none}
+ #coachParts button{min-height:34px;padding:4px 9px;font-size:12px;border-radius:9px}
+ #coachParts button.go{background:var(--accent);color:#04201b;border-color:var(--accent);font-weight:700}
+ #coachRenameRow{display:flex;gap:6px;align-items:center;margin-top:8px}
+ #coachRenameRow[hidden]{display:none}
+ #coachRenameRow input{flex:1;min-width:0;height:36px;border-radius:9px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 10px;font:inherit;font-size:13px}
+ #coachRenameRow button{min-height:36px;padding:4px 10px;font-size:12px}
  #coach.mini{width:auto;top:8px;padding:4px 6px 4px 12px;border-radius:999px}
  #coach.mini .mixhead{margin:0}
  #coachMini{display:none;cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap}
@@ -448,7 +474,34 @@
   <div id="score" hidden><b id="scorePct"></b><span id="scoreStreak"></span><span id="scoreTiming"></span></div>
   <div id="waitNote" hidden>Waiting for you…</div>
   <div id="resume" hidden><button id="resumeGo" type="button"></button><button id="resumeX" type="button" title="Start from the beginning" aria-label="Dismiss">✕</button></div>
-  <div id="lyric"></div>
+  <div id="lyric" title="Tap to adjust lyric timing"></div>
+  <div id="lyricSync" hidden role="dialog" aria-label="Lyric timing">
+    <button id="lyrBack5" type="button" title="Lyrics 0.5 s earlier">−0.5s</button>
+    <button id="lyrBack1" type="button" title="Lyrics 0.1 s earlier">−0.1s</button>
+    <span id="lyricOffVal">0.0s</span>
+    <button id="lyrFwd1" type="button" title="Lyrics 0.1 s later">+0.1s</button>
+    <button id="lyrFwd5" type="button" title="Lyrics 0.5 s later">+0.5s</button>
+    <button id="lyrNow" type="button" class="go" title="Move the nearest lyric line to right now">Sync here</button>
+    <button id="lyrRelisten" type="button" hidden title="Run speech recognition on the vocals again">Re-listen</button>
+    <button id="lyrReset" type="button" title="Reset manual lyric offset">Reset</button>
+    <button id="lyrClose" type="button" aria-label="Close">✕</button>
+  </div>
+  <div id="keyBar" hidden role="region" aria-label="Keyboard zoom">
+    <button id="keyOctL" type="button" hidden title="Shift down one octave">◀◀</button>
+    <button id="keyPanL" type="button" title="Shift keys left">◀</button>
+    <span id="keyRangeTxt" class="krange"></span>
+    <button id="keyPanR" type="button" title="Shift keys right">▶</button>
+    <button id="keyOctR" type="button" hidden title="Shift up one octave">▶▶</button>
+    <button id="keyReset" type="button" title="Center on active section or Middle C">Fit</button>
+    <button id="keyCalBtn" type="button" hidden title="Adjust physical key width to match your MIDI keyboard">Size</button>
+    <button id="keyFullBtn" type="button" title="Back to full song keyboard">Full</button>
+    <div id="keyCal" hidden>
+      <span style="font-size:12px;color:var(--dim)">Key width</span>
+      <input id="keyWidthSlider" type="range" min="60" max="160" step="1" value="122">
+      <span id="keyWidthOut" class="krange">122px</span>
+      <label><input id="keyFollowChk" type="checkbox"> Follow section</label>
+    </div>
+  </div>
   <div id="now" aria-live="polite"></div>
   <div id="coach" class="pop" hidden>
     <div class="mixhead"><b id="coachTitle"></b><span id="coachMini"></span><button id="coachMin" type="button" title="Make this smaller (the lesson keeps going)" aria-label="Collapse">▾</button><button id="coachClose" type="button" title="Stop learning this part (the loop goes too)">✕</button></div>
@@ -456,6 +509,20 @@
     <ol id="coachSteps"></ol>
     <p id="coachTip"></p>
     <div class="acts left"><button id="coachNext" type="button">Next step</button><button id="coachDone" type="button" title="Tick this part off on the song map">✓ I can play this</button></div>
+    <div id="coachParts" hidden>
+      <button id="coachSaveLoop" type="button" class="go" hidden title="Update this part to match your dragged loop">Save loop</button>
+      <button id="coachMergePrev" type="button" title="Merge this chunk with the one before it">← Merge</button>
+      <button id="coachSplit" type="button" title="Split this chunk into two smaller parts">Split</button>
+      <button id="coachMergeNext" type="button" title="Merge this chunk with the one after it">Merge →</button>
+      <button id="coachRename" type="button" title="Rename this part">Rename</button>
+      <button id="coachResetParts" type="button" hidden title="Restore automatic parts">Reset</button>
+    </div>
+    <div id="coachRenameRow" hidden>
+      <input id="coachRenameInp" type="text" list="coachPartNames" placeholder="Part name">
+      <datalist id="coachPartNames"><option value="Intro"></option><option value="Verse"></option><option value="Pre-chorus"></option><option value="Chorus"></option><option value="Bridge"></option><option value="Solo"></option><option value="Outro"></option></datalist>
+      <button id="coachRenameSave" type="button" class="go">Save</button>
+      <button id="coachRenameCancel" type="button">Cancel</button>
+    </div>
   </div>
   <div id="about" class="pop" hidden>
     <div class="mixhead"><b>Before you start</b><button id="aboutClose" type="button" title="Close">✕</button></div>
@@ -502,6 +569,10 @@
       <div class="mhead sub">The other hand</div>
       <div class="mseg"><button type="button" data-v="auto">Computer plays it</button><button type="button" data-v="hide">Hidden</button></div>
     </div>
+    <div id="youZoom">
+      <div class="mhead sub">Keyboard zoom</div>
+      <div class="mseg" id="youZoomSeg"><button type="button" data-v="full">Full song</button><button type="button" data-v="focus">Focus hand</button><button type="button" data-v="real">Real size</button></div>
+    </div>
     <input id="wait" type="checkbox" checked hidden>
     <select id="other" hidden><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select>
   </div>
@@ -534,6 +605,7 @@
     <section>
       <h3>Screen</h3>
       <label title="Falling notes, sheet music (treble and bass clef) that scrolls past a play line, to practise reading, or both: sheet music on top, falling notes under it">View <select id="view"><option value="both">Both</option><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
+      <label title="Zoom the on-screen keyboard: Full song shows the whole range, Focus hand zooms into your active hand and section for bigger touchscreen keys, Real key size matches actual physical piano key width for lining up over a MIDI keyboard">Keyboard zoom <select id="keyZoom"><option value="full">Full song</option><option value="focus">Focus hand &amp; section</option><option value="real">Real key size (MIDI)</option></select></label>
       <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
       <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
       <label><input id="labels" type="checkbox"> Note names</label>
