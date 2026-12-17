@@ -245,10 +245,148 @@ export function partGroup(name) {
 }
 
 /**
+ * Detect an anacrusis (pickup notes) at the end of the bar immediately before `tBar`: if the lead hand
+ * has a clear rest/cadence in the first half of the preceding bar followed by pickup notes in the second
+ * half leading into `tBar`, pull the split point back to just before the pickup so the previous chunk ends
+ * on the cadence and the next chunk starts with its pickup.
+ */
+export function pickupBoundary(notes, tBar, prevBarT) {
+  const barLen = tBar - prevBarT;
+  if (!(barLen > 0.4)) return tBar;
+  const rh = notes.filter((n) => n.hand === 'R' && n.t >= prevBarT - 0.05 && n.t < tBar - 0.04);
+  const src = rh.length ? rh : notes.filter((n) => n.t >= prevBarT - 0.05 && n.t < tBar - 0.04);
+  if (src.length < 2) return tBar;
+  const ons = onsets(src);
+  if (ons.length < 2) return tBar;
+  // Find the largest clear rest gap between consecutive onsets inside this bar
+  let bestGap = 0, splitIdx = -1;
+  for (let k = 1; k < ons.length; k++) {
+    const prevEnd = Math.max(...ons[k - 1].notes.map((n) => n.t + n.d));
+    const silence = ons[k].t - prevEnd;
+    const ioi = ons[k].t - ons[k - 1].t;
+    // A true mid-bar breath before a pickup: either an audible rest gap (>= 10% of bar) or a long cadence note
+    if ((silence >= Math.max(0.12, barLen * 0.1) || ioi >= barLen * 0.42) && ons[k].t >= prevBarT + barLen * 0.38) {
+      const score = silence + ioi * 0.35;
+      if (score > bestGap) { bestGap = score; splitIdx = k; }
+    }
+  }
+  if (splitIdx < 0) return tBar;
+  const pickT = ons[splitIdx].t;
+  // Require the pickup to stay reasonably close to the bar line (last 62% of the bar) and connect into the next bar
+  const lastPick = ons[ons.length - 1].t;
+  if (tBar - lastPick > barLen * 0.45) return tBar;
+  // Don't split if there's a note actively sustained across pickT in the same hand
+  if (src.some((n) => n.t < pickT - 0.05 && n.t + n.d > pickT + 0.08)) return tBar;
+  return Math.max(prevBarT + 0.05, +(pickT - 0.03).toFixed(3));
+}
+
+/**
+ * Segment bars into musically natural phrases using harmonic chroma novelty, texture/register contrast,
+ * and phrase-end rests/cadences (DP over 2..maxLen bar phrases, preferring 4- and 8-bar multiples).
+ */
+function segmentBars(notes, bars, barT) {
+  const B = bars.length;
+  const per = B > 72 ? 8 : 4;
+  if (B <= per + 1) return [0];
+  const barCh = Array.from({ length: B }, (_, i) => chroma(notes, barT(i), barT(i + 1)));
+  const barN = new Float64Array(B), barP = new Float64Array(B);
+  for (const n of notes) {
+    const i = barIndex(bars, n.t);
+    if (i >= 0 && i < B) { barN[i]++; barP[i] += n.p; }
+  }
+  for (let i = 0; i < B; i++) if (barN[i]) barP[i] /= barN[i];
+
+  // Phrase breath / cadence check per bar, normalized against the song's typical bar-end gap
+  const rawRest = new Float64Array(B), tiedAt = new Float64Array(B);
+  for (let i = 1; i < B; i++) {
+    const tb = barT(i), pb = barT(i - 1);
+    let tied = 0, lastEnd = pb;
+    for (const n of notes) {
+      if (n.t >= tb - 0.04) break;
+      if (n.t + n.d > tb + 0.12) tied++;
+      if (n.t >= pb - 0.05 && n.t + n.d > lastEnd) lastEnd = Math.min(tb, n.t + n.d);
+    }
+    rawRest[i] = Math.min(1, Math.max(0, (tb - lastEnd) / Math.max(0.4, tb - pb)));
+    tiedAt[i] = tied;
+  }
+  const sortedRest = Array.from(rawRest.slice(1)).sort((a, b) => a - b);
+  const medRest = sortedRest[sortedRest.length >> 1] || 0;
+
+  // Compare the bars just before i against the bars just after i (closer bars weighted higher,
+  // like a Foote checkerboard kernel, so transitions pinpoint the exact bar where texture/harmony shifts)
+  const wCh = (from, step, w) => {
+    const h = new Array(12).fill(0);
+    for (let k = 0; k < w; k++) {
+      const wt = 1 / (1 + 0.5 * k), c = barCh[from + step * k];
+      for (let p = 0; p < 12; p++) h[p] += c[p] * wt;
+    }
+    return h;
+  };
+  const wAvg = (arr, from, step, w) => {
+    let s = 0, sw = 0;
+    for (let k = 0; k < w; k++) {
+      const wt = 1 / (1 + 0.5 * k), v = arr[from + step * k];
+      if (v) { s += v * wt; sw += wt; }
+    }
+    return sw ? s / sw : 0;
+  };
+
+  // Musical novelty + cadence score at every candidate boundary bar i (1..B-1)
+  const nov = new Float64Array(B);
+  for (let i = 1; i < B; i++) {
+    const w = Math.min(per, i, B - i);
+    const harm = 1 - cos(wCh(i - 1, -1, w), wCh(i, 1, w));
+    const d1 = wAvg(barN, i - 1, -1, w), d2 = wAvg(barN, i, 1, w);
+    const dens = Math.abs(d2 - d1) / Math.max(1, (d1 + d2) / 2);
+    const p1 = wAvg(barP, i - 1, -1, w), p2 = wAvg(barP, i, 1, w);
+    const reg = p1 && p2 ? Math.min(1, Math.abs(p2 - p1) / 10) : 0;
+    const extraRest = Math.max(0, rawRest[i] - medRest - 0.05);
+    nov[i] = harm * 0.9 + Math.min(1, dens) * 1.4 + reg * 1.1 + extraRest * 0.6 - Math.min(0.8, tiedAt[i] * 0.25);
+  }
+
+  // Keep only sharp local novelty peaks (a boundary is where novelty rises above its neighbours)
+  const peak = new Float64Array(B);
+  for (let i = 1; i < B; i++) {
+    const lo = i > 1 ? nov[i - 1] : 0, hi = i + 1 < B ? nov[i + 1] : 0;
+    const prom = nov[i] - Math.max(lo, hi);
+    if (prom > 0.05) peak[i] = nov[i] + prom * 0.5;
+  }
+
+  const minLen = 2, maxLen = per === 8 ? 8 : 6;
+  const lenCost = (L) => {
+    if (L === per) return 0;
+    if (L === 2) return 0.7;
+    if (L === 6) return 0.7;
+    return 1.3; // odd bar counts (3, 5, 7) only win when novelty peak is genuinely strong
+  };
+
+  const dp = new Float64Array(B + 1).fill(Infinity);
+  const prev = new Int32Array(B + 1).fill(-1);
+  dp[0] = 0;
+  for (let b = minLen; b <= B; b++) {
+    for (let a = Math.max(0, b - maxLen); a <= b - minLen; a++) {
+      if (dp[a] === Infinity) continue;
+      const L = b - a;
+      const boundaryReward = b < B ? peak[b] : 0;
+      const c = dp[a] + lenCost(L) + 0.35 - boundaryReward;
+      if (c < dp[b]) { dp[b] = c; prev[b] = a; }
+    }
+  }
+  const cuts = [];
+  for (let cur = B; cur > 0;) {
+    const p = prev[cur];
+    if (p < 0) return Array.from({ length: Math.ceil(B / per) }, (_, k) => k * per);
+    cuts.push(p);
+    cur = p;
+  }
+  return cuts.reverse();
+}
+
+/**
  * Cut the song into sections for the map.
  * With lyrics that name their sections ([Verse 1], [Chorus] in a tab), those are the sections. Otherwise
- * phrases of 4 bars (8 in long songs) are compared by which notes they use, the same music gets the same
- * letter (A, B, C...), and runs of the same letter join up to 16 bars.
+ * musical novelty (harmony, texture, rests) finds natural phrase boundaries, compares phrases by which notes
+ * they use so repeating music shares a letter (A, B, C...), and adjusts boundaries for anacrusis pickup notes.
  * Returns [{ a, b, barA, barB, name, group, diff, level: 0 easy | 1 harder | 2 hardest, order }]:
  * sections that repeat share a group and an order number, so you learn them once.
  */
@@ -283,14 +421,14 @@ export function songMap(score, custom = null) {
     if (secs[0].i > 0) secs.unshift({ i: 0, name: 'Intro' });
     secs.forEach((s) => { s.group = partGroup(s.name); });
   } else {
-    const per = bars.length > 72 ? 8 : 4;
-    const phrases = [];
-    // a phrase's fingerprint: the notes of each of its bars in turn, so the same chords under a new tune differ
-    for (let i = 0; i < bars.length; i += per) {
-      const h = [];
-      for (let j = i; j < i + per; j++) h.push(...(j < bars.length ? chroma(notes, barT(j), barT(j + 1)) : new Array(12).fill(0)));
-      phrases.push({ i, h });
-    }
+    const starts = segmentBars(notes, bars, barT);
+    const phrases = starts.map((i, k) => {
+      const j = k + 1 < starts.length ? starts[k + 1] : bars.length;
+      // 4-slot normalized fingerprint so phrases of similar harmonic shape match even if bar counts differ
+      const h = [], t0 = barT(i), t1 = barT(j);
+      for (let q = 0; q < 4; q++) h.push(...chroma(notes, t0 + ((t1 - t0) * q) / 4, t0 + ((t1 - t0) * (q + 1)) / 4));
+      return { i, j, h };
+    });
     const letters = [];
     for (const ph of phrases) {
       let g = letters.findIndex((L) => cos(L.h, ph.h) > 0.9);
@@ -305,9 +443,16 @@ export function songMap(score, custom = null) {
     // name them in the order the music first appears
     secs.forEach((s) => { s.name = 'Part ' + String.fromCharCode(65 + Math.min(25, s.g)); s.group = partGroup(s.name); });
   }
+  // Adjust interior boundary times for pickup notes (anacrusis) so chunks end on cadences and start with pickups
+  const startsT = secs.map((s, k) => {
+    if (k === 0) return 0;
+    const tb = barT(s.i);
+    const prev = s.i > 0 ? barT(s.i - 1) : 0;
+    return pickupBoundary(notes, tb, prev);
+  });
   secs = secs.map((s, k) => {
     const j = k + 1 < secs.length ? secs[k + 1].i : bars.length;
-    const a = k === 0 ? 0 : barT(s.i), b = barT(j);
+    const a = startsT[k], b = k + 1 < secs.length ? startsT[k + 1] : end;
     return { a, b, i: s.i, j, barA: bars[s.i].n, barB: (bars[j - 1] || bars[s.i]).n, name: s.name, group: s.group };
   }).filter((s) => s.b - s.a > 0.5);
   for (const s of secs) s.diff = difficulty(notes, s.a, s.b);

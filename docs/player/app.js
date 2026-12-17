@@ -28,7 +28,7 @@ import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
-import { makeDemo } from './demo.js';
+import { makeDemo, DEMOS } from './demo.js';
 
 const $ = (id) => document.getElementById(id);
 const storeSet = (k, v) => { try { localStorage[k] = v; } catch {} };
@@ -44,13 +44,13 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-4';
+export const PLAYER_VERSION = '2026.12.17-5';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
-let fingers = false, nowOn = true, mapOn = true, keyDots = true;
+let fingers = false, nowOn = true, mapOn = true, keyDots = true, micListening = false;
 // Keyboard zoom: 'full' (whole song), 'focus' (active hand + section for iPad touchscreen), 'real' (1:1 MIDI key width)
 let keyZoom = 'full', keyPan = 0, realKeyPx = 122, realAnchor = 60, realFollow = false;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
@@ -739,7 +739,8 @@ addEventListener('resize', () => menu(null));
 const YOU_HANDS = { right: 'Right hand', left: 'Left hand', both: 'Both hands', listen: 'Just listen' };
 function youUI() {
   const h = $('hands').value, wait = $('wait').checked;
-  $('youVal').textContent = h === 'listen' ? YOU_HANDS[h] : YOU_HANDS[h] + ' · ' + (wait ? 'Wait for me' : 'Play along');
+  const micTag = micListening && h !== 'listen' ? ' · 🎤' : '';
+  $('youVal').textContent = h === 'listen' ? YOU_HANDS[h] : YOU_HANDS[h] + ' · ' + (wait ? 'Wait for me' : 'Play along') + micTag;
   for (const b of $('youHands').children) b.classList.toggle('on', b.dataset.v === h);
   for (const b of $('youMode').children) b.classList.toggle('on', (b.dataset.v === 'wait') === wait);
   for (const b of $('youOther').querySelectorAll('button')) b.classList.toggle('on', b.dataset.v === $('other').value);
@@ -830,9 +831,9 @@ async function loadFromQuery() {
   openDemo();
 }
 
-/** Open the built-in 5-minute coffee-shop demo in zoomed right-hand practice mode. */
-function openDemo(startChunk = false) {
-  const sc = makeDemo();
+/** Open a built-in 5-minute coffee-shop demo in zoomed right-hand practice mode. */
+function openDemo(startChunk = false, id = $('demoSel')?.value || 'canon') {
+  const sc = makeDemo(id);
   // On first launch (or when explicitly starting the demo), focus tightly on the right hand for iPad touchscreen play
   let savedZoom = null;
   try { savedZoom = JSON.parse(localStorage['player.settings'] || '{}').keyZoom; } catch {}
@@ -851,7 +852,8 @@ function openDemo(startChunk = false) {
     if (engine && !engine.playing) togglePlay();
   }
 }
-$('demoBtn').onclick = () => { pop('opts', false); openDemo(true); };
+for (const d of DEMOS) $('demoSel').append(new Option(d.label, d.id));
+$('demoBtn').onclick = () => { pop('opts', false); openDemo(true, $('demoSel').value); };
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0];
@@ -1863,14 +1865,23 @@ const mic = new Mic({
   ignore: (p, expected) => { const s = piano.soundedNear(p); return s === 'same' || (s === 'overtone' && !expected); },
 });
 function micSeen(p) {
-  const el = $('micState');
-  if (el) el.textContent = '🎤 Heard ' + noteName(p);
+  const msg = '🎤 Heard ' + noteName(p);
+  if ($('micState')) $('micState').textContent = msg;
+  if ($('youMicState')) $('youMicState').textContent = msg;
 }
 function micUI() {
+  micListening = !!mic.on;
   $('micOn').checked = mic.on;
   $('micOpts').hidden = !mic.on;
-  if (!mic.on) $('micState').textContent = mic.supported ? 'Play an acoustic piano and Keys hears which keys you press' : 'No microphone in this browser';
-  else if (!$('micState').textContent.startsWith('🎤')) $('micState').textContent = '🎤 Listening… play a key';
+  const msg = !mic.on
+    ? (mic.supported ? 'Play an acoustic piano and Keys hears which keys you press' : 'No microphone in this browser')
+    : ($('micState').textContent.startsWith('🎤') ? $('micState').textContent : '🎤 Listening… play a key');
+  $('micState').textContent = msg;
+  $('youMicBtn').classList.toggle('on', mic.on);
+  $('youMicTitle').textContent = mic.on ? '🎤 Listening with mic (On)' : '🎤 Listen with mic (acoustic piano)';
+  $('youMicState').textContent = mic.on ? msg : 'Play a real piano and Keys listens through the mic';
+  $('youMicMeter').hidden = !mic.on;
+  youUI();
   syncMicMeter();
 }
 async function micStart() {
@@ -1888,23 +1899,26 @@ async function micStart() {
 }
 mic.onEnded = () => { micUI(); say('The microphone stopped (another app may be using it)', 1); };
 $('micOn').onchange = () => { if ($('micOn').checked) micStart(); else { mic.stop(); micHeld.clear(); storeSet('player.mic', ''); micUI(); } };
+$('youMicBtn').onclick = () => { $('micOn').checked = !mic.on; $('micOn').onchange(); };
 $('micEcho').checked = localStorage['player.micEcho'] !== '0';
 $('micEcho').onchange = () => { storeSet('player.micEcho', $('micEcho').checked ? '1' : '0'); if (mic.on) { mic.stop(); micStart(); } };
 // the input level, as a bar under the switch (runs only while the mic is on)
 let micMeterRaf = 0;
 function micMeter() {
   micMeterRaf = 0;
-  if (!mic.on) { $('micLevel').style.width = '0%'; return; }
-  $('micLevel').style.width = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
+  if (!mic.on) { $('micLevel').style.width = '0%'; $('youMicLevel').style.width = '0%'; return; }
+  const w = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
+  $('micLevel').style.width = w;
+  $('youMicLevel').style.width = w;
   micMeterRaf = requestAnimationFrame(micMeter);
 }
 function syncMicMeter() {
   if (mic.on && !micMeterRaf) micMeterRaf = requestAnimationFrame(micMeter);
-  else if (!mic.on && micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = 0; $('micLevel').style.width = '0%'; }
+  else if (!mic.on && micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = 0; $('micLevel').style.width = '0%'; $('youMicLevel').style.width = '0%'; }
 }
 // an older iPad app can't use the mic (it has no permission to ask for it): no switch there until it's updated
 const micAllowed = mic.supported && (!window.__nativeMIDI || window.__appCanMic);
-$('micOn').closest('label').hidden = $('micBox').hidden = !micAllowed;
+$('micOn').closest('label').hidden = $('micBox').hidden = $('youMic').hidden = !micAllowed;
 micUI();
 if (localStorage['player.mic'] === '1' && micAllowed) micStart();
 // the piano, the song and the mic stay audible after the iPad interrupts the sound (making a song, a preview, …)

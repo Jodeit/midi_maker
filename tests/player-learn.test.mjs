@@ -1,6 +1,6 @@
 // Learning helpers: finger numbers, key, song map, play-now notes.
 import assert from 'node:assert/strict';
-import { assignFingers, detectKey, songMap, nextNotes, splitPart, mergeParts, resizePart, partGroup } from '../docs/player/learn.js';
+import { assignFingers, detectKey, songMap, nextNotes, splitPart, mergeParts, resizePart, partGroup, pickupBoundary } from '../docs/player/learn.js';
 import { buildScore } from '../docs/player/score.js';
 
 const run = (ps, hand) => assignFingers(ps.map((p, i) => ({ t: i * 0.3, d: 0.27, p, v: 0.7, hand }))).map((n) => n.f).join('');
@@ -55,4 +55,39 @@ assert.equal(mergeParts(m, m.length - 1, 1), null);
 const rz = resizePart(m, 1, 6, 14, sc.bars.length);
 assert.ok(rz.some((p) => p.i === 6 && p.name === m[1].name));
 assert.ok(rz.some((p) => p.i === 14));
+
+// novelty segmentation finds a 2-bar intro before a 4-bar chorus (not blind 4-bar cuts)
+{
+  const R2 = [], L2 = [];
+  // Bars 0..2: sparse low C-major intro; Bars 2..6: busy high F#-major/G-major chorus; Bars 6..10: quiet C-major verse
+  for (let bar = 0; bar < 10; bar++) {
+    const bt = bar * 2;
+    if (bar < 2) {
+      L2.push({ t: bt, d: 1.5, p: 48, v: 0.5 });
+      R2.push({ t: bt, d: 1.2, p: 60, v: 0.5 });
+    } else if (bar < 6) {
+      L2.push({ t: bt, d: 1.8, p: 42, v: 0.7 }, { t: bt + 1, d: 0.8, p: 49, v: 0.7 });
+      for (let k = 0; k < 8; k++) R2.push({ t: bt + k * 0.25, d: 0.2, p: [78, 82, 85, 82][k % 4], v: 0.8 });
+    } else {
+      L2.push({ t: bt, d: 1.5, p: 48, v: 0.5 });
+      R2.push({ t: bt, d: 0.8, p: 64, v: 0.6 }, { t: bt + 1, d: 0.8, p: 67, v: 0.6 });
+    }
+  }
+  const sc2 = buildScore([{ name: 'Right', notes: R2 }, { name: 'Left', notes: L2 }], 'intro-test');
+  const m2 = songMap(sc2);
+  assert.ok(m2.some((s) => s.i === 2), 'finds 2-bar intro boundary at bar 2: ' + m2.map((s) => s.i));
+  assert.ok(m2.some((s) => s.i === 6), 'finds chorus end boundary at bar 6: ' + m2.map((s) => s.i));
+}
+
+// pickupBoundary pulls a chunk split back before an anacrusis pickup after a mid-bar rest
+{
+  // Bar from 4.0 to 6.0: cadence C5 at 4.0 (dur 0.6 -> ends 4.6), rest, then pickup E5 D#5 at 5.2, 5.6
+  const notes = [
+    { t: 4.0, d: 0.6, p: 72, hand: 'R' },
+    { t: 5.2, d: 0.35, p: 76, hand: 'R' },
+    { t: 5.6, d: 0.35, p: 75, hand: 'R' },
+  ];
+  const cut = pickupBoundary(notes, 6.0, 4.0);
+  assert.ok(cut > 5.1 && cut < 5.2, 'pulled split before pickup at 5.2, got ' + cut);
+}
 console.log('learn ok');

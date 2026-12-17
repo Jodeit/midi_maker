@@ -435,8 +435,8 @@
   <canvas id="stage"></canvas>
   <div id="msg"></div>
   <div id="welcome" hidden>
-    <h2>Play Für Elise in 5 minutes</h2>
-    <p>No keyboard needed — Keys zooms right into the <b>right hand</b> so you can tap the keys on your iPad right here. Start with Beethoven’s <b>Für Elise</b>, broken into four bite-sized chunks so you can learn the opening hook in minutes and play it on the next real piano you see.</p>
+    <h2>Play Pachelbel’s Canon in 5 minutes</h2>
+    <p>No keyboard needed — Keys zooms right into the <b>right hand</b> so you can play right on your iPad screen. Start with <b>Canon in C</b>: all white keys, four bite-sized chunks that build from the iconic melody to a showstopping cascade you can play at the next real piano you see.</p>
     <p>With <b>Wait for me</b> on, the music pauses for every note while the app plays the left hand underneath. For your own songs, tap the title at the top left.</p>
     <div class="btns"><button id="welcomeSongs" type="button">Open Songs</button><button id="welcomeOk" type="button" class="go">Start 5-min practice</button></div>
   </div>
@@ -564,6 +564,10 @@
     <div id="youHow">
       <div class="mhead sub">The music</div>
       <div class="vlist" id="youMode"><button type="button" data-v="wait"><b>Wait for me</b><span>Stops at each note until you play it (a chord: all its keys down together)</span></button><button type="button" data-v="along"><b>Play along</b><span>Keeps going, and you get a score</span></button></div>
+      <div id="youMic" hidden>
+        <button id="youMicBtn" type="button" class="vmake" title="Hear an acoustic piano through the microphone for Wait for me and scoring"><b id="youMicTitle">🎤 Listen with mic (acoustic piano)</b><span id="youMicState">Play a real piano and Keys listens through the mic</span></button>
+        <div id="youMicMeter" hidden style="height:4px;border-radius:2px;background:rgba(127,127,127,.25);overflow:hidden;margin:4px 2px 0"><i id="youMicLevel" style="display:block;height:100%;width:0;background:var(--accent);transition:width .08s"></i></div>
+      </div>
     </div>
     <div id="youOther">
       <div class="mhead sub">The other hand</div>
@@ -632,8 +636,8 @@
     </section>
     <section>
       <h3>Song</h3>
+      <label title="Built-in public-domain demos tailored for 5-minute zoomed one-hand practice">Starter demo <span class="pair"><select id="demoSel"></select><button id="demoBtn" type="button">Open</button></span></label>
       <div class="acts left">
-        <button id="demoBtn" type="button" title="Open the built-in Für Elise demo (zoomed right-hand practice)">Demo: Für Elise</button>
         <label class="btn" title="Open a MIDI, MusicXML or ABC file">Open a file<input id="file" type="file" accept=".mid,.midi,.musicxml,.xml,.mxl,.abc,.cho,.chordpro,.chopro,.crd,.pro,.txt,audio/midi,text/plain"></label>
         <button id="chordsBtn" type="button" title="Paste a chord sheet (chords over lyrics, or ChordPro) and get a two-hand piano part">Paste chords</button>
         <a id="makeLink" class="btn" href="./" style="text-decoration:none">Make MIDI</a>
