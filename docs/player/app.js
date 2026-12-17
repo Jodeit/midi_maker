@@ -44,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-8';
+export const PLAYER_VERSION = '2026.12.17-9';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -2076,7 +2076,10 @@ const mic = new Mic({
     return set;
   },
   // the iPad's own notes (the other hand, the metronome) coming out of its speaker aren't you playing
-  ignore: (p, expected) => { const s = piano.soundedNear(p); return s === 'same' || (s === 'overtone' && !expected); },
+  ignore: (p, expected, rise = 99) => {
+    const s = piano.soundedNear(p);
+    return s === 'same' || s === 'click' || (s === 'overtone' && (!expected || rise < 1.38));
+  },
 });
 function micSeen(p) {
   const msg = '🎤 Heard ' + noteName(p);

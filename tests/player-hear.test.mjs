@@ -95,3 +95,63 @@ test('NoteListener.reset clears onset, recent, level and noise-floor state', () 
   assert.equal(L.held.size, 0);
   assert.ok(ups.includes(60), 'held key released on reset');
 });
+
+test('rejects knocks, claps, metronome clicks, quiet HVAC swells, and gliding speech (even with expected() active)', () => {
+  const dur = 5;
+  const buf = new Float32Array(dur * SR);
+  // 1. Quiet pink-ish room noise with slow HVAC swell
+  let b0 = 0;
+  for (let i = 0; i < buf.length; i++) {
+    b0 = 0.99 * b0 + (rnd() * 2 - 1) * 0.08;
+    buf[i] += b0 * 0.015 * (0.7 + 0.5 * Math.sin(2 * Math.PI * 0.3 * (i / SR)));
+  }
+  // 2. Table knocks & hand claps
+  for (const t of [0.6, 1.5, 2.4]) {
+    const o = Math.floor(t * SR);
+    for (let i = 0; i < 0.07 * SR && o + i < buf.length; i++) {
+      const s = i / SR;
+      buf[o + i] += 0.22 * Math.exp(-s / 0.014) * (Math.sin(2 * Math.PI * 150 * s) + 0.6 * (rnd() * 2 - 1));
+    }
+  }
+  // 3. Metronome square ticks (C6 / G5)
+  for (const [t, f] of [[1.0, 1046.5], [1.9, 783.99]]) {
+    const o = Math.floor(t * SR);
+    for (let i = 0; i < 0.03 * SR && o + i < buf.length; i++) {
+      buf[o + i] += 0.1 * Math.exp(-i / (0.01 * SR)) * Math.sign(Math.sin(2 * Math.PI * f * (i / SR)));
+    }
+  }
+  // 4. Gliding voiced speech syllables (slow rise + continuous pitch glide)
+  for (const [t, f0, f1] of [[3.0, 155, 215], [3.8, 220, 145]]) {
+    const o = Math.floor(t * SR), len = Math.floor(0.28 * SR);
+    let ph = 0;
+    for (let i = 0; i < len && o + i < buf.length; i++) {
+      const u = i / len, f = f0 + (f1 - f0) * u;
+      ph += (2 * Math.PI * f) / SR;
+      let sig = 0;
+      for (let h = 1; h <= 10; h++) sig += (1 / h) * Math.sin(h * ph);
+      buf[o + i] += sig * Math.sin(Math.PI * u) * 0.07;
+    }
+  }
+  const heard = listen(buf, { expectedAt: () => new Set([67, 72]) });
+  assert.equal(heard.length, 0, 'adversarial room noise should not fire false notes: ' + JSON.stringify(heard));
+});
+
+test('hears an acoustic piano tuned 20 cents flat without false extras', () => {
+  const pitches = [48, 55, 60, 64, 67, 72];
+  const detuned = new Float32Array(Math.ceil(5.2 * SR));
+  for (let idx = 0; idx < pitches.length; idx++) {
+    const p = pitches[idx], f0 = 440 * 2 ** (((p - 69) * 100 - 20) / 1200);
+    const o = Math.floor((0.5 + idx * 0.7) * SR), len = Math.floor(0.65 * SR);
+    for (let h = 1; h <= 12; h++) {
+      const f = h * f0 * Math.sqrt(1 + 0.00025 * h * h);
+      if (f > 7000) break;
+      const a = 0.18 / h ** 0.9, tau = 1.1 / (1 + 0.25 * h);
+      for (let i = 0; i < len && o + i < detuned.length; i++) {
+        const s = i / SR;
+        detuned[o + i] += a * Math.exp(-s / tau) * Math.min(1, s / 0.003) * Math.sin(6.283 * f * s);
+      }
+    }
+  }
+  const heard = listen(detuned);
+  assert.deepEqual(heard.map((h) => h.p), pitches);
+});
