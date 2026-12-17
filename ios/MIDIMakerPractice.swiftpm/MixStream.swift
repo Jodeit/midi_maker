@@ -19,9 +19,13 @@ final class MixStream: @unchecked Sendable {
 
     /// An already complete mix (a run that carries on from its checkpoint).
     convenience init(left l: [Float], right r: [Float]) {
-        self.init(count: l.count)
-        l.withUnsafeBufferPointer { left.update(from: $0.baseAddress!, count: l.count) }
-        r.withUnsafeBufferPointer { right.update(from: $0.baseAddress!, count: r.count) }
+        precondition(l.count == r.count, "MixStream left and right channel counts must match")
+        let n = min(l.count, r.count)
+        self.init(count: n)
+        if n > 0 {
+            l.withUnsafeBufferPointer { if let base = $0.baseAddress { left.update(from: base, count: n) } }
+            r.withUnsafeBufferPointer { if let base = $0.baseAddress { right.update(from: base, count: n) } }
+        }
         ready = count
     }
 

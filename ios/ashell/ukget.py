@@ -1,7 +1,7 @@
 """Undercover Keys: get a YouTube video's audio on the iPad, with a-Shell and yt-dlp (no Mac needed).
 
-The "Undercover Keys YouTube" shortcut runs this in a-Shell:
-    cd ~/Documents/undercover-keys && python3 ukget.py '<link>' && open shortcuts://
+The "Undercover Keys YouTube" shortcut runs this in a-Shell (after URL-encoding Shortcut Input):
+    cd ~/Documents/undercover-keys && python3 ukget.py -- <url-encoded-input> && open shortcuts://
 It saves the audio as song.m4a next to this file, with the song's name ("Song - Artist") as its title tag (and in
 name.txt). The shortcut then opens it in Undercover Keys, which makes the song on the iPad under that name.
 
@@ -14,7 +14,9 @@ When YouTube changes and downloads stop working, run the pip line again (and the
 import glob
 import os
 import re
+import subprocess
 import sys
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -58,15 +60,21 @@ def safe_file_name(name):
 
 
 def find_link(text):
-    m = re.search(r"https?://\S+", text or "")
-    if m:
-        return m.group(0)
-    m = re.search(r"(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)/\S+", text or "")
-    return "https://" + m.group(0) if m else None
+    for candidate in (text or "", urllib.parse.unquote(text or "")):
+        m = re.search(r"https?://\S+", candidate)
+        if m:
+            return m.group(0)
+        m = re.search(r"(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)/\S+", candidate)
+        if m:
+            return "https://" + m.group(0)
+    return None
 
 
 def main():
-    link = find_link(" ".join(sys.argv[1:]))
+    args = sys.argv[1:]
+    if args and args[0] == "--":
+        args = args[1:]
+    link = find_link(" ".join(args))
     if not link:
         sys.exit("No YouTube link given. Share a video to the shortcut, or copy its link first.")
     for f in glob.glob(os.path.join(HERE, "song.*")) + [os.path.join(HERE, "name.txt")]:
@@ -91,6 +99,8 @@ def main():
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(link, download=True)
+    if not isinstance(info, dict):
+        sys.exit("Couldn't read video info from YouTube. Try again, or update yt-dlp.")
     files = [f for f in glob.glob(os.path.join(HERE, "song.*")) if not f.endswith((".part", ".ytdl"))]
     if not files:
         sys.exit("The download didn't finish. Try again, or update yt-dlp (pip install --no-deps --upgrade yt-dlp mutagen).")
@@ -98,7 +108,13 @@ def main():
     out = os.path.join(HERE, "song.m4a")
     if got != out:
         print("Converting to m4a…")
-        os.system(f'ffmpeg -y -loglevel error -i "{got}" -vn -c:a aac -b:a 192k "{out}"')
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", got, "-vn", "-c:a", "aac", "-b:a", "192k", out],
+                check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            sys.exit("Couldn't convert " + os.path.basename(got) + " to m4a.")
         if not os.path.exists(out):
             sys.exit("Couldn't convert " + os.path.basename(got) + " to m4a.")
         os.remove(got)

@@ -14,8 +14,9 @@ export async function importMxl(bytes, title) {
   let path = container && new DOMParser().parseFromString(container, 'application/xml')
     .querySelector('rootfile')?.getAttribute('full-path');
   if (!path) path = Object.keys(zip.files).find((f) => /\.(xml|musicxml)$/i.test(f) && !f.startsWith('META-INF'));
-  if (!path) throw new Error('No MusicXML score inside this .mxl file.');
-  return importMusicXml(await zip.file(path).async('string'), title);
+  const entry = path && zip.file(path);
+  if (!entry) throw new Error('No MusicXML score inside this .mxl file.');
+  return importMusicXml(await entry.async('string'), title);
 }
 
 /** MusicXML (score-partwise) text -> score. Piano grand staffs: staff 1 = right hand, staff 2 = left. */
@@ -114,8 +115,10 @@ function readPart(part) {
           const chord = !!kid(el, 'chord');
           const start = chord ? lastStart : cur;
           const pitch = kid(el, 'pitch');
-          if (pitch && !kid(el, 'rest')) {
-            const p = (num(pitch, 'octave') + 1) * 12 + STEP[kid(pitch, 'step').textContent.trim()] + num(pitch, 'alter');
+          const stepEl = pitch && kid(pitch, 'step');
+          const stepVal = stepEl ? STEP[stepEl.textContent.trim()] : undefined;
+          if (stepVal != null && !kid(el, 'rest')) {
+            const p = (num(pitch, 'octave') + 1) * 12 + stepVal + num(pitch, 'alter');
             const ties = kids(el, 'tie').map((t) => t.getAttribute('type'));
             const dyn = parseFloat(el.getAttribute('dynamics'));
             out.notes.push({

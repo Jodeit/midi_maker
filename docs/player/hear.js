@@ -290,6 +290,8 @@ export class NoteListener {
   /** Let go of everything (mic turned off). */
   reset() {
     for (const p of this.held.keys()) this.onUp(p);
-    this.held.clear(); this.queue = []; this.flux = []; this.prevLog = this.prevLog2 = null;
+    this.held.clear(); this.recent.clear();
+    this.queue = []; this.flux = []; this.prevLog = this.prevLog2 = null;
+    this.lastOnset = -1e9; this.level = 0; this.floor = null; this.floorMag = null;
   }
 }

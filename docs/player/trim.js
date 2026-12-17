@@ -69,7 +69,11 @@ export function cutScore(sc, cuts) {
   if (sc.chords) out.chords = cutChords(sc.chords, cuts);
   if (sc.lyrics) out.lyrics = cutLyrics(sc.lyrics, cuts);
   out.duration = toCut(sc.duration, cuts);
-  if (notes.length) { out.lo = Math.min(...notes.map((n) => n.p)); out.hi = Math.max(...notes.map((n) => n.p)); }
+  if (notes.length) {
+    let lo = Infinity, hi = -Infinity;
+    for (const n of notes) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
+    out.lo = lo; out.hi = hi;
+  }
   return out;
 }
 

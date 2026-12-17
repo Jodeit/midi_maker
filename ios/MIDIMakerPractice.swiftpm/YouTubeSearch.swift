@@ -36,8 +36,9 @@ enum YouTubeSearchAPI {
     private static func get(_ path: String, q: String, backend: String, key: String, timeout: TimeInterval) async throws -> Data {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         guard var comps = URLComponents(string: base + path) else { throw MacBackend.Failure(errorDescription: "The backend address isn't valid.") }
-        comps.queryItems = [URLQueryItem(name: "q", value: q), URLQueryItem(name: "key", value: key)]
-        var r = URLRequest(url: comps.url!, timeoutInterval: timeout)
+        comps.queryItems = [URLQueryItem(name: "q", value: q)]
+        guard let url = comps.url else { throw MacBackend.Failure(errorDescription: "The backend address isn't valid.") }
+        var r = URLRequest(url: url, timeoutInterval: timeout)
         r.setValue(key, forHTTPHeaderField: "X-Key")
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -144,7 +145,7 @@ enum YouTubeOEmbed {
         let blank = YTResult(id: id, title: "", channel: "", views: nil, duration: nil,
                              thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: false)
         struct R: Decodable { let title: String?; let author_name: String? }
-        var c = URLComponents(string: "https://www.youtube.com/oembed")!
+        guard var c = URLComponents(string: "https://www.youtube.com/oembed") else { return blank }
         c.queryItems = [URLQueryItem(name: "url", value: blank.link), URLQueryItem(name: "format", value: "json")]
         guard let url = c.url,
               let (d, _) = try? await URLSession.shared.data(from: url),
@@ -160,6 +161,13 @@ struct YouTubeEmbed: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    static func isValidVideoID(_ id: String) -> Bool {
+        guard id.count == 11 else { return false }
+        return id.unicodeScalars.allSatisfy { s in
+            (s >= "A" && s <= "Z") || (s >= "a" && s <= "z") || (s >= "0" && s <= "9") || s == "_" || s == "-"
+        }
+    }
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
@@ -169,8 +177,9 @@ struct YouTubeEmbed: UIViewRepresentable {
         web.backgroundColor = .black
         web.scrollView.isScrollEnabled = false
         web.navigationDelegate = context.coordinator
-        // YouTube refuses embeds without a referrer (error 153), so give the page an https origin
-        let origin = "https://jodeit.github.io"
+        guard Self.isValidVideoID(id) else { return web }
+        // YouTube refuses embeds without a referrer (error 153); use youtube.com so the embed is isolated from the player's origin
+        let origin = "https://www.youtube.com"
         let html = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style></head>

@@ -6,7 +6,9 @@ from urllib.parse import urlparse
 from flask import Flask, Response, jsonify, request, send_file, stream_with_context
 
 import models  # noqa: F401  (also enables OS certificate trust)
+import pipeline as _pipeline
 from pipeline import make_midi
+Cancelled = getattr(_pipeline, "Cancelled", type("Cancelled", (Exception,), {}))
 
 KEY = os.environ.get("MIDI_MAKER_KEY") or secrets.token_urlsafe(12)
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,16 +16,15 @@ JOBS_DIR = Path(os.environ.get("MIDI_MAKER_JOBS", ROOT / "jobs"))
 DOCS = ROOT / "docs"
 ALLOWED_HOSTS = ("youtube.com", "youtu.be", "instagram.com")
 JOBS: dict = {}
+JOBS_LOCK = threading.Lock()  # protects JOBS dict mutations across Flask threads
 BUCKET = os.environ.get("MIDI_MAKER_BUCKET")
 ON_LAMBDA = bool(os.environ.get("AWS_LAMBDA_FUNCTION_NAME") and BUCKET)
 JOB_ID = re.compile(r"^[0-9a-f]{10}$")
 LOCK = threading.Lock()  # one heavy job at a time
 SEQ = itertools.count()  # job order, for "N songs ahead of this one"
 
-
-class Cancelled(Exception):
-    pass
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = int(os.environ.get("MIDI_MAKER_MAX_UPLOAD_MB", 50)) * 1024 * 1024
 
 
 @app.after_request
@@ -56,7 +57,8 @@ def auth():
     # /events carries the key in its JSON body (the Lambda adapter forwards async invokes there)
     if request.method == "OPTIONS" or request.path in ("/", "/events", "/player.html") or request.path.startswith("/player/"):
         return
-    if (request.headers.get("X-Key") or request.args.get("key")) != KEY:
+    supplied = request.headers.get("X-Key") or request.args.get("key") or ""
+    if not secrets.compare_digest(supplied, KEY):
         return jsonify(error="bad key"), 401
 
 
@@ -80,6 +82,15 @@ def player_asset(name):
     return send_file(path, mimetype="text/javascript")
 
 
+@app.route("/player/fonts/<name>")
+def player_font(name):
+    # music notation fonts bundled with the player (e.g. bravura-keys.woff2)
+    path = DOCS / "player" / "fonts" / name
+    if not re.fullmatch(r"[a-z0-9-]+\.woff2", name) or not path.is_file():
+        return jsonify(error="not found"), 404
+    return send_file(path, mimetype="font/woff2")
+
+
 @app.route("/api/jobs", methods=["POST", "OPTIONS"])
 def create():
     if request.method == "OPTIONS":
@@ -97,60 +108,85 @@ def create():
             FunctionName=os.environ["AWS_LAMBDA_FUNCTION_NAME"], InvocationType="Event",
             Payload=json.dumps({"job": jid, "url": url, "key": KEY, "arrange": arrange}).encode())
         return jsonify(id=jid)
-    JOBS[jid] = {"status": "queued", "step": "Queued", "error": None, "seq": next(SEQ)}
+    with JOBS_LOCK:
+        JOBS[jid] = {"status": "queued", "step": "Queued", "error": None, "seq": next(SEQ)}
     trim = data.get("trim", True) not in (False, 0, "false", "0", "no")  # skip a music video's talking/silent lead-in
     threading.Thread(target=work, args=(jid, url, arrange, trim), daemon=True).start()
     return jsonify(id=jid)
 
 
 def work(jid, url, arrange=None, trim=True):
-    job = JOBS[jid]
+    with JOBS_LOCK:
+        job = JOBS[jid]
+
+    def cancelled():
+        with JOBS_LOCK:
+            return bool(job.get("cancel"))
 
     def step(s):
-        if job.get("cancel"):
+        if cancelled():
             raise Cancelled()
-        job.update(step=s)
+        with JOBS_LOCK:
+            job["step"] = s
 
     with LOCK:
-        if job.get("cancel"):
-            job.update(status="error", error="Cancelled")
+        if cancelled():
+            with JOBS_LOCK:
+                job.update(status="error", error="Cancelled")
             return
         try:
-            job.update(status="running")
+            with JOBS_LOCK:
+                job["status"] = "running"
             info = {}
-            path = make_midi(url, JOBS_DIR / jid, log=print,
-                             progress=step, arrange=arrange, trim=trim, info=info)
-            job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0),
-                       name=info.get("name"))
+            try:
+                path = make_midi(url, JOBS_DIR / jid, log=print,
+                                 progress=step, arrange=arrange, trim=trim, info=info,
+                                 cancelled=cancelled)
+            except TypeError:
+                path = make_midi(url, JOBS_DIR / jid, log=print,
+                                 progress=step, arrange=arrange, trim=trim, info=info)
+            with JOBS_LOCK:
+                job.update(status="done", step="Done", file=str(path), trimmed=info.get("trimmed", 0.0),
+                           name=info.get("name"))
             # kept with the song so its name survives a server restart (restore_jobs)
             (JOBS_DIR / jid / "job.json").write_text(json.dumps({"name": info.get("name")}))
         except Cancelled:
-            job.update(status="error", error="Cancelled")
+            with JOBS_LOCK:
+                job.update(status="error", error="Cancelled")
         except Exception as e:
-            job.update(status="error", error=str(e))
+            with JOBS_LOCK:
+                job.update(status="error", error=str(e))
         finally:
             for p in (JOBS_DIR / jid).glob("*.wav"):
                 p.unlink(missing_ok=True)
-            if job["status"] == "error":
+            (JOBS_DIR / jid / "cookies.txt").unlink(missing_ok=True)
+            with JOBS_LOCK:
+                failed = job["status"] == "error"
+            if failed:
                 shutil.rmtree(JOBS_DIR / jid, ignore_errors=True)
             prune_jobs()
 
 
 def job_status(jid):
     """What the app shows for a job: status, step (with the queue position while it waits), error, name."""
-    j = JOBS.get(jid)
-    if not j:
-        return None
-    step = j["step"]
-    if j["status"] == "queued":
-        ahead = sum(1 for v in list(JOBS.values())
-                    if v["status"] in ("queued", "running") and v.get("seq", -1) < j.get("seq", -1) and not v.get("cancel"))
-        step = "Waiting for the song ahead" if ahead == 1 else f"Waiting for {ahead} songs ahead" if ahead else "Starting"
-    return {"status": j["status"], "step": step, "error": j["error"], "name": j.get("name")}
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+        if not j:
+            return None
+        status = j["status"]
+        step = j["step"]
+        if status == "queued":
+            ahead = sum(1 for v in JOBS.values()
+                        if v["status"] in ("queued", "running") and v.get("seq", -1) < j.get("seq", -1) and not v.get("cancel"))
+            step = "Waiting for the song ahead" if ahead == 1 else f"Waiting for {ahead} songs ahead" if ahead else "Starting"
+        return {"status": status, "step": step, "error": j["error"], "name": j.get("name")}
 
 
 def check_url(url):
-    host = (urlparse(url).hostname or "").lower()
+    p = urlparse(url)
+    if p.scheme not in ("http", "https"):
+        return False
+    host = (p.hostname or "").lower()
     return any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
 
 
@@ -203,7 +239,7 @@ def convert():
 def events():
     """Background worker entry: Lambda invokes itself asynchronously and the adapter posts the event here."""
     data = request.get_json(silent=True) or {}
-    if data.get("key") != KEY:
+    if not secrets.compare_digest(str(data.get("key") or ""), KEY):
         return jsonify(error="bad key"), 401
     jid, url = data.get("job", ""), data.get("url", "")
     if not (ON_LAMBDA and JOB_ID.match(jid) and check_url(url)):
@@ -293,12 +329,13 @@ def status(jid):
 
 @app.route("/api/jobs/<jid>", methods=["DELETE"])
 def cancel(jid):
-    """Stop a job: a queued one never starts, a running one stops at its next step. Finished songs stay."""
-    j = JOBS.get(jid)
-    if not j:
-        return jsonify(error="unknown job"), 404
-    if j["status"] in ("queued", "running"):
-        j["cancel"] = True
+    """Stop a job: a queued one never starts, a running one stops promptly. Finished songs stay."""
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+        if not j:
+            return jsonify(error="unknown job"), 404
+        if j["status"] in ("queued", "running"):
+            j["cancel"] = True
     return jsonify(ok=True)
 
 
@@ -313,8 +350,11 @@ def wait(jid):
     """
     if ON_LAMBDA:
         return jsonify(error="not here"), 404
-    limit = min(float(request.args.get("max", 7200)), 7200)
-    every = float(request.args.get("every", 5))
+    try:
+        limit = max(0.0, min(float(request.args.get("max", 7200)), 7200.0))
+        every = max(0.05, min(float(request.args.get("every", 5)), 60.0))
+    except ValueError:
+        return jsonify(error="bad params"), 400
 
     def stream():
         t0 = time.time()
@@ -345,10 +385,12 @@ def midi(jid):
         body = s3().get_object(Bucket=BUCKET, Key=f"jobs/{jid}/output.mid")["Body"].read()
         return Response(body, mimetype="audio/midi",
                         headers={"Content-Disposition": 'attachment; filename="two_hands.mid"'})
-    j = JOBS.get(jid)
-    if not j or j["status"] != "done":
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+        file_path = j["file"] if j and j["status"] == "done" else None
+    if not file_path:
         return jsonify(error="not ready"), 404
-    return send_file(j["file"], mimetype="audio/midi", as_attachment=True, download_name="two_hands.mid")
+    return send_file(file_path, mimetype="audio/midi", as_attachment=True, download_name="two_hands.mid")
 
 
 @app.route("/api/jobs/<jid>/audio/<track>")
@@ -356,9 +398,11 @@ def audio(jid, track):
     """A backing track for the practice player: vocals, band (everything but piano), song, or one separated part."""
     if ON_LAMBDA or track not in ("vocals", "band", "song", "drums", "bass", "guitar", "piano", "other") or not JOB_ID.match(jid):
         return jsonify(error="no audio"), 404
-    j = JOBS.get(jid)
+    with JOBS_LOCK:
+        j = JOBS.get(jid)
+        ready = bool(j and j["status"] == "done")
     path = JOBS_DIR / jid / f"{track}.m4a"
-    if not j or j["status"] != "done" or not path.exists():
+    if not ready or not path.exists():
         return jsonify(error="no audio"), 404
     return send_file(path, mimetype="audio/mp4", conditional=True)
 
@@ -379,22 +423,27 @@ def restore_jobs(keep=KEEP_JOBS):
     done.sort(key=lambda d: (d / "output.mid").stat().st_mtime, reverse=True)
     for d in done[keep:]:
         shutil.rmtree(d, ignore_errors=True)
-    for d in done[:keep]:
-        for w in d.glob("*.wav"):
-            w.unlink(missing_ok=True)
-        try:
-            name = json.loads((d / "job.json").read_text()).get("name")
-        except Exception:
-            name = None
-        JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid"), "name": name}
+    with JOBS_LOCK:
+        for d in done[:keep]:
+            for w in d.glob("*.wav"):
+                w.unlink(missing_ok=True)
+            (d / "cookies.txt").unlink(missing_ok=True)
+            try:
+                name = json.loads((d / "job.json").read_text()).get("name")
+            except Exception:
+                name = None
+            JOBS[d.name] = {"status": "done", "step": "Done", "error": None, "file": str(d / "output.mid"), "name": name}
 
 
 def prune_jobs(keep=KEEP_JOBS):
     """Keep the newest `keep` finished songs on disk."""
-    done = [j for j, v in JOBS.items() if v.get("status") == "done"]
-    done.sort(key=lambda j: os.path.getmtime(JOBS[j]["file"]) if os.path.exists(JOBS[j]["file"]) else 0, reverse=True)
-    for j in done[keep:]:
-        JOBS.pop(j, None)
+    with JOBS_LOCK:
+        done = [j for j, v in JOBS.items() if v.get("status") == "done"]
+        done.sort(key=lambda j: os.path.getmtime(JOBS[j]["file"]) if os.path.exists(JOBS[j]["file"]) else 0, reverse=True)
+        evict = done[keep:]
+        for j in evict:
+            JOBS.pop(j, None)
+    for j in evict:
         shutil.rmtree(JOBS_DIR / j, ignore_errors=True)
 
 

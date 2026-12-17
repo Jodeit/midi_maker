@@ -65,7 +65,7 @@ enum Hands {
 enum MIDIFile {
     static func write(right: [TranscribedNote], left: [TranscribedNote], tempo: Double = 90, ppq: Int = 480) -> Data {
         func vlq(_ v: Int) -> [UInt8] {
-            var v = v, bytes = [UInt8(v & 0x7F)]
+            var v = max(0, v), bytes = [UInt8(v & 0x7F)]
             v >>= 7
             while v > 0 { bytes.insert(UInt8(v & 0x7F) | 0x80, at: 0); v >>= 7 }
             return bytes
@@ -82,14 +82,16 @@ enum MIDIFile {
         func track(_ name: String, _ notes: [TranscribedNote]) -> [UInt8] {
             var events: [(tick: Int, order: Int, bytes: [UInt8])] = []
             for n in notes where n.pitch > 0 {
-                let on = Int((n.start * ticksPerSec).rounded()), off = max(on + 1, Int((n.end * ticksPerSec).rounded()))
-                events.append((on, 1, [0x90, UInt8(n.pitch), UInt8(max(1, min(127, n.velocity)))]))
-                events.append((off, 0, [0x80, UInt8(n.pitch), 0]))
+                let pitch = UInt8(max(0, min(127, n.pitch)))
+                let on = max(0, Int((n.start * ticksPerSec).rounded()))
+                let off = max(on + 1, Int((n.end * ticksPerSec).rounded()))
+                events.append((on, 1, [0x90, pitch, UInt8(max(1, min(127, n.velocity)))]))
+                events.append((off, 0, [0x80, pitch, 0]))
             }
             events.sort { ($0.tick, $0.order) < ($1.tick, $1.order) }
             var body: [UInt8] = [0, 0xFF, 0x03] + vlq(name.utf8.count) + Array(name.utf8)
             var last = 0
-            for e in events { body += vlq(e.tick - last) + e.bytes; last = e.tick }
+            for e in events { body += vlq(max(0, e.tick - last)) + e.bytes; last = max(last, e.tick) }
             body += [0, 0xFF, 0x2F, 0]
             return chunk("MTrk", body)
         }

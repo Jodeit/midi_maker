@@ -33,14 +33,27 @@ struct PlayerWebView: UIViewRepresentable {
                     onSongsButton: onSongsButton)
     }
 
+    /// Allows only http(s) URLs with a non-empty host (rejects javascript:, file:, data:, etc.).
+    static func isValidPlayerURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else { return false }
+        return true
+    }
+
+    static func validatedURL(_ url: URL) -> URL {
+        isValidPlayerURL(url) ? url : URL(string: defaultPlayerURL)!
+    }
+
     /// Always the current player: clear the player site's cached scripts on every load (launch and Reload), not just
     /// the page, so a player update on GitHub Pages arrives without restarting the app. Only the player's own site:
     /// Tone.js and the MIDI reader come from fixed-version CDN addresses that never change, so they stay cached and
     /// the player opens without downloading them again.
     static func load(_ webView: WKWebView, _ url: URL) {
-        let go: () -> Void = { _ = webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
+        let safeURL = validatedURL(url)
+        let go: () -> Void = { _ = webView.load(URLRequest(url: safeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)) }
         let store = WKWebsiteDataStore.default(), types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
-        let host = url.host ?? ""
+        let host = safeURL.host ?? ""
         store.fetchDataRecords(ofTypes: types) { records in
             // if no record looks like the player's site (WebKit names them by domain), clear them all, as before
             let mine = records.filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
@@ -59,7 +72,9 @@ struct PlayerWebView: UIViewRepresentable {
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
+        #if DEBUG
         webView.isInspectable = true // Safari > Develop on a Mac can debug the page
+        #endif
         webView.allowsLinkPreview = false // long press is the note editor, not a preview
         webView.scrollView.bounces = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -73,8 +88,9 @@ struct PlayerWebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator // lets the player hear an acoustic piano through the mic without asking every time
         context.coordinator.webView = webView
         context.coordinator.connectSync()
-        context.coordinator.loaded = (url, reloadToken)
-        Self.load(webView, url)
+        let safeURL = Self.validatedURL(url)
+        context.coordinator.loaded = (safeURL, reloadToken)
+        Self.load(webView, safeURL)
         return webView
     }
 
@@ -87,17 +103,43 @@ struct PlayerWebView: UIViewRepresentable {
             context.coordinator.ugID = ugTab.id
             context.coordinator.openUG(ugTab.data)
         }
-        guard context.coordinator.loaded?.0 != url || context.coordinator.loaded?.1 != reloadToken else { return }
-        context.coordinator.loaded = (url, reloadToken)
-        Self.load(webView, url)
+        let safeURL = Self.validatedURL(url)
+        guard context.coordinator.loaded?.0 != safeURL || context.coordinator.loaded?.1 != reloadToken else { return }
+        context.coordinator.loaded = (safeURL, reloadToken)
+        Self.load(webView, safeURL)
+    }
+
+    static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "midi")
+        webView.navigationDelegate = nil
+        webView.uiDelegate = nil
+        webView.scrollView.delegate = nil
+        coordinator.cleanup()
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
+        private func isTrustedOrigin(_ origin: WKSecurityOrigin) -> Bool {
+            guard let expected = loaded?.0 ?? URL(string: defaultPlayerURL),
+                  let expectedHost = expected.host?.lowercased(),
+                  let expectedScheme = expected.scheme?.lowercased(),
+                  expectedScheme == "https" || expectedScheme == "http" else { return false }
+            guard origin.protocol.lowercased() == expectedScheme,
+                  origin.host.lowercased() == expectedHost else { return false }
+            let defaultPort = expectedScheme == "https" ? 443 : 80
+            let expectedPort = expected.port ?? defaultPort
+            let originPort = origin.port == 0 ? defaultPort : origin.port
+            return originPort == expectedPort
+        }
+
         /// "Listen with mic" in the player (hearing an acoustic piano): iOS asks once for the microphone (the app's
         /// NSMicrophoneUsageDescription); the page itself doesn't need to ask again on every launch.
         func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
                      type: WKMediaCaptureType, decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-            decisionHandler(type == .microphone ? .grant : .prompt)
+            if type == .microphone && frame.isMainFrame && isTrustedOrigin(origin) {
+                decisionHandler(.grant)
+            } else {
+                decisionHandler(.deny)
+            }
         }
 
         weak var webView: WKWebView?
@@ -113,6 +155,8 @@ struct PlayerWebView: UIViewRepresentable {
         let onAppAction: (String) -> Void
         let onSongsButton: (CGRect) -> Void
         var pageHasUI = false
+        private var wakeObserver: NSObjectProtocol?
+        private var pianoObserver: UUID?
 
         init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
              onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void, onAppAction: @escaping (String) -> Void,
@@ -150,14 +194,29 @@ struct PlayerWebView: UIViewRepresentable {
                 self?.webView?.evaluateJavaScript("(m=>{if(m){\(calls)}})(window.__nativeMIDI)", completionHandler: nil)
             }
             // the sound was turned back on (AudioWake): the page resumes its audio contexts
-            NotificationCenter.default.addObserver(forName: AudioWake.note, object: nil, queue: .main) { [weak self] _ in
+            wakeObserver = NotificationCenter.default.addObserver(forName: AudioWake.note, object: nil, queue: .main) { [weak self] _ in
                 self?.webView?.evaluateJavaScript("window.__resumeAudio && window.__resumeAudio()", completionHandler: nil)
             }
             // Free play turned on or off (the player's switch or the app's pill): the page keeps quiet for keyboard notes
-            NativePiano.shared.onChange.append { [weak self] on in
+            pianoObserver = NativePiano.shared.addChangeObserver { [weak self] on in
                 if on { self?.bridge.start() }
                 self?.sendAppState()
             }
+        }
+
+        func cleanup() {
+            if let obs = wakeObserver {
+                NotificationCenter.default.removeObserver(obs)
+                wakeObserver = nil
+            }
+            if let id = pianoObserver {
+                NativePiano.shared.removeChangeObserver(id)
+                pianoObserver = nil
+            }
+        }
+
+        deinit {
+            cleanup()
         }
 
         var current: Song?
@@ -214,13 +273,14 @@ struct PlayerWebView: UIViewRepresentable {
                         let pct = Int(p * 100)
                         if pct != last { last = pct; report("window.__splitProgress && window.__splitProgress(\(titleJS)[0], \(p))") }
                     }
+                    let tracks = parts ? Self.backingTracks(song) : [:]
                     await MainActor.run { [weak self] in
                         guard let self else { return }
                         self.splitting = nil
                         guard parts else { report("window.__splitDone && window.__splitDone(\(titleJS)[0], 'This song is too long to split on the \(thisDevice).')"); return }
                         guard self.current?.id == song.id else { return }
                         self.webView?.callAsyncJavaScript("if (window.__player.setBacking) await window.__player.setBacking(tracks); window.__splitDone && window.__splitDone(title, '')",
-                                                          arguments: ["tracks": Self.backingTracks(song), "title": title], in: nil, in: .page) { _ in }
+                                                          arguments: ["tracks": tracks, "title": title], in: nil, in: .page) { _ in }
                     }
                 } catch {
                     await MainActor.run { [weak self] in self?.splitting = nil }
@@ -337,6 +397,7 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, isTrustedOrigin(message.frameInfo.securityOrigin) else { return }
             if let m = message.body as? [String: Any], m["type"] as? String == "out" {
                 // [[destination id, [bytes…]], …] gathered by the page in one go (a chord is one hop)
                 for item in m["batch"] as? [[Any]] ?? [] {
@@ -367,7 +428,8 @@ struct PlayerWebView: UIViewRepresentable {
                 case "pedal": PianoVoices.shared.usePedal = (m["on"] as? Bool) ?? true
                 case "playerURL":
                     let u = (m["url"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-                    d.set(u.isEmpty || URL(string: u)?.scheme == nil ? defaultPlayerURL : u, forKey: "playerURL")
+                    let valid = URL(string: u).map(PlayerWebView.isValidPlayerURL) ?? false
+                    d.set(valid ? u : defaultPlayerURL, forKey: "playerURL")
                     onAppAction("reload")
                 default: break
                 }
@@ -418,9 +480,15 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         private func heardReply(_ title: String, _ json: String) {
-            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
             DispatchQueue.main.async { [weak self] in
-                _ = self?.webView?.evaluateJavaScript("window.__heardWords && window.__heardWords(\(titleJS)[0], \(json))")
+                let js = """
+                if (window.__heardWords) {
+                    let parsed;
+                    try { parsed = JSON.parse(json); } catch (e) { parsed = { error: 'Invalid response' }; }
+                    window.__heardWords(title, parsed);
+                }
+                """
+                self?.webView?.callAsyncJavaScript(js, arguments: ["title": title, "json": json], in: nil, in: .page) { _ in }
             }
         }
 
@@ -442,20 +510,16 @@ struct PlayerWebView: UIViewRepresentable {
             let d = UserDefaults.standard
             let backend = (MacLink.on ? d.string(forKey: "backend") ?? "" : "").trimmingCharacters(in: .whitespaces)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-            let key = d.string(forKey: "backendKey") ?? ""
-            let titleJS = (try? String(data: JSONSerialization.data(withJSONObject: [title]), encoding: .utf8)) ?? "[\"\"]"
+            let key = KeychainHelper.backendKey
             let reply: (String) -> Void = { [weak self] json in
-                DispatchQueue.main.async {
-                    self?.webView?.evaluateJavaScript("window.__heardWords && window.__heardWords(\(titleJS)[0], \(json))")
-                }
+                self?.heardReply(title, json)
             }
-            guard !backend.isEmpty, var comps = URLComponents(string: backend + "/api/words"),
+            guard !backend.isEmpty, let url = URL(string: backend + "/api/words"),
                   let audio = Data(base64Encoded: wavBase64) else {
                 if let failed { DispatchQueue.main.async(execute: failed) } else { reply("{\"error\":\"no Mac set up\"}") }
                 return
             }
-            comps.queryItems = [URLQueryItem(name: "key", value: key)]
-            var r = URLRequest(url: comps.url!, timeoutInterval: 900)
+            var r = URLRequest(url: url, timeoutInterval: 900)
             r.httpMethod = "POST"
             r.setValue(key, forHTTPHeaderField: "X-Key")
             r.setValue("audio/wav", forHTTPHeaderField: "Content-Type")

@@ -26,7 +26,7 @@ export function detectChords(notes, beats, opts = {}) {
 
 function detectPass(notes, beats, opts, phase) {
   if (!notes.length) return { chords: [], bt: [] };
-  const duration = Math.max(...notes.map((n) => n.t + n.d));
+  const duration = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
   let bt = (beats || []).map((b) => b.t).filter((t) => t >= 0 && t <= duration + 0.01);
   if (bt.length < 4) { bt = []; for (let t = 0; t <= duration; t += 0.5) bt.push(t); }
   if (bt[0] > 0.05) bt.unshift(0);

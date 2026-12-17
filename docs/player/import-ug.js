@@ -21,7 +21,7 @@ export function readUG(input) {
   if (typeof o === 'string') {
     const s = o.trim();
     const store = /class="js-store"\s+data-content="([^"]*)"/.exec(s);
-    if (store) o = JSON.parse(unescapeHtml(store[1]));
+    if (store) { try { o = JSON.parse(unescapeHtml(store[1])); } catch { return null; } }
     else if (s.startsWith('{')) { try { o = JSON.parse(s); } catch { o = s; } }
   }
   if (typeof o === 'string') return /\[ch\]|\[ch\s|\[syllable/.test(o) ? { title: '', artist: '', capo: 0, key: '', content: o } : null;
@@ -57,8 +57,9 @@ export function readUGLibrary(input) {
   let o = input;
   if (typeof o === 'string') {
     const store = /class="js-store"\s+data-content="([^"]*)"/.exec(o);
-    o = JSON.parse(store ? unescapeHtml(store[1]) : o);
+    try { o = JSON.parse(store ? unescapeHtml(store[1]) : o); } catch { return []; }
   }
+  if (!o || typeof o !== 'object') return [];
   const list = o.store?.page?.data?.list?.list || o.page?.data?.list?.list || o.list?.list || o.list || o;
   if (!Array.isArray(list)) return [];
   return list.filter((x) => x && x.song_url).map((x) => ({
@@ -66,8 +67,13 @@ export function readUGLibrary(input) {
   }));
 }
 
+const ENTITIES = { quot: '"', lt: '<', gt: '>', amp: '&', apos: "'" };
 function unescapeHtml(s) {
-  return s.replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  return s.replace(/&(?:(quot|lt|gt|amp|apos)|#x([0-9a-f]+)|#(\d+));/gi, (m, name, hex, dec) => {
+    if (name) return ENTITIES[name.toLowerCase()];
+    const n = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    return n >= 0 && n <= 0x10ffff ? String.fromCodePoint(n) : m;
+  });
 }
 
 const attr = (a, k) => { const m = new RegExp(k + '="([^"]*)"').exec(a); return m ? m[1] : null; };
@@ -175,16 +181,22 @@ export function fitBars(syllables, { strum = null, endSec = 0 } = {}) {
     const len = (anchor.get(m) - anchor.get(prev)) / (m - prev);
     if (len > med * 0.6 && len < med * 1.6) keep.push(m);
   }
+  if (keep.length < 2) return null;
   ms = keep;
   const bars = [];
-  const last = Math.max(ms[ms.length - 1] + 1, Math.ceil(ms[ms.length - 1] + (endSec - anchor.get(ms[ms.length - 1])) / med) + 1);
+  const last = Math.min(2000, Math.max(ms[ms.length - 1] + 1, Math.ceil(ms[ms.length - 1] + (endSec - anchor.get(ms[ms.length - 1])) / med) + 1));
+  const firstRate = (anchor.get(ms[1]) - anchor.get(ms[0])) / (ms[1] - ms[0]);
+  let idx = 0;
   for (let m = 0; m <= last; m++) {
-    if (anchor.has(m) && ms.includes(m)) { bars[m] = anchor.get(m); continue; }
-    const after = ms.find((x) => x > m), before = [...ms].reverse().find((x) => x < m);
+    while (idx < ms.length && ms[idx] < m) idx++;
+    if (idx < ms.length && ms[idx] === m) { bars[m] = anchor.get(m); continue; }
+    const before = idx > 0 ? ms[idx - 1] : null;
+    const after = idx < ms.length ? ms[idx] : null;
     if (before != null && after != null) bars[m] = anchor.get(before) + (anchor.get(after) - anchor.get(before)) * (m - before) / (after - before);
-    else if (after != null) bars[m] = anchor.get(after) - (after - m) * (anchor.get(ms[1]) - anchor.get(ms[0])) / (ms[1] - ms[0]);
+    else if (after != null) bars[m] = anchor.get(after) - (after - m) * firstRate;
     else bars[m] = anchor.get(before) + (m - before) * med;
   }
+  if (bars.length < 2) return null;
   // beats per bar: from the strumming tempo when UG gives one (e.g. 74 bpm -> 3.24 s bars = 4 beats), else 4
   let bpb = 4;
   if (strum?.bpm) { const k = Math.round(med / (60 / strum.bpm)); if (k >= 2 && k <= 12) bpb = k; }

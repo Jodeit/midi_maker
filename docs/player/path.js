@@ -80,7 +80,7 @@ export function loadProgress(store) {
 }
 export function saveResult(store, id, pct) {
   const p = loadProgress(store);
-  if (pct > (p[id] ?? -1)) { p[id] = pct; store['player.path'] = JSON.stringify(p); }
+  if (pct > (p[id] ?? -1)) { p[id] = pct; try { store['player.path'] = JSON.stringify(p); } catch {} }
   return p;
 }
 export const passed = (p, id) => (p[id] ?? 0) >= PASS;

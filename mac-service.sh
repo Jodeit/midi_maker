@@ -38,6 +38,7 @@ address() {
     local name; name="$(ts status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')"
     echo "https://$name"
   elif ip="$(ts ip -4 2>/dev/null | head -1)" && [ -n "$ip" ]; then
+    [ "$HOST" = "127.0.0.1" ] && echo "Note: Tailscale HTTPS isn't on, so re-run with HOST=0.0.0.0 $0 install to reach http://$ip:$PORT from your iPad." >&2
     echo "http://$ip:$PORT"
   else
     echo "Tailscale isn't running or signed in on this Mac. Open the Tailscale app, sign in, then run: $0 link" >&2
@@ -78,6 +79,7 @@ install() {
   <key>StandardErrorPath</key><string>$LOGS/server.log</string>
 </dict></plist>
 PL
+  chmod 600 "$PLIST"
   launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
   launchctl bootstrap "gui/$(id -u)" "$PLIST"
   # HTTPS inside your tailnet only (not the internet); falls back to plain http over Tailscale if

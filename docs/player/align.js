@@ -52,7 +52,7 @@ export function fit(ch, f, tp) {
  */
 export function alignChords(names, notes, opts = {}) {
   if (!names.length || !notes.length) return null;
-  const duration = Math.max(...notes.map((n) => n.t + n.d));
+  const duration = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
   const ch = chroma(notes, duration);
   const tps = names.map((s) => template(s, opts.shift || 0));
   const minF = Math.max(2, Math.round((opts.minDur ?? 0.6) / HOP));
@@ -115,7 +115,7 @@ function snapToOnsets(starts, notes, duration) {
  */
 export function bestOffset(timed, notes, range = 12, shift = 0) {
   if (!timed.length || !notes.length) return { offset: 0, score: 0, base: 0 };
-  const duration = Math.max(...notes.map((n) => n.t + n.d));
+  const duration = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
   const ch = chroma(notes, duration);
   const tps = timed.map((c) => template(c.name, shift));
   const score = (off) => {

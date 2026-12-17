@@ -24,7 +24,18 @@ final class NativePiano: ObservableObject {
     private let synth = PianoVoices.shared
     private var observers: [NSObjectProtocol] = []
     /// Called with the new state, so the player page can stop sounding keyboard notes itself.
-    var onChange: [(Bool) -> Void] = []
+    private var changeObservers: [UUID: (Bool) -> Void] = [:]
+
+    @discardableResult
+    func addChangeObserver(_ handler: @escaping (Bool) -> Void) -> UUID {
+        let id = UUID()
+        changeObservers[id] = handler
+        return id
+    }
+
+    func removeChangeObserver(_ id: UUID) {
+        changeObservers.removeValue(forKey: id)
+    }
 
     private init() {
         let nc = NotificationCenter.default
@@ -33,8 +44,21 @@ final class NativePiano: ObservableObject {
             self?.restart()
         })
         observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
-            let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            if type == .ended { self?.restart() }
+            guard let self,
+                  let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+            switch type {
+            case .began:
+                self.synth.allOff()
+                self.engine.pause()
+            case .ended:
+                let rawOpts = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                if AVAudioSession.InterruptionOptions(rawValue: rawOpts).contains(.shouldResume) {
+                    self.restart()
+                }
+            @unknown default:
+                break
+            }
         })
         observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
             self?.restart()
@@ -54,7 +78,7 @@ final class NativePiano: ObservableObject {
             synth.allOff()
             engine.stop()
         }
-        for f in onChange { f(want) }
+        for f in changeObservers.values { f(want) }
     }
 
     private func loadSamples() {
@@ -128,15 +152,35 @@ final class PianoVoices: @unchecked Sendable {
         var age: UInt64 = 0
     }
 
-    // set from the main thread, read by the others (a stale read for one block is harmless)
-    var enabled = false
-    var outputRate = 48000.0
+    // Synchronized via `lock` between the main thread, CoreMIDI thread, and real-time audio thread.
+    var enabled: Bool {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _enabled }
+        set { os_unfair_lock_lock(lock); _enabled = newValue; os_unfair_lock_unlock(lock) }
+    }
+    var outputRate: Double {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _outputRate }
+        set { os_unfair_lock_lock(lock); _outputRate = newValue; os_unfair_lock_unlock(lock) }
+    }
     /// The player's "Sustain pedal" switch: off, the pedal does nothing here either
-    var usePedal = true
-    var hasSamples: Bool { samplesReady }
+    var usePedal: Bool {
+        get { os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _usePedal }
+        set { os_unfair_lock_lock(lock); _usePedal = newValue; os_unfair_lock_unlock(lock) }
+    }
+    var hasSamples: Bool {
+        os_unfair_lock_lock(lock); defer { os_unfair_lock_unlock(lock) }; return _samplesReady
+    }
 
-    private var samples: [Sample] = []
-    private var samplesReady = false
+    private var _enabled = false
+    private var _outputRate = 48000.0
+    private var _usePedal = true
+    private var _samplesReady = false
+    /// Immutable once installed under `lock`; raw buffer avoids Swift Array ARC traffic on the real-time audio thread.
+    private var samplePtr: UnsafeMutablePointer<Sample>?
+    private var sampleCount = 0
+    /// Audio-thread-only cached snapshot of `samplePtr`/`sampleCount` refreshed under trylock.
+    private var audioSamplePtr: UnsafeMutablePointer<Sample>?
+    private var audioSampleCount = 0
+
     private static let maxVoices = 64
     private let voices = UnsafeMutablePointer<Voice>.allocate(capacity: maxVoices)
     private var pedal = false
@@ -156,9 +200,26 @@ final class PianoVoices: @unchecked Sendable {
     }
 
     func install(_ s: [Sample]) {
-        guard !samplesReady else { return }
-        samples = s
-        samplesReady = !s.isEmpty
+        let count = s.count
+        let ptr: UnsafeMutablePointer<Sample>?
+        if count > 0 {
+            let buf = UnsafeMutablePointer<Sample>.allocate(capacity: count)
+            for i in 0..<count { buf.advanced(by: i).initialize(to: s[i]) }
+            ptr = buf
+        } else {
+            ptr = nil
+        }
+        os_unfair_lock_lock(lock)
+        if _samplesReady {
+            os_unfair_lock_unlock(lock)
+            if let ptr { ptr.deinitialize(count: count); ptr.deallocate() }
+            for sample in s { sample.data.deallocate() }
+            return
+        }
+        samplePtr = ptr
+        sampleCount = count
+        _samplesReady = count > 0
+        os_unfair_lock_unlock(lock)
     }
 
     func allOff() {
@@ -166,8 +227,8 @@ final class PianoVoices: @unchecked Sendable {
     }
 
     func push(_ messages: [[UInt8]]) {
-        guard enabled else { return }
         os_unfair_lock_lock(lock)
+        guard _enabled else { os_unfair_lock_unlock(lock); return }
         for m in messages where m.count >= 2 {
             let next = (head + 1) % Self.ringSize
             if next == tail { break } // full: drop (never happens while the audio runs)
@@ -186,6 +247,10 @@ final class PianoVoices: @unchecked Sendable {
         rp.update(repeating: 0, count: frames)
         // new key presses first (once per block: about 5 ms on the speaker)
         if os_unfair_lock_trylock(lock) {
+            if _samplesReady && audioSamplePtr == nil {
+                audioSamplePtr = samplePtr
+                audioSampleCount = sampleCount
+            }
             if silenceAll {
                 silenceAll = false; tail = head; pedal = false
                 for i in 0..<Self.maxVoices { voices[i].active = false }
@@ -195,14 +260,15 @@ final class PianoVoices: @unchecked Sendable {
                 tail = (tail + 1) % Self.ringSize
                 handle(UInt8(m >> 16 & 0xFF), UInt8(m >> 8 & 0xFF), UInt8(m & 0xFF))
             }
-            if pedal && !usePedal { setPedal(false) } // switched off while it was down
+            if pedal && !_usePedal { setPedal(false) } // switched off while it was down
             os_unfair_lock_unlock(lock)
         }
-        guard samplesReady else { return }
+        guard let sPtr = audioSamplePtr, audioSampleCount > 0 else { return }
         let master: Float = 0.55
         for v in 0..<Self.maxVoices where voices[v].active {
             var voice = voices[v]
-            let s = samples[voice.sample]
+            guard voice.sample >= 0 && voice.sample < audioSampleCount else { voices[v].active = false; continue }
+            let s = sPtr[voice.sample]
             let data = s.data, last = s.frames - 1
             var pos = voice.pos, env = voice.env
             let step = voice.step, g = voice.gain * master, rel = voice.releasing, mul = voice.releaseMul
@@ -236,19 +302,20 @@ final class PianoVoices: @unchecked Sendable {
         return x < 0 ? -y : y
     }
 
+    // Called only while holding `lock` on the audio thread.
     private func handle(_ status: UInt8, _ d1: UInt8, _ d2: UInt8) {
         switch status & 0xF0 {
         case 0x90 where d2 > 0: noteOn(d1, d2)
         case 0x80, 0x90: noteOff(d1)
         case 0xB0:
-            if d1 == 64 { setPedal(d2 >= 64 && usePedal) }
+            if d1 == 64 { setPedal(d2 >= 64 && _usePedal) }
             else if d1 == 120 || d1 == 123 { for i in 0..<Self.maxVoices where voices[i].active { release(i, seconds: 0.15) } }
         default: break
         }
     }
 
     private func noteOn(_ note: UInt8, _ vel: UInt8) {
-        guard samplesReady else { return }
+        guard _samplesReady, let sPtr = samplePtr, sampleCount > 0 else { return }
         clock &+= 1
         // the same key again: let the old one fade quickly, like a damper on a real piano
         for i in 0..<Self.maxVoices where voices[i].active && voices[i].note == note && !voices[i].releasing {
@@ -264,11 +331,11 @@ final class PianoVoices: @unchecked Sendable {
         // nearest sample (they're every 3 keys from A0 = 21)
         let n = Int(note)
         var best = 0
-        for (i, s) in samples.enumerated() where abs(s.root - n) < abs(samples[best].root - n) { best = i }
-        let s = samples[best]
+        for i in 1..<sampleCount where abs(sPtr[i].root - n) < abs(sPtr[best].root - n) { best = i }
+        let s = sPtr[best]
         let v = Float(vel) / 127
         voices[slot] = Voice(active: true, note: note, sample: best, pos: 0,
-                             step: pow(2, Double(n - s.root) / 12) * s.rate / outputRate,
+                             step: pow(2, Double(n - s.root) / 12) * s.rate / _outputRate,
                              gain: 0.15 + 0.85 * v * v, env: 1, releasing: false, releaseMul: 1, held: true, age: clock)
     }
 
@@ -288,7 +355,7 @@ final class PianoVoices: @unchecked Sendable {
     /// Fades the voice to silence: down 60 dB over `seconds`.
     private func release(_ i: Int, seconds: Double) {
         voices[i].releasing = true
-        voices[i].releaseMul = Float(pow(0.001, 1 / max(1, seconds * outputRate)))
+        voices[i].releaseMul = Float(pow(0.001, 1 / max(1, seconds * _outputRate)))
     }
 
     // MARK: reading the samples (once, off the main thread)

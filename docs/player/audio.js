@@ -11,17 +11,12 @@ const freq = (p) => 440 * 2 ** ((p - 69) / 12);
 export class Piano {
   constructor() {
     const Tone = window.Tone;
-    this.Tone = Tone;
-    // Tone.js schedules everything 0.1 s ahead by default (lookAhead), which made every key you play
-    // sound a tenth of a second late. Live playing needs "now", so drop the look-ahead.
-    try { Tone.getContext().lookAhead = 0; } catch {}
-    this.out = new Tone.Volume(-4).toDestination();
-    this.synth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'triangle' }, envelope: { attack: 0.005, decay: 0.6, sustain: 0.15, release: 0.8 },
-    }).connect(this.out);
+    this.Tone = Tone || null;
+    this.out = null;
+    this.synth = null;
+    this.tick = null;
     this.ready = false;
     this.sampler = null;
-    this.loadSamples();
     this.held = new Map();
     this.pedalDown = false;     // the keyboard's sustain pedal
     this.pedalOn = true;        // off: the pedal does nothing on the iPad (notes stop when the key comes up)
@@ -33,9 +28,19 @@ export class Piano {
     this.sentAt = new Map();   // pitch -> performance.now() of the last note-on sent (to spot a keyboard echoing it back)
     this.gen = 0;
     this.sounded = new Map();  // pitch -> performance.now() the iPad last started it (so the mic can ignore the iPad)
-    this.tick = new Tone.Synth({
-      oscillator: { type: 'square' }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 }, volume: -14,
-    }).toDestination();
+    if (Tone) {
+      // Tone.js schedules everything 0.1 s ahead by default (lookAhead), which made every key you play
+      // sound a tenth of a second late. Live playing needs "now", so drop the look-ahead.
+      try { Tone.getContext().lookAhead = 0; } catch {}
+      this.out = new Tone.Volume(-4).toDestination();
+      this.synth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'triangle' }, envelope: { attack: 0.005, decay: 0.6, sustain: 0.15, release: 0.8 },
+      }).connect(this.out);
+      this.tick = new Tone.Synth({
+        oscillator: { type: 'square' }, envelope: { attack: 0.001, decay: 0.04, sustain: 0, release: 0.02 }, volume: -14,
+      }).toDestination();
+      this.loadSamples();
+    }
   }
   /**
    * The piano samples (about 3 MB), kept in the page's Cache Storage after the first download: the real piano is
@@ -44,6 +49,7 @@ export class Piano {
    */
   async loadSamples() {
     const Tone = this.Tone;
+    if (!Tone) return;
     const files = {};
     for (const n of SAMPLE_NOTES) files[n] = n.replace('#', 's') + '.mp3';
     let cache = null;
@@ -71,8 +77,8 @@ export class Piano {
     }
   }
   /** The audio clock right now (no look-ahead). */
-  now() { return this.Tone.immediate ? this.Tone.immediate() : this.Tone.now(); }
-  click(down) { this.sounded.set(down ? 84 : 79, performance.now()); try { this.tick.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.now()); } catch {} }
+  now() { if (!this.Tone) return 0; return this.Tone.immediate ? this.Tone.immediate() : this.Tone.now(); }
+  click(down) { this.sounded.set(down ? 84 : 79, performance.now()); try { this.tick?.triggerAttackRelease(down ? 'C6' : 'G5', 0.03, this.now()); } catch {} }
   /** True when the iPad's speaker started key p (or a note whose overtone p could be) in the last `ms`. */
   soundedNear(p, ms = 400) {
     const now = performance.now();
@@ -80,8 +86,9 @@ export class Piano {
     return null;
   }
   /** The context Tone plays through (the browser's own AudioContext). */
-  get rawContext() { try { return this.Tone.getContext().rawContext; } catch { return null; } }
+  get rawContext() { try { return this.Tone?.getContext().rawContext || null; } catch { return null; } }
   async start() {
+    if (!this.Tone) return;
     // Tone only resumes a 'suspended' context; on the iPad it can also be 'interrupted' (after making a song)
     const raw = this.rawContext;
     if (raw && raw.state !== 'running' && raw.state !== 'closed') raw.resume().catch(() => {});
@@ -113,7 +120,7 @@ export class Piano {
   /** Play a note for a fixed time (computer-played notes). */
   play(p, dur, vel = 0.7) {
     if (this.onIpad) this.sounded.set(p, performance.now());
-    if (this.onIpad) try { this.voice.triggerAttackRelease(freq(p), Math.max(0.05, dur), this.now(), vel); } catch {}
+    if (this.onIpad && this.voice) try { this.voice.triggerAttackRelease(freq(p), Math.max(0.05, dur), this.now(), vel); } catch {}
     if (this.toKeyboard) {
       const e = this.noteOn(p, vel);
       e.timer = setTimeout(() => { if (this.sounding.get(p) === e) this.noteOff(p); }, Math.max(50, dur * 1000));
@@ -125,9 +132,14 @@ export class Piano {
     // Free play in the app: the app sounds the keyboard itself (so it keeps playing in the background)
     const ipad = fromKeyboard ? !this.toKeyboard && !(fromKeyboard === true && window.__nativePiano) : this.onIpad;
     if (ipad) this.sounded.set(p, performance.now());
-    if (ipad) try {
+    if (ipad && this.voice) try {
+      const v = this.voice;
+      const prevHeld = this.held.get(p);
+      if (prevHeld && prevHeld !== v) prevHeld.triggerRelease(freq(p), this.now());
+      const prevSus = this.sustained.get(p);
+      if (prevSus && prevSus !== v && prevSus !== prevHeld) prevSus.triggerRelease(freq(p), this.now());
       this.sustained.delete(p); // struck again under the pedal: this key-down's release takes care of it
-      this.voice.triggerAttack(freq(p), this.now(), vel); this.held.set(p, this.voice);
+      v.triggerAttack(freq(p), this.now(), vel); this.held.set(p, v);
     } catch {}
     if (!fromKeyboard && this.toKeyboard) this.noteOn(p, vel);
   }
@@ -150,7 +162,7 @@ export class Piano {
   /** Turn the pedal's effect on the iPad's sound on or off (off lets go of anything it holds). */
   set usePedal(on) { this.pedalOn = !!on; if (!on) this.pedal(false); }
   stopAll() {
-    try { this.sampler?.releaseAll(); this.synth.releaseAll(); } catch {}
+    try { this.sampler?.releaseAll(); this.synth?.releaseAll(); } catch {}
     this.held.clear();
     this.sustained.clear();
     for (const p of [...this.sounding.keys()]) this.noteOff(p);
@@ -162,6 +174,6 @@ export class Piano {
     this.port = port;
     this.route = route;
   }
-  set volume(db) { this.out.volume.value = db; }
+  set volume(db) { if (this.out) this.out.volume.value = db; }
 }
 export { noteName };

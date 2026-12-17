@@ -5,6 +5,10 @@ enum AudioIO {
     /// Decodes any file AVFoundation can read (mp3, m4a, wav, aiff...) to 44.1 kHz stereo floats.
     static func load(_ url: URL) throws -> (left: [Float], right: [Float]) {
         let file = try AVAudioFile(forReading: url)
+        let inRate = file.processingFormat.sampleRate
+        guard inRate > 0 else {
+            throw NSError(domain: "AudioIO", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid audio sample rate"])
+        }
         let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: DemucsSeparator.sampleRate,
                                    channels: 2, interleaved: false)!
         guard let converter = AVAudioConverter(from: file.processingFormat, to: target) else {
@@ -15,30 +19,34 @@ enum AudioIO {
         }
         let inCap: AVAudioFrameCount = 1 << 16
         let inBuf = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: inCap)!
-        let outCap = AVAudioFrameCount(Double(inCap) * target.sampleRate / file.processingFormat.sampleRate) + 4096
+        let outCap = AVAudioFrameCount(Double(inCap) * target.sampleRate / inRate) + 4096
+        let outBuf = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: outCap)!
         var left: [Float] = [], right: [Float] = []
-        left.reserveCapacity(Int(Double(file.length) * target.sampleRate / file.processingFormat.sampleRate) + 1)
+        left.reserveCapacity(Int(Double(file.length) * target.sampleRate / inRate) + 1)
         right.reserveCapacity(left.capacity)
         var done = false
+        var readError: Error?
         while true {
-            let outBuf = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: outCap)!
+            outBuf.frameLength = 0
             var err: NSError?
             let status = converter.convert(to: outBuf, error: &err) { _, outStatus in
                 if done { outStatus.pointee = .endOfStream; return nil }
                 do {
                     try file.read(into: inBuf, frameCount: inCap)
                 } catch {
+                    readError = error
                     done = true; outStatus.pointee = .endOfStream; return nil
                 }
                 if inBuf.frameLength == 0 { done = true; outStatus.pointee = .endOfStream; return nil }
                 outStatus.pointee = .haveData
                 return inBuf
             }
+            if let readError { throw readError }
             if let err { throw err }
             let n = Int(outBuf.frameLength)
-            if n > 0 {
-                left.append(contentsOf: UnsafeBufferPointer(start: outBuf.floatChannelData![0], count: n))
-                right.append(contentsOf: UnsafeBufferPointer(start: outBuf.floatChannelData![1], count: n))
+            if n > 0, let channels = outBuf.floatChannelData {
+                left.append(contentsOf: UnsafeBufferPointer(start: channels[0], count: n))
+                right.append(contentsOf: UnsafeBufferPointer(start: channels[1], count: n))
             }
             if status == .endOfStream || status == .error || (n == 0 && done) { break }
         }
@@ -72,14 +80,16 @@ enum AudioIO {
         let file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         let fmt = file.processingFormat
         let chunk = 1 << 16
+        let count = min(left.count, right.count)
+        guard count > 0, let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(chunk)),
+              let ch = buf.floatChannelData else { return }
         var i = 0
-        while i < left.count {
-            let n = min(chunk, left.count - i)
-            let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(n))!
+        while i < count {
+            let n = min(chunk, count - i)
             buf.frameLength = AVAudioFrameCount(n)
             for k in 0..<n {
-                buf.floatChannelData![0][k] = max(-1, min(1, left[i + k]))
-                buf.floatChannelData![1][k] = max(-1, min(1, right[i + k]))
+                ch[0][k] = max(-1, min(1, left[i + k]))
+                ch[1][k] = max(-1, min(1, right[i + k]))
             }
             try file.write(from: buf)
             i += n

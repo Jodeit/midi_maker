@@ -176,4 +176,21 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   b3.setCuts([]); e.time = 5; b3.follow(e);
   assert.equal(b3.el.currentTime, 5, 'cuts gone: times match again');
 }
+// prototype keys ignored; partial stem decode failure still yields remaining stems; clear() cancels revoke timers
+{
+  const revoked = [];
+  globalThis.URL.revokeObjectURL = (u) => revoked.push(u);
+  const b4 = new Backing({
+    decode: async (u) => { if (u.endsWith('/drums')) throw new Error('boom'); return new Int16Array(8).fill(50); },
+    remixDelay: 0,
+  });
+  await b4.set({ vocals: 'https://x/vocals', drums: 'https://x/drums', bass: 'https://x/bass', constructor: 'https://x/bad', toString: 'https://x/bad2' });
+  assert.deepEqual(b4.tracks, ['vocals', 'drums', 'bass']);
+  assert.ok(b4.parts && b4.parts.vocals && b4.parts.bass && !b4.parts.drums, 'other stems decoded despite one failure');
+  await b4.setLevel('bass', 0.5);
+  assert.ok(b4.revokeTimers.size >= 1, 'revoke timer tracked');
+  b4.clear();
+  assert.equal(b4.revokeTimers.size, 0, 'clear cancels revoke timers');
+  assert.ok(revoked.length >= 1, 'old mix URLs revoked on clear');
+}
 console.log('player-backing ok');

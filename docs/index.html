@@ -5,10 +5,11 @@
 <style>
  :root{color-scheme:dark light}
  body{font:16px/1.4 system-ui,-apple-system,sans-serif;max-width:720px;margin:0 auto;padding:20px}
- input,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #888;box-sizing:border-box}
+ input,button,a.btn{font:inherit;padding:12px;border-radius:10px;border:1px solid #888;box-sizing:border-box}
  input{width:100%;margin:6px 0}
- button{cursor:pointer;margin:6px 6px 6px 0}
- button.primary{background:#2f7cf6;color:#fff;border-color:#2f7cf6}
+ button,a.btn{cursor:pointer;margin:6px 6px 6px 0;display:inline-block;text-decoration:none;color:inherit;background:transparent}
+ .primary{background:#2f7cf6;color:#fff;border-color:#2f7cf6}
+ button:disabled{opacity:.5;cursor:default}
  #status{margin:14px 0;min-height:1.4em}.err{color:#e5484d}
  canvas{width:100%;height:220px;background:#1b1b1b;border-radius:8px}
  details{margin-top:24px}.hand{margin-right:14px}
@@ -19,8 +20,8 @@
 <button class="primary" id="go">Make MIDI</button>
 <div id="status"></div>
 <div id="result" hidden>
-  <a id="dl"><button class="primary">Download MIDI</button></a>
-  <a id="practice" href="player.html?from=last"><button>🎹 Practice</button></a>
+  <a id="dl" class="btn primary">Download MIDI</a>
+  <a id="practice" class="btn" href="player.html?from=last">🎹 Practice</a>
   <button id="play">▶ Preview</button><button id="stop">■ Stop</button>
   <label class="hand"><input type="checkbox" id="rh" checked style="width:auto"> Right</label>
   <label class="hand"><input type="checkbox" id="lh" checked style="width:auto"> Left</label>
@@ -39,66 +40,90 @@
 <script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.28/build/Midi.min.js"></script>
 <script>
 const $=id=>document.getElementById(id);
+const validHttpUrl=s=>{try{const u=new URL(s);return(u.protocol==='http:'||u.protocol==='https:')?u.origin+u.pathname.replace(/\/$/,''):''}catch{return''}};
 const q=new URLSearchParams(location.search);
 // Served by the backend itself (same-Wi-Fi mode)? Then the backend is this very origin.
 const SAME=!location.hostname.endsWith('github.io');
 if(SAME)localStorage.backend=location.origin;
-if(q.get('backend')){localStorage.backend=q.get('backend')}
-if(q.get('key')){localStorage.accessKey=q.get('key')}
-if(q.get('mode')){localStorage.mode=q.get('mode')}
-if(q.get('backend')||q.get('key')||q.get('mode'))history.replaceState(null,'',location.pathname)
+const qb=q.get('backend'),qk=q.get('key'),qm=q.get('mode');
+if(qb){
+  const clean=validHttpUrl(qb);
+  if(clean){
+    const prev=(localStorage.backend||'').replace(/\/$/,'');
+    if(prev&&prev!==clean&&!qk)delete localStorage.accessKey;
+    localStorage.backend=clean;
+  }
+}
+if(qk){localStorage.accessKey=qk}
+if(qm){localStorage.mode=qm}
+if(qb||qk||qm)history.replaceState(null,'',location.pathname);
 $('backend').value=localStorage.backend||'';$('key').value=localStorage.accessKey||'';$('mode').value=localStorage.mode||'jobs';
 if(!localStorage.backend)$('settings').open=true;
 $('save').onclick=()=>{let b=$('backend').value.trim();
   // a whole setup link pasted into the address box: take its backend and key
   try{const u=new URL(b),sb=u.searchParams.get('backend');if(sb){b=sb;const sk=u.searchParams.get('key');if(sk)$('key').value=sk}}catch{}
-  $('backend').value=b.replace(/\/$/,'');localStorage.backend=$('backend').value;localStorage.accessKey=$('key').value.trim();localStorage.mode=$('mode').value;say('Saved.')};
+  if(b){const clean=validHttpUrl(b);if(!clean)return say('Backend address must start with http:// or https://.',1);b=clean}
+  $('backend').value=b;localStorage.backend=b;localStorage.accessKey=$('key').value.trim();localStorage.mode=$('mode').value;say('Saved.')};
 const say=(t,err)=>{$('status').textContent=t;$('status').className=err?'err':''};
 const api=(p,o={})=>fetch(localStorage.backend.replace(/\/$/,'')+p+(p.includes('?')?'&':'?')+'key='+encodeURIComponent(localStorage.accessKey||''),o);
 
+let dlURL=null;
 $('go').onclick=async()=>{
+  if($('go').disabled)return;
   if(!localStorage.backend){$('settings').open=true;return say('Set the backend address first.',1)}
+  const base=validHttpUrl(localStorage.backend);
+  if(!base){$('settings').open=true;return say('Backend address must start with http:// or https://.',1)}
+  $('go').disabled=true;
   $('result').hidden=true;stopPlayback();
   say('Starting…');
   try{
     let blob,j=null;
     if((localStorage.mode||'jobs')==='stream'){
-      const r=await fetch(localStorage.backend.replace(/\/$/,'')+'/api/convert',{method:'POST',
+      const r=await fetch(base+'/api/convert',{method:'POST',
         headers:{'Content-Type':'application/json','X-Key':localStorage.accessKey||''},body:JSON.stringify({url:$('url').value})});
       if(!r.ok)throw Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));
       const rd=r.body.getReader(),dec=new TextDecoder();let buf='',midi=null;
+      const handleLine=raw=>{
+        const line=raw.trim();if(!line)return;
+        const ev=JSON.parse(line);
+        if(ev.error)throw Error(ev.error);
+        if(ev.step)say(ev.step+'… (a few minutes; keep this page open)');
+        if(ev.done)midi=ev.midi;
+      };
       for(;;){
-        const {done,value}=await rd.read();if(done)break;
-        buf+=dec.decode(value,{stream:true});
-        let i;while((i=buf.indexOf('\n'))>=0){
-          const line=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!line)continue;
-          const ev=JSON.parse(line);
-          if(ev.error)throw Error(ev.error);
-          if(ev.step)say(ev.step+'… (a few minutes; keep this page open)');
-          if(ev.done)midi=ev.midi;
-        }
+        const {done,value}=await rd.read();
+        if(value)buf+=dec.decode(value,{stream:!done});
+        let i;while((i=buf.indexOf('\n'))>=0){handleLine(buf.slice(0,i));buf=buf.slice(i+1)}
+        if(done){buf+=dec.decode();if(buf.trim())handleLine(buf);break}
       }
       if(!midi)throw Error('The connection ended before the MIDI was ready. Try again.');
       blob=new Blob([Uint8Array.from(atob(midi),c=>c.charCodeAt(0))],{type:'audio/midi'});
     }else{
       const r=await api('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:$('url').value})});
-      j=await r.json();if(!r.ok)throw Error(j.error||r.status);
+      j=await r.json().catch(()=>({}));if(!r.ok)throw Error(j.error||('HTTP '+r.status));
       for(;;){
         await new Promise(r=>setTimeout(r,2500));
-        const s=await (await api('/api/jobs/'+j.id)).json();
+        const sr=await api('/api/jobs/'+j.id);
+        const s=await sr.json().catch(()=>({}));
+        if(!sr.ok)throw Error(s.error||('HTTP '+sr.status));
         if(s.status==='error')throw Error(s.error);
         if(s.status==='done')break;
         say(s.step+'… (this takes a few minutes)');
       }
-      blob=await (await api('/api/jobs/'+j.id+'/midi')).blob();
+      const mr=await api('/api/jobs/'+j.id+'/midi');
+      if(!mr.ok)throw Error((await mr.json().catch(()=>({}))).error||('HTTP '+mr.status));
+      blob=await mr.blob();
     }
-    $('dl').href=URL.createObjectURL(blob);$('dl').download='two_hands.mid';
+    if(dlURL)URL.revokeObjectURL(dlURL);
+    dlURL=URL.createObjectURL(blob);
+    $('dl').href=dlURL;$('dl').download='two_hands.mid';
     remember(blob);
     // the server keeps the vocals/band/song audio for this job; the player plays it along (stream mode has none)
-    if(j&&j.id)localStorage['midimaker.lastAudio']=localStorage.backend.replace(/\/$/,'')+'/api/jobs/'+j.id+'/audio/{track}?key='+encodeURIComponent(localStorage.accessKey||'');
+    if(j&&j.id)localStorage['midimaker.lastAudio']=base+'/api/jobs/'+j.id+'/audio/{track}?key='+encodeURIComponent(localStorage.accessKey||'');
     else delete localStorage['midimaker.lastAudio'];
     await load(blob);$('result').hidden=false;say('Done.');
   }catch(e){say('Error: '+e.message,1)}
+  finally{$('go').disabled=false}
 };
 
 // hand the newest MIDI to the practice player (player.html?from=last)
