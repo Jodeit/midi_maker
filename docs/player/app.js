@@ -12,7 +12,7 @@ import { Engine } from './engine.js';
 import { Piano } from './audio.js';
 import { MidiInput } from './input.js';
 import { Mic } from './mic.js';
-import { layout, focusRange, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
+import { layout, focusRange, handPosture, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
 import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
@@ -44,13 +44,14 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-7';
+export const PLAYER_VERSION = '2026.12.17-8';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
-let fingers = false, nowOn = true, mapOn = true, keyDots = true, micListening = false;
+let fingers = false, handGuide = false, nowOn = true, mapOn = true, keyDots = true, micListening = false;
+let currentDemoId = 'prelude', tourStep = -1; // tourStep: -1 = off, 0..2 = active welcome tour step
 // Keyboard zoom: 'full' (whole song), 'focus' (active hand + section for iPad touchscreen), 'real' (1:1 MIDI key width)
 let keyZoom = 'full', keyPan = 0, realKeyPx = 122, realAnchor = 60, realFollow = false;
 // View (gear > Screen): falling notes, or sheet music that scrolls right to left (staff.js)
@@ -100,13 +101,22 @@ const partKey = () => song && 'player.part:' + song.title;
 const simpKey = () => (song ? 'player.simp:' + song.title : 'player.simplify');
 const loadSimp = () => { $('simplify').value = localStorage[simpKey()] ?? localStorage['player.simplify'] ?? 0; };
 /** A new song or sheet. A MIDI-like song gets back the chord sheet last lined up with it, if any. */
-function show(score) {
+function show(score, opts = {}) {
   // a song made from a recording: on its own beat, with 3 or 4 beats to a bar (beats.js)
   try { score = regrid(score); } catch (e) { console.warn('beats', e); }
+  keepSpot(true);
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
-  if (!score.demo) $('welcome').hidden = true;
-  if (score.sheet || score.demo) { song = null; layer = null; loadSimp(); loadShift(); partUI(); return present(score); }
+  if (!score.demo) { tourStep = -1; $('welcome').hidden = true; }
+  if (score.sheet || score.demo) {
+    song = null; layer = null; loadSimp(); loadShift(); partUI();
+    const shown = present(score);
+    if (opts.autoResume) {
+      const s = resume.load(localStorage, resumeKey(), engine.score.duration);
+      if (s) applyResumeSpot(s, { announce: true });
+    }
+    return shown;
+  }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
     srcOff = loadSrcOff(); srcFor = null;
@@ -118,7 +128,11 @@ function show(score) {
   if (editing) { editing = null; editUI(); }
   partUI();
   const shown = present(compose());
-  offerResume();
+  if (opts.autoResume) {
+    const s = resume.load(localStorage, resumeKey(), engine.score.duration);
+    if (s) applyResumeSpot(s, { announce: true });
+  } else offerResume();
+  saveLastSession();
   return shown;
 }
 /** The song's chord layer: the chord sheet last lined up with it, else the chords heard in the recording. */
@@ -828,11 +842,34 @@ async function loadFromQuery() {
       return loadBytes(decodeURIComponent(u.pathname.split('/').pop() || '') || 'song.mid', new Uint8Array(await r.arrayBuffer()));
     } catch (e) { return say(e.message, 1); }
   }
-  openDemo();
+  // Inside the iOS app, if the app is immediately reopening the user's last library song, skip flashing the demo/tour.
+  if (window.__appWillOpenSong && localStorage['keys.welcomed']) {
+    say('Opening your last song…');
+    setTimeout(() => {
+      if (!engine) {
+        const lastSess = loadLastSession();
+        openDemo(false, lastSess?.demoId || 'prelude', { autoResume: true });
+      }
+    }, 2500);
+    return;
+  }
+  // First-time user: launch the warm interactive tour straight into Learn 1 of Bach's Prelude in C.
+  if (!localStorage['keys.welcomed']) {
+    startTour();
+    return;
+  }
+  // Returning user (web, or iOS without a saved library song): restore where they were last.
+  const lastSess = loadLastSession();
+  if (lastSess?.demoId) {
+    openDemo(false, lastSess.demoId, { autoResume: true });
+    return;
+  }
+  openDemo(false, 'prelude', { autoResume: true });
 }
 
 /** Open the built-in 5-minute demo in zoomed right-hand practice mode. */
-function openDemo(startChunk = false, id = 'prelude') {
+function openDemo(startChunk = false, id = 'prelude', opts = {}) {
+  currentDemoId = id;
   const sc = makeDemo(id);
   // On first launch (or when explicitly starting the demo), focus tightly on the right hand for iPad touchscreen play
   let savedZoom = null;
@@ -846,12 +883,140 @@ function openDemo(startChunk = false, id = 'prelude') {
     $('wait').checked = true;
     handsToRL();
   }
-  show(sc);
+  show(sc, opts);
   if (startChunk && map.length) {
     if (sel !== 0) selectPart(0);
     if (engine && !engine.playing) togglePlay();
   }
 }
+
+// ---------- warm first-time intro tour (straight into Learn 1 of Bach's Prelude in C) ----------
+const TOUR_STEPS = [
+  {
+    eyebrow: 'Welcome to Keys · 1 of 3',
+    title: 'Play Bach’s Prelude in C in 5 minutes',
+    body: 'No piano needed — play right on the screen, or connect a keyboard. Keys zooms into one hand at a time and breaks the piece into bite-sized chunks.',
+    pills: true,
+    hint: '',
+    next: 'Quick tour →',
+    showJump: true,
+  },
+  {
+    eyebrow: 'Falling notes · 2 of 3',
+    title: 'Follow the teal bars down to the keys',
+    body: 'Teal bars drop toward your right hand — tap each key as its bar meets the glowing line. Keys plays Bach’s gentle left hand underneath automatically.',
+    pills: false,
+    hint: 'Look at the first 3 teal bars above the keys: G4, C5, E5 — one finger at a time.',
+    next: 'Next: Hand & fingers →',
+    showJump: false,
+  },
+  {
+    eyebrow: 'Hand & fingers · 3 of 3',
+    title: 'Match the hand shadow & tap the glowing key',
+    body: 'The translucent hand shows a relaxed posture (1 = thumb, 5 = pinky). With Wait for me on, the music patiently waits for every note — you’re already in Learn 1!',
+    pills: false,
+    hint: 'Try tapping the glowing amber key right now — finger 1 (thumb) on G4!',
+    next: 'Got it — keep playing',
+    showJump: false,
+  },
+];
+let tourSavedCount = null;
+function startTour() {
+  pop('opts', false);
+  menu(null);
+  $('news').hidden = true;
+  currentDemoId = 'prelude';
+  // Warm, uncluttered setup for a first-time user: Falling notes + zoomed Right hand + Finger numbers + Hand shadow
+  $('view').value = 'falling';
+  $('keyZoom').value = keyZoom = 'focus';
+  $('hands').value = 'right';
+  $('other').value = 'auto';
+  $('wait').checked = true;
+  $('fingers').checked = true;
+  $('handGuide').checked = true;
+  keyPan = 0;
+  handsToRL();
+  show(makeDemo('prelude'));
+  if (map.length) {
+    if (sel !== 0) selectPart(0);
+    // Keep the coach card tucked away while the tour card is open so nothing overlaps
+    $('coach').hidden = true;
+    engine.seek(0);
+    engine.playing = false;
+    piano.stopAll();
+  }
+  tourStep = 0;
+  renderTour();
+}
+async function renderTour() {
+  if (tourStep < 0 || tourStep >= TOUR_STEPS.length) { $('welcome').hidden = true; return; }
+  const st = TOUR_STEPS[tourStep];
+  $('welcome').hidden = false;
+  $('tourEyebrow').textContent = st.eyebrow;
+  $('tourTitle').textContent = st.title;
+  $('tourBody').textContent = st.body;
+  $('tourPills').hidden = !st.pills;
+  $('tourHint').hidden = !st.hint;
+  if (st.hint) $('tourHint').textContent = st.hint;
+  $('tourBack').hidden = tourStep === 0;
+  $('tourJump').hidden = !st.showJump;
+  $('welcomeSongs').hidden = !window.__nativeMIDI || tourStep > 0;
+  $('welcomeOk').textContent = st.next;
+  [...$('tourDots').children].forEach((d, i) => d.classList.toggle('on', i === tourStep));
+  if (engine && map.length) {
+    if (sel !== 0) { selectPart(0); $('coach').hidden = true; }
+    if (tourStep === 0 || tourStep === 1) {
+      engine.playing = false;
+      piano.stopAll();
+      // Position right at beat 0 so the first rolling G4-C5-E5 bars sit visibly above the keys
+      engine.seek(0);
+    } else if (tourStep === 2) {
+      // Immediately engage them in Learn 1: glide right into the first waiting right-hand note (G4) without count-in delay
+      if (tourSavedCount == null) tourSavedCount = $('count').checked;
+      engine.countIn = false;
+      engine.seek(0.12);
+      await piano.start();
+      backing.unlock();
+      engine.playing = true;
+    }
+  }
+}
+function finishTour({ play = true, openSongs = false, celebrated = false } = {}) {
+  tourStep = -1;
+  $('welcome').hidden = true;
+  storeSet('keys.welcomed', '1');
+  storeSet('keys.news', NEWS_VERSION);
+  if (tourSavedCount != null) { engine && (engine.countIn = tourSavedCount); tourSavedCount = null; }
+  if (openSongs) {
+    if (engine) { engine.playing = false; piano.stopAll(); }
+    window.webkit?.messageHandlers?.midi?.postMessage('songs');
+    return;
+  }
+  if (engine && map.length) {
+    if (sel !== 0) selectPart(0);
+    $('coach').hidden = false;
+    coachMini(true); // compact pill at top-right so falling notes & tall keys stay wide open
+    if (play && !engine.playing) {
+      const wasCount = engine.countIn;
+      engine.countIn = false;
+      togglePlay().then(() => { if (engine) engine.countIn = wasCount; });
+    }
+  }
+  // Notify the iOS app so reopening returns right back to Prelude in C (until they pick another song)
+  try { window.webkit?.messageHandlers?.midi?.postMessage({ type: 'lastSong', title: engine?.score?.title || 'Prelude in C - Bach' }); } catch {}
+  keepSpot(true);
+  saveLastSession();
+  if (celebrated) toast('Nice! Keep following the glowing keys — you’re playing Bach’s Prelude in C.');
+}
+$('tourSkip').onclick = () => finishTour({ play: false });
+$('tourJump').onclick = () => finishTour({ play: true });
+$('tourBack').onclick = () => { if (tourStep > 0) { tourStep--; renderTour(); } };
+$('welcomeOk').onclick = () => {
+  if (tourStep >= 0 && tourStep < TOUR_STEPS.length - 1) { tourStep++; renderTour(); }
+  else finishTour({ play: true });
+};
+$('welcomeSongs').onclick = () => finishTour({ play: false, openSongs: true });
+$('tourReplay').onclick = () => startTour();
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0];
@@ -1392,6 +1557,7 @@ function applyControls() {
   lookahead = +$('zoom').value;
   labels = $('labels').checked;
   fingers = $('fingers').checked;
+  handGuide = $('handGuide').checked;
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
   mapOn = $('mapOn').checked;
@@ -1408,7 +1574,7 @@ function applyControls() {
   $('speedVal').textContent = $('speed').value + '%';
   storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, handGuide, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
@@ -1418,7 +1584,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'nowOn', 'mapOn', 'keyDots']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
   if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
@@ -1440,7 +1606,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'nowOn', 'mapOn', 'keyDots', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
@@ -1692,20 +1858,42 @@ async function togglePlay() {
   backing.unlock();
   if (engine.time >= engine.score.duration) engine.seek(engine.loop ? engine.loop.a : engine.start);
   engine.playing = !engine.playing;
-  if (!engine.playing) piano.stopAll();
+  if (!engine.playing) { piano.stopAll(); keepSpot(true); }
 }
 $('play').onclick = togglePlay;
 
 // ---------- continue where you left off ----------
-// Every few seconds while a song plays, where you are (or your loop) and your speed are kept for that song and part;
-// opening the song again offers to go back there.
-const resumeKey = () => song.title + ':' + part;
-function keepSpot() {
-  if (!song || !engine || engine.score.demo || !engine.playing) return;
-  const s = resume.spot(engine);
-  if (s) resume.save(localStorage, resumeKey(), s);
+// Every few seconds while a song plays (and on pause / chunk change / hide), where you are (including loop, speed,
+// and active Learn chunk/step) is saved. On app reopen you jump straight back to that exact spot.
+const resumeKey = () => (song ? song.title + ':' + part : engine?.score?.title ? engine.score.title + ':full' : '');
+function saveLastSession() {
+  if (!engine?.score || engine.score.drill) return;
+  const info = {
+    title: engine.score.title,
+    demoId: engine.score.demo ? currentDemoId : null,
+    at: Date.now(),
+  };
+  storeSet('player.lastSession', JSON.stringify(info));
 }
-setInterval(keepSpot, 3000);
+function loadLastSession() {
+  try { return JSON.parse(localStorage['player.lastSession'] || 'null'); } catch { return null; }
+}
+function keepSpot(force = false) {
+  if (!engine?.score || engine.score.drill) return;
+  if (!force && !engine.playing) return;
+  const k = resumeKey();
+  if (!k) return;
+  const s = resume.sessionSpot(engine, {
+    sel,
+    step: coach?.step ?? 0,
+    partName: sel >= 0 ? map[sel]?.name : null,
+  });
+  if (s) {
+    resume.save(localStorage, k, s);
+    saveLastSession();
+  }
+}
+setInterval(() => keepSpot(false), 3000);
 
 // practice time: wall-clock seconds while a song plays (waiting for you counts), per day and per song
 let practiceAt = 0, practiceSecs = 0;
@@ -1723,31 +1911,56 @@ function flushPractice() {
   const sum = practice.summary(log, song.title);
   try { window.webkit?.messageHandlers?.midi?.postMessage({ type: 'practice', title: song.title, song: sum.song?.secs || 0, week: sum.week, streak: sum.streak }); } catch {}
 }
-addEventListener('pagehide', flushPractice);
-addEventListener('pagehide', keepSpot);
+addEventListener('pagehide', () => { flushPractice(); keepSpot(true); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { flushPractice(); keepSpot(true); } });
 let resumeSpot = null;
+function applyResumeSpot(s, { announce = false } = {}) {
+  if (!s || !engine) return;
+  $('resume').hidden = true;
+  if (typeof s.sel === 'number' && s.sel >= 0 && map[s.sel]) {
+    if (sel !== s.sel) selectPart(s.sel);
+    if (coach && typeof s.step === 'number' && s.step >= 0 && s.step < coach.steps.length && coach.step !== s.step) {
+      coach.step = s.step;
+      applyStep();
+    }
+    if (s.loop) {
+      engine.loop = { a: s.loop.a, b: s.loop.b };
+      if (coach) coach.a = s.loop.a;
+    }
+    if (s.speed) setSpeed(s.speed);
+  } else {
+    if (s.speed) setSpeed(s.speed);
+    engine._a = null;
+    engine.loop = s.loop || null;
+  }
+  engine.playing = false;
+  engine.seek(Math.max(0, Math.min(engine.score.duration, s.t)));
+  piano.stopAll(); lastSeek = '';
+  if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
+  if (announce) {
+    const tag = s.sel >= 0 && map[s.sel] ? `${map[s.sel].name}` : resume.label(s, engine.score.bars).replace(/^Continue from /, '');
+    toast(`Back where you left off · ${tag}`);
+  }
+}
 function offerResume() {
   clearTimeout(offerResume.t);
   resumeSpot = song && engine ? resume.load(localStorage, resumeKey(), engine.score.duration) : null;
+  // Only show the manual jump pill when they're noticeably into the song or had an active loop/part
+  if (resumeSpot && !resumeSpot.loop && !(resumeSpot.sel >= 0) && resumeSpot.t < 15) resumeSpot = null;
   $('resume').hidden = !resumeSpot;
   if (!resumeSpot) return;
-  $('resumeGo').textContent = '↻ ' + resume.label(resumeSpot, engine.score.bars);
+  const tag = resumeSpot.sel >= 0 && map[resumeSpot.sel]
+    ? `Learn ${map[resumeSpot.sel].order} · ${map[resumeSpot.sel].name}` + (resumeSpot.speed && resumeSpot.speed !== 100 ? ` · ${resumeSpot.speed}%` : '')
+    : resume.label(resumeSpot, engine.score.bars);
+  $('resumeGo').textContent = '↻ ' + tag;
   $('resume').style.bottom = keyH + 18 + 'px';
   offerResume.t = setTimeout(() => { $('resume').hidden = true; }, 20000);
 }
-$('resumeGo').onclick = () => {
-  const s = resumeSpot;
-  $('resume').hidden = true;
-  if (!s || !engine) return;
-  if (s.speed) setSpeed(s.speed);
-  engine._a = null;
-  engine.loop = s.loop;
-  engine.seek(s.t);
-  piano.stopAll(); lastSeek = '';
-};
+$('resumeGo').onclick = () => applyResumeSpot(resumeSpot);
 $('resumeX').onclick = () => { $('resume').hidden = true; };
 $('restart').onclick = () => { if (!engine) return; engine.seek(engine.loop ? engine.loop.a : engine.start); piano.stopAll(); };
 $('seek').oninput = () => { if (!engine) return; engine.seek(+$('seek').value); piano.stopAll(); lastSeek = ''; };
+$('seek').onchange = () => keepSpot(true);
 $('loop').onclick = () => {
   if (!engine) return;
   if (!engine.loop && engine._a == null) { engine._a = Math.max(0, engine.time); }
@@ -1774,6 +1987,7 @@ function loopDone() {
   if (l && (engine.time < l.a - 0.05 || engine.time >= l.b)) { engine.seek(l.a); piano.stopAll(); }
   if (coach && sel >= 0) coachUI();
   if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
+  keepSpot(true);
 }
 for (const edge of ['a', 'b']) {
   const tab = $(edge === 'a' ? 'loopA' : 'loopB');
@@ -1826,6 +2040,8 @@ function keyDown(p, vel, fromKeyboard = false, ago = 0) {
   const r = engine ? engine.press(p, ago) : 'free';
   if (drill && engine.score.drill) drill.score.press(r);
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
+  // During Step 3 of the welcome tour, tapping the glowing waiting note smoothly graduates into live Learn 1!
+  if (tourStep === 2 && r === 'hit') finishTour({ play: true, celebrated: true });
 }
 // fromMic: the mic only guesses when a key came up (the sound fades), so that doesn't take back a chord key
 function keyUp(p, fromMic = false) {
@@ -1968,6 +2184,7 @@ $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI 
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
+const NEWS_VERSION = '2026-12-16b';
 if (window.__nativeMIDI) {
   // inside the iPad app: the song title opens the app's Songs list (where Make MIDI and tabs live);
   // the gear's panel ends with App settings
@@ -1983,15 +2200,9 @@ if (window.__nativeMIDI) {
     const r = $('songsBtn').getBoundingClientRect();
     window.webkit?.messageHandlers?.midi?.postMessage({ type: 'songs', rect: [r.left, r.top, r.width, r.height] });
   };
-  // first time in the app: say what the warm-up is and where your songs are
-  if (!localStorage['keys.welcomed'] && !song) $('welcome').hidden = false;
-  // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
-  const NEWS = '2026-12-16b';
-  if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
-  $('newsOk').onclick = () => { $('news').hidden = true; storeSet('keys.news', NEWS); };
-  const welcomed = () => { $('welcome').hidden = true; storeSet('keys.welcomed', '1'); storeSet('keys.news', NEWS); };
-  $('welcomeOk').onclick = () => { welcomed(); openDemo(true); };
-  $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
+  // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome tour instead)
+  if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS_VERSION) $('news').hidden = false;
+  $('newsOk').onclick = () => { $('news').hidden = true; storeSet('keys.news', NEWS_VERSION); };
   // App settings live in the drawer too (they used to be a separate sheet in the app)
   const appState = (st) => {
     if ('useMac' in st) $('useMac').checked = !!st.useMac;
@@ -2184,9 +2395,10 @@ function selectPart(i) {
   engine.loop = { a: s.a, b: s.b };
   Object.assign(coach, { a: s.a, steps: stepsFor(s), step: 0, streak: 0, last: null, finished: false });
   applyStep();
-  $('coach').hidden = false;
+  $('coach').hidden = tourStep >= 0;
   stripUI();
   if (keyZoom !== 'full') { keyPan = 0; updateKeyLayout(); }
+  keepSpot(true);
 }
 function applyStep() {
   const st = coach.steps[coach.step];
@@ -2259,6 +2471,7 @@ function nextStep(earned) {
     toast(`You can play ${map[sel].name}! Ticked off on the song map.`);
     stripUI(); coachUI();
   }
+  keepSpot(true);
 }
 function coachUI() {
   if (!coach || sel < 0) return;
@@ -2912,10 +3125,34 @@ new ResizeObserver(() => resize()).observe(canvas); // the top bar sliding away 
 let last = performance.now(), lastSeek = '';
 const shown = new Map();
 const setText = (id, text) => { if (shown.get(id) !== text) { shown.set(id, text); $(id).textContent = text; } };
+// Smoothly eases the translucent hand shadow across the keys between notes
+const handAnim = { R: null, L: null };
+function smoothHands(target, dt) {
+  const alpha = 1 - Math.exp(-Math.min(0.1, dt) * 14);
+  const out = { R: null, L: null };
+  for (const h of ['R', 'L']) {
+    const t = target?.[h];
+    if (!t) { handAnim[h] = null; continue; }
+    const prev = handAnim[h];
+    if (!prev || prev.fingers.length !== t.fingers.length || Math.abs(prev.palmX - t.palmX) > 420) {
+      handAnim[h] = { ...t, fingers: t.fingers.map((f) => ({ ...f })) };
+    } else {
+      prev.palmX += (t.palmX - prev.palmX) * alpha;
+      prev.waiting = t.waiting;
+      for (let i = 0; i < t.fingers.length; i++) {
+        const pf = prev.fingers[i], tf = t.fingers[i];
+        pf.x += (tf.x - pf.x) * alpha;
+        pf.black = tf.black; pf.p = tf.p; pf.active = tf.active; pf.waiting = tf.waiting;
+      }
+    }
+    out[h] = handAnim[h];
+  }
+  return out;
+}
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (engine) { // slide the top bar away while playing (not while editing, in a drill menu or with a panel open)
-    const hide = hideHead && engine.playing && !editing && now > headPeek;
+    const hide = hideHead && engine.playing && !editing && tourStep < 0 && now > headPeek;
     if (hide !== document.body.classList.contains('headHidden')) {
       const hd = document.querySelector('header');
       document.body.classList.toggle('headHidden', hide);
@@ -2925,10 +3162,16 @@ function frame(now) {
   if (engine && lay) {
     engine.tick(backing.clock(engine, dt));
     backing.follow(engine);
+    const waitAt = engine.playing ? engine.waitAt : null;
+    const showHands = (handGuide || tourStep >= 0) && !editing;
+    const handPostures = showHands
+      ? smoothHands(handPosture(engine.score, engine.time, lay, engine.hands, waitAt, { loop: engine.loop, previewHands: tourStep >= 0 ? ['R'] : null }), dt)
+      : null;
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
-      pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
-      waitAt: engine.playing ? engine.waitAt : null, pulse: 0.5 + 0.5 * Math.sin(now / 160),
+      pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers: fingers || tourStep >= 0,
+      handGuide: showHands, handPostures, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
+      waitAt, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
       cutBands: cutBands(), cutMarks: engine.score.cuts?.map((c) => toCut(c.a, engine.score.cuts)), xmap: sheetX,
       ...keyView(),
@@ -2987,6 +3230,6 @@ loadFromQuery();
 requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
-window.__player = { get engine() { return engine; }, get backing() { return backing; }, get mic() { return mic; }, openFile, show, loopEdges,
+window.__player = { get engine() { return engine; }, get backing() { return backing; }, get mic() { return mic; }, openFile, show, loopEdges, startTour,
   setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
   press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)

@@ -1,6 +1,8 @@
 // Built-in 5-minute coffee-shop demos (100% public domain, instantly recognizable, single-note right-hand friendly
 // for zoomed-in iPad practice). Also exported as standard MIDI files for the iOS Song Library (docs/demos/*.mid).
 //   - prelude (default): Bach's Prelude in C Major (BWV 846) — 100% single-note rolling arpeggios, timeless showcase
+//   - arabesque:         Debussy's Arabesque No. 1 (from Deux Arabesques, L. 66) — dreamy E major waves & melody
+//   - minuet:            Schubert's Minuet in A Major (D. 334) — graceful 3/4 Classical minuet & Trio in E
 //   - rising:            House of the Rising Sun (Traditional — iconic rock/folk arpeggio riff + melody)
 //   - canon:             Pachelbel's Canon in C major (great backup & duet, all white keys)
 //   - gymnopedie:        Erik Satie's Gymnopédie No. 1 (chill coffee-shop vibe, iPad-friendly left hand)
@@ -8,6 +10,8 @@ import { buildScore, gridFromTempo } from './score.js';
 
 export const DEMOS = [
   { id: 'prelude', title: 'Prelude in C - Bach', subtitle: 'BWV 846 · hypnotic 5-min arpeggios' },
+  { id: 'arabesque', title: 'Arabesque No. 1 - Debussy', subtitle: 'Deux Arabesques (L. 66) · dreamy E major waves' },
+  { id: 'minuet', title: 'Minuet in A Major - Schubert', subtitle: 'D. 334 · graceful 3/4 classical dance' },
   { id: 'rising', title: 'House of the Rising Sun', subtitle: 'Traditional · rolling riff & melody' },
   { id: 'canon', title: 'Canon in C - Pachelbel', subtitle: 'All white keys · fun for duets' },
   { id: 'gymnopedie', title: 'Gymnopédie No. 1 - Satie', subtitle: 'Slow coffee-shop classic' },
@@ -216,7 +220,7 @@ export function makeRisingSun() {
   push(L, 93, 3.0, [45, 52], 0.62);
 
   const duration = 96 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[1].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'House of the Rising Sun',
     gridFromTempo(bpm, 3, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 3;
@@ -290,7 +294,7 @@ export function makeCanon() {
   push(L, 64, 4, [48, 55, 60], 0.62);
 
   const duration = 68 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[2].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Canon in C - Pachelbel',
     gridFromTempo(bpm, 4, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 4;
@@ -342,7 +346,7 @@ export function makeGymnopedie() {
   ]);
 
   const duration = 51 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], DEMOS[3].title,
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Gymnopédie No. 1 - Satie',
     gridFromTempo(bpm, 3, duration));
   sc.demo = true;
   sc.bpm = bpm; sc.bpb = 3;
@@ -362,7 +366,246 @@ export function makeGymnopedie() {
   return sc;
 }
 
+/** Claude Debussy — Première Arabesque (Deux Arabesques, L. 66 No. 1, E major, 4/4 at 68 BPM, 19 bars).
+ *  Authentic Urtext opening section: shimmering triplet waves, iconic E-pentatonic theme, rising climb & return. */
+export function makeArabesque() {
+  const bpm = 68, { beat, at, push, seq } = helpers(bpm);
+  const R = [], L = [];
+  const T = 1 / 3;
+  const trip = (arr, startBeat, notes, v = 0.72) => {
+    notes.forEach((p, k) => { if (p != null) push(arr, startBeat + k * T, T * 0.96, p, v); });
+  };
+  const eighths = (arr, startBeat, notes, v = 0.56) => {
+    notes.forEach((p, k) => { if (p != null) push(arr, startBeat + k * 0.5, 0.48, p, v); });
+  };
+
+  // --- Chunk 1: Opening Waves (Bars 1–5, beats 0..20) ---
+  // Bar 1: shimmering A6/C# -> E cascade
+  trip(L, 0, [61, 64, 69], 0.58);
+  trip(R, 1, [73, 76, 78], 0.72);
+  trip(R, 2, [80, 75, 71], 0.74);
+  trip(L, 3, [68, 63, 59], 0.56);
+  // Bar 2: F#m7 -> E cascade
+  trip(L, 4, [57, 61, 66], 0.56);
+  trip(R, 5, [69, 73, 75], 0.70);
+  trip(R, 6, [76, 71, 68], 0.72);
+  trip(L, 7, [64, 59, 56], 0.54);
+  // Bar 3: F#m7 -> A/E with singing C#5 - F#5 - C#5 line
+  push(L, 8, 1.9, 54, 0.56); trip(L, 8, [54, 57, 61], 0.52); trip(L, 9, [66, 69, 61], 0.50);
+  push(L, 10, 1.9, 52, 0.54); trip(L, 10, [52, 57, 61], 0.50); trip(L, 11, [66, 69, 61], 0.48);
+  seq(R, 8, [[null, 1], [73, 1, 0.74], [78, 1, 0.78], [73, 1.95, 0.74]]);
+  // Bar 4: D#m7b5 -> C#m7 rising to A5
+  push(L, 12, 1.9, 51, 0.54); trip(L, 12, [51, 57, 61], 0.50); trip(L, 13, [66, 69, 61], 0.48);
+  push(L, 14, 1.9, 49, 0.54); trip(L, 14, [49, 57, 64], 0.50); trip(L, 15, [69, 73, 64], 0.48);
+  seq(R, 13, [[73, 1, 0.76], [78, 1, 0.80], [81, 1.95, 0.82]]);
+  // Bar 5: sweeping B9 arpeggio cresting into G#5 - F#5
+  trip(L, 16, [47, 54, 57, 61, 63, 66, 69, 73, 75, 73, 71, 69], 0.54);
+  seq(R, 17, [[81, 2 + T, 0.78], [80, T, 0.74], [78, T, 0.72]]);
+
+  // --- Chunk 2: Main Theme (Bars 6–9, beats 20..36) — iconic E-pentatonic triplets over flowing 8ths ---
+  // Bar 6 (E)
+  eighths(L, 20, [40, 47, 52, 56, 59, 56, 52, 47], 0.54);
+  trip(R, 21, [76, 78, 73, 76, 71, 73, 68, 71, 66], 0.74);
+  // Bar 7 (C#m7/E)
+  eighths(L, 24, [40, 49, 52, 56, 61, 56, 52, 47], 0.54);
+  trip(R, 24, [68, 64, 68], 0.72);
+  seq(R, 25, [[63, 2, 0.74], [61, 1, 0.70]]);
+  // Bar 8 (E)
+  eighths(L, 28, [40, 47, 52, 56, 59, 56, 52, 47], 0.54);
+  push(R, 28, 0.5, 59, 0.68);
+  trip(R, 29, [76, 78, 73, 76, 71, 73, 68, 71, 66], 0.76);
+  // Bar 9 (C#m7/E)
+  eighths(L, 32, [40, 49, 52, 56, 61, 56, 52, 47], 0.54);
+  trip(R, 32, [68, 64, 68], 0.72);
+  seq(R, 33, [[63, 2, 0.74], [61, 1, 0.70]]);
+
+  // --- Chunk 3: Rising Glow (Bars 10–13, beats 36..52) ---
+  // Bar 10 (F#m7)
+  eighths(L, 36, [42, 49, 52, 54, 57, 54, 52, 49], 0.56);
+  trip(R, 36, [59, 57, 59], 0.72);
+  seq(R, 37, [[61, 1.5, 0.76], [64, 0.5, 0.74], [63, 0.5, 0.72], [64, 0.5, 0.74]]);
+  // Bar 11 (C#m7/G#)
+  eighths(L, 40, [44, 49, 52, 56, 59, 56, 52, 49], 0.56);
+  seq(R, 40, [[61, 1, 0.72], [68, 2, 0.78], [64, 1, 0.74]]);
+  // Bar 12 (Amaj7)
+  eighths(L, 44, [45, 52, 54, 57, 61, 57, 54, 52], 0.58);
+  trip(R, 44, [63, 61, 63], 0.74);
+  seq(R, 45, [[64, 1.5, 0.78], [68, 0.5, 0.76], [66, 0.5, 0.74], [68, 0.5, 0.76]]);
+  // Bar 13 (F#7/A#)
+  eighths(L, 48, [46, 52, 56, 61, 49, 54, 58, 64], 0.58);
+  seq(R, 48, [[64, 1, 0.76], [73, 2, 0.80]]);
+  trip(R, 51, [70, 73, 70], 0.76);
+
+  // --- Chunk 4: Climax & Return (Bars 14–19, beats 52..76) ---
+  // Bar 14 (F#7/E)
+  eighths(L, 52, [52, 58, 61, 68, 54, 61, 64, 70], 0.60);
+  seq(R, 52, [[68, 1, 0.78], [76, 2, 0.84]]);
+  trip(R, 55, [73, 76, 73], 0.80);
+  // Bar 15 (F#9/A#)
+  eighths(L, 56, [58, 64, 68, 73, 61, 66, 70, 76], 0.60);
+  seq(R, 56, [[80, 1.5, 0.86], [78, 0.5, 0.80], [80, 1.5, 0.86], [78, 0.5, 0.80]]);
+  // Bar 16 (F#9/A# -> ritardando)
+  eighths(L, 60, [58, 64, 68, 73, 61, 66, 70, 76], 0.58);
+  seq(R, 60, [[80, 1.5, 0.84], [78, 0.5, 0.78], [80, 0.5, 0.82], [78, 1.0, 0.78], [80, 0.5, 0.80]]);
+  // Bar 17: serene return of the opening cascade (A6/C# -> E)
+  trip(L, 64, [61, 64, 69], 0.56);
+  trip(R, 65, [73, 76, 78], 0.72);
+  trip(R, 66, [80, 75, 71], 0.74);
+  trip(L, 67, [68, 63, 59], 0.54);
+  // Bar 18: F#m7 -> E cascade
+  trip(L, 68, [57, 61, 66], 0.54);
+  trip(R, 69, [69, 73, 75], 0.70);
+  trip(R, 70, [76, 71, 68], 0.72);
+  trip(L, 71, [64, 59, 56], 0.52);
+  // Bar 19: luminous E major resolution
+  push(L, 72, 4.0, [40, 47, 52], 0.58);
+  seq(R, 72, [[64, 0.5, 0.70], [68, 0.5, 0.72], [71, 0.5, 0.74], [76, 2.5, 0.80]]);
+
+  const duration = 19 * 4 * beat;
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Arabesque No. 1 - Debussy',
+    gridFromTempo(bpm, 4, duration));
+  sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 4;
+  sc.sheet = { key: 'E', demo: true };
+  const chords = [
+    'C#m7/A', 'F#m7', 'F#m7', 'D#m7b5', 'B9',
+    'E', 'C#m7/E', 'E', 'C#m7/E',
+    'F#m7', 'C#m7/G#', 'Amaj7', 'F#7/A#',
+    'F#7/E', 'F#9', 'F#9', 'C#m7/A', 'F#m7', 'E',
+  ];
+  sc.chords = chords.map((name, i) => ({ t: at(i * 4), d: +(4 * beat).toFixed(4), name }));
+  sc.sections = [
+    { t: at(0), name: 'Opening Waves' },
+    { t: at(5 * 4), name: 'Main Theme' },
+    { t: at(9 * 4), name: 'Rising Glow' },
+    { t: at(13 * 4), name: 'Climax & Return' },
+  ];
+  return sc;
+}
+
+/** Franz Schubert — Minuet in A Major (D. 334, 3/4 at 108 BPM, 32 bars: Minuet in A major + Trio in E major + Da Capo).
+ *  100% single-note right-hand melody with crisp 2-note Classical left-hand accompaniment for iPad playability. */
+export function makeMinuetA() {
+  const bpm = 108, { beat, at, push, seq } = helpers(bpm);
+  const R = [], L = [];
+  const waltz = (bar, bass, dyad, holdLast = false) => {
+    const b = bar * 3;
+    push(L, b, 1.0, bass, 0.56);
+    if (holdLast) push(L, b + 1, 2.0, dyad, 0.48);
+    else { push(L, b + 1, 0.9, dyad, 0.48); push(L, b + 2, 0.9, dyad, 0.44); }
+  };
+  const arp3 = (bar, [a, b, c]) => {
+    const b0 = bar * 3;
+    push(L, b0, 1.0, a, 0.54);
+    push(L, b0 + 1, 1.0, b, 0.48);
+    push(L, b0 + 2, 1.0, c, 0.46);
+  };
+
+  // --- Chunk 1: Minuet A (Bars 1–8, beats 0..24) ---
+  seq(R, 0, [
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 1 (A): C#5 B4 A4
+    [73, 1, 0.78], [76, 1, 0.82], [74, 1, 0.76], // Bar 2 (D/A): C#5 E5 D5
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 3 (A): C#5 B4 A4
+    [68, 1, 0.74], [71, 1, 0.76], [64, 1, 0.70], // Bar 4 (E): G#4 B4 E4
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 5 (A): C#5 B4 A4
+    [73, 1, 0.78], [76, 1, 0.82], [78, 1, 0.84], // Bar 6 (D): C#5 E5 F#5
+    [76, 1, 0.80], [74, 1, 0.76], [73, 1, 0.76], // Bar 7 (E7): E5 D5 C#5
+    [71, 2, 0.78], [76, 1, 0.76],                // Bar 8 (E): B4 E5
+  ]);
+  waltz(0, 45, [52, 57]);
+  waltz(1, 45, [54, 57]);
+  waltz(2, 45, [52, 57]);
+  waltz(3, 40, [52, 56]);
+  waltz(4, 45, [52, 57]);
+  waltz(5, 50, [54, 57]);
+  waltz(6, 52, [56, 59]);
+  waltz(7, 40, [52, 56], true);
+
+  // --- Chunk 2: Minuet B (Bars 9–16, beats 24..48) ---
+  seq(R, 24, [
+    [80, 1, 0.82], [78, 1, 0.78], [76, 1, 0.78], // Bar 9  (E): G#5 F#5 E5
+    [74, 1, 0.76], [73, 1, 0.74], [71, 1, 0.74], // Bar 10 (Bm): D5 C#5 B4
+    [73, 1, 0.76], [74, 1, 0.78], [76, 1, 0.80], // Bar 11 (A/C#): C#5 D5 E5
+    [78, 1, 0.82], [76, 1, 0.78], [75, 1, 0.76], // Bar 12 (B7): F#5 E5 D#5
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 13 (A): C#5 B4 A4
+    [73, 1, 0.78], [76, 1, 0.82], [74, 1, 0.76], // Bar 14 (D): C#5 E5 D5
+    [73, 1, 0.76], [71, 1, 0.74], [68, 1, 0.74], // Bar 15 (E7): C#5 B4 G#4
+    [69, 3, 0.80],                               // Bar 16 (A): A4
+  ]);
+  waltz(8,  52, [56, 59]);
+  waltz(9,  47, [54, 59]);
+  waltz(10, 49, [52, 57]);
+  waltz(11, 47, [54, 57]);
+  waltz(12, 45, [52, 57]);
+  waltz(13, 50, [54, 57]);
+  waltz(14, 40, [50, 56]);
+  waltz(15, 45, [52, 57], true);
+
+  // --- Chunk 3: Trio in E (Bars 17–24, beats 48..72) — lyrical contrast in E major ---
+  seq(R, 48, [
+    [68, 1, 0.74], [71, 1, 0.76], [76, 1, 0.80], // Bar 17 (E): G#4 B4 E5
+    [75, 1, 0.78], [73, 1, 0.74], [71, 1, 0.74], // Bar 18 (B7): D#5 C#5 B4
+    [68, 1, 0.74], [71, 1, 0.76], [76, 1, 0.80], // Bar 19 (E): G#4 B4 E5
+    [78, 1, 0.82], [76, 1, 0.78], [75, 1, 0.76], // Bar 20 (B7): F#5 E5 D#5
+    [76, 1, 0.80], [80, 1, 0.84], [78, 1, 0.80], // Bar 21 (E): E5 G#5 F#5
+    [76, 1, 0.78], [73, 1, 0.76], [69, 1, 0.74], // Bar 22 (A): E5 C#5 A4
+    [71, 1, 0.76], [68, 1, 0.74], [66, 1, 0.72], // Bar 23 (E/B -> B7): B4 G#4 F#4
+    [64, 2, 0.76], [71, 1, 0.74],                // Bar 24 (E -> E7): E4 B4
+  ]);
+  arp3(16, [40, 47, 52]);
+  arp3(17, [47, 51, 54]);
+  arp3(18, [40, 47, 52]);
+  arp3(19, [47, 51, 54]);
+  arp3(20, [40, 47, 56]);
+  arp3(21, [45, 52, 57]);
+  arp3(22, [47, 52, 51]);
+  waltz(23, 40, [47, 52], true);
+
+  // --- Chunk 4: Minuet Da Capo (Bars 25–32, beats 72..96) ---
+  seq(R, 72, [
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 25 (A)
+    [73, 1, 0.78], [76, 1, 0.82], [74, 1, 0.76], // Bar 26 (D/A)
+    [73, 1, 0.78], [71, 1, 0.74], [69, 1, 0.76], // Bar 27 (A)
+    [68, 1, 0.74], [71, 1, 0.76], [76, 1, 0.80], // Bar 28 (E)
+    [73, 1, 0.78], [76, 1, 0.82], [78, 1, 0.84], // Bar 29 (D)
+    [76, 1, 0.80], [73, 1, 0.76], [69, 1, 0.76], // Bar 30 (A/E)
+    [71, 1, 0.76], [74, 1, 0.78], [68, 1, 0.76], // Bar 31 (E7)
+    [69, 3, 0.84],                               // Bar 32 (A)
+  ]);
+  waltz(24, 45, [52, 57]);
+  waltz(25, 45, [54, 57]);
+  waltz(26, 45, [52, 57]);
+  waltz(27, 40, [52, 56]);
+  waltz(28, 50, [54, 57]);
+  waltz(29, 52, [57, 61]);
+  waltz(30, 40, [50, 56]);
+  waltz(31, 45, [52, 57], true);
+
+  const duration = 96 * beat;
+  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Minuet in A Major - Schubert',
+    gridFromTempo(bpm, 3, duration));
+  sc.demo = true;
+  sc.bpm = bpm; sc.bpb = 3;
+  sc.sheet = { key: 'A', demo: true };
+  const chords = [
+    'A', 'D/A', 'A', 'E', 'A', 'D', 'E7', 'E',
+    'E', 'Bm', 'A/C#', 'B7', 'A', 'D', 'E7', 'A',
+    'E', 'B7', 'E', 'B7', 'E', 'A', 'B7', 'E',
+    'A', 'D/A', 'A', 'E', 'D', 'A/E', 'E7', 'A',
+  ];
+  sc.chords = chords.map((name, i) => ({ t: at(i * 3), d: +(3 * beat).toFixed(4), name }));
+  sc.sections = [
+    { t: at(0), name: 'Minuet A' },
+    { t: at(24), name: 'Minuet B' },
+    { t: at(48), name: 'Trio in E' },
+    { t: at(72), name: 'Minuet Da Capo' },
+  ];
+  return sc;
+}
+
 export function makeDemo(id = 'prelude') {
+  if (id === 'arabesque') return makeArabesque();
+  if (id === 'minuet') return makeMinuetA();
   if (id === 'rising') return makeRisingSun();
   if (id === 'canon') return makeCanon();
   if (id === 'gymnopedie') return makeGymnopedie();

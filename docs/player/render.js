@@ -457,7 +457,234 @@ export function drawKeys(g, W, H, v) {
       g.fill();
     }
   }
+  if (v.handGuide) drawHands(g, W, H, v);
   g.restore();
+}
+
+/**
+ * Compute natural 5-finger keyboard posture for each hand the user is playing (for the translucent hand shadow).
+ * Anchors active/waiting finger(s) onto their exact keys and previews upcoming arpeggio fingers so the hand
+ * rests cleanly across the real chord shape (e.g. 1-3-5 on G4-C5-E5 in Bach's Prelude in C).
+ */
+export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, waitAt = null, opts = {}) {
+  const out = { R: null, L: null };
+  if (!score?.notes?.length || !lay?.keys) return out;
+  const loop = opts.loop || null;
+  const keyX = (p) => { const k = lay.keys.get(p); return k ? { x: k.x + k.w / 2, black: k.black } : null; };
+
+  for (const h of ['R', 'L']) {
+    const show = opts.previewHands ? opts.previewHands.includes(h) : hands[h] === 'you';
+    if (!show) continue;
+    let focus = [], waiting = false;
+    if (waitAt != null) {
+      for (const n of score.notes) {
+        if (n.t > waitAt + 0.035) break;
+        if (n.hand === h && !n.hit && Math.abs(n.t - waitAt) <= 0.035 && n.f >= 1 && n.f <= 5) focus.push(n);
+      }
+      waiting = focus.length > 0;
+    }
+    if (!focus.length) {
+      const loT = Math.max(loop ? loop.a - 0.05 : -1, time - 0.12);
+      const hiT = loop ? Math.min(loop.b + 0.05, time + 4.0) : time + 4.0;
+      let t0 = null;
+      for (const n of score.notes) {
+        if (n.t > hiT) break;
+        if (n.hand !== h || n.t < loT || n.hit || !(n.f >= 1 && n.f <= 5)) continue;
+        if (t0 == null) t0 = n.t;
+        if (n.t - t0 <= 0.04) focus.push(n);
+        else break;
+      }
+    }
+    if (!focus.length) {
+      // fallback: first fingered note of this hand inside the active loop (or song)
+      const a = loop ? loop.a - 0.05 : 0;
+      let t0 = null;
+      for (const n of score.notes) {
+        if (loop && n.t > loop.b + 0.05) break;
+        if (n.hand !== h || n.t < a || !(n.f >= 1 && n.f <= 5)) continue;
+        if (t0 == null) t0 = n.t;
+        if (n.t - t0 <= 0.04) focus.push(n);
+        else break;
+      }
+    }
+    if (!focus.length) continue;
+
+    const dir = h === 'R' ? 1 : -1; // right hand: 1..5 goes left->right; left hand: 1..5 goes right->left
+    const anchors = new Map();
+    for (const n of focus) {
+      const k = keyX(n.p);
+      if (k) anchors.set(n.f, { f: n.f, x: k.x, black: k.black, p: n.p, active: true, waiting });
+    }
+    if (!anchors.size) continue;
+
+    // Look ahead slightly (up to 1.6s) to anchor resting fingers on upcoming chord/arpeggio tones
+    const t0 = focus[0].t;
+    for (const n of score.notes) {
+      if (n.t > t0 + 1.6) break;
+      if (n.hand !== h || n.t <= t0 + 0.035 || !(n.f >= 1 && n.f <= 5) || anchors.has(n.f)) continue;
+      if (loop && n.t > loop.b + 0.05) break;
+      const k = keyX(n.p);
+      if (!k) continue;
+      // Keep anatomical order & comfortable span relative to already anchored fingers
+      let fits = true;
+      for (const [af, a] of anchors) {
+        const df = n.f - af;
+        const dx = (k.x - a.x) * dir;
+        if (df * dx <= 0) { fits = false; break; }
+        if (Math.abs(dx) > Math.abs(df) * lay.ww * 2.4 + lay.ww * 0.5) { fits = false; break; }
+      }
+      if (fits) anchors.set(n.f, { f: n.f, x: k.x, black: k.black, p: n.p, active: false, waiting: false });
+      if (anchors.size === 5) break;
+    }
+
+    // Interpolate or extrapolate any remaining fingers naturally across adjacent white keys
+    const sorted = [...anchors.values()].sort((a, b) => a.f - b.f);
+    const step = lay.ww * 1.02;
+    const fingers = [];
+    for (let f = 1; f <= 5; f++) {
+      if (anchors.has(f)) { fingers.push(anchors.get(f)); continue; }
+      let prev = null, next = null;
+      for (const a of sorted) { if (a.f < f) prev = a; else if (!next) next = a; }
+      let x;
+      if (prev && next) x = prev.x + ((f - prev.f) / (next.f - prev.f)) * (next.x - prev.x);
+      else if (prev) x = prev.x + (f - prev.f) * step * dir;
+      else x = next.x + (f - next.f) * step * dir;
+      fingers.push({ f, x, black: false, p: null, active: false, waiting: false });
+    }
+    const palmX = fingers[1].x * 0.25 + fingers[2].x * 0.5 + fingers[3].x * 0.25;
+    out[h] = { hand: h, fingers, palmX, waiting };
+  }
+  return out;
+}
+
+/** Draw translucent anatomical hand shadow(s) with finger numbers 1–5 over the keyboard. */
+export function drawHands(g, W, H, v) {
+  const { lay, keyH } = v;
+  const T = v.theme || THEMES.dark;
+  const rollH = H - keyH;
+  const light = T === THEMES.light;
+  const postures = v.handPostures || handPosture(v.score, v.time, lay, v.hands, v.waitAt, { loop: v.loop, previewHands: v.previewHands });
+  if (!postures) return;
+
+  // Natural anatomical finger thickness & knuckle curve for fingers 1 (thumb) .. 5 (pinky)
+  const wScale = [0, 1.06, 0.86, 0.88, 0.82, 0.72];
+  const kDrop  = [0, 0.14, 0.01, -0.02, 0.01, 0.06];
+  const tipBase = keyH >= 200 ? 0.52 : 0.60;
+  const tipBlack = 0.36;
+
+  for (const h of ['L', 'R']) {
+    const p = postures[h];
+    if (!p?.fingers?.length) continue;
+    const baseCol = T.hand[h];
+    const dir = h === 'R' ? 1 : -1;
+    const fW = Math.max(9, Math.min(25, lay.ww * 0.36));
+    const knuckleY = rollH + keyH * (keyH >= 200 ? 0.82 : 0.84);
+    const wristY = H + 22;
+
+    const pts = p.fingers.map((fn) => {
+      const pressShift = fn.active ? -Math.min(7, keyH * 0.03) : 0;
+      const tipY = rollH + keyH * (fn.black ? tipBlack : tipBase) + (fn.f === 1 && !fn.black ? keyH * 0.10 : fn.f === 5 && !fn.black ? keyH * 0.04 : 0) + pressShift;
+      const ky = Math.min(H - 6, knuckleY + keyH * kDrop[fn.f]);
+      const r = fW * 0.5 * wScale[fn.f];
+      return { ...fn, tipY, ky, r };
+    });
+
+    // Palm silhouette anchored smoothly beneath fingers 2..5 and curving out to the thumb base
+    const f1 = pts[0], f2 = pts[1], f5 = pts[4];
+    const palmL = Math.min(f2.x, f5.x) - fW * 0.55;
+    const palmR = Math.max(f2.x, f5.x) + fW * 0.55;
+    const wristW = Math.max(fW * 3.2, (palmR - palmL) * 0.78);
+    const wristCx = (palmL + palmR) / 2 - dir * fW * 0.25;
+
+    g.save();
+    // 1. Soft translucent palm & thumb web shadow fading out at the bottom edge
+    const palmGrad = g.createLinearGradient(0, rollH + keyH * 0.45, 0, H);
+    palmGrad.addColorStop(0, light ? 'rgba(20, 32, 58, 0.13)' : 'rgba(11, 16, 32, 0.24)');
+    palmGrad.addColorStop(0.55, light ? 'rgba(20, 32, 58, 0.18)' : 'rgba(11, 16, 32, 0.38)');
+    palmGrad.addColorStop(1, light ? 'rgba(20, 32, 58, 0.04)' : 'rgba(11, 16, 32, 0.08)');
+
+    g.beginPath();
+    if (h === 'R') {
+      g.moveTo(wristCx - wristW / 2, wristY);
+      g.quadraticCurveTo(f1.x - f1.r * 0.4, f1.ky + keyH * 0.08, f1.x + f1.r * 0.35, f1.ky);
+      g.lineTo(f2.x - f2.r * 0.8, f2.ky);
+      g.quadraticCurveTo(pts[2].x, pts[2].ky - 8, f5.x + f5.r * 0.85, f5.ky);
+      g.quadraticCurveTo(palmR + 4, (f5.ky + wristY) / 2, wristCx + wristW / 2, wristY);
+    } else {
+      g.moveTo(wristCx + wristW / 2, wristY);
+      g.quadraticCurveTo(f1.x + f1.r * 0.4, f1.ky + keyH * 0.08, f1.x - f1.r * 0.35, f1.ky);
+      g.lineTo(f2.x + f2.r * 0.8, f2.ky);
+      g.quadraticCurveTo(pts[2].x, pts[2].ky - 8, f5.x - f5.r * 0.85, f5.ky);
+      g.quadraticCurveTo(palmL - 4, (f5.ky + wristY) / 2, wristCx - wristW / 2, wristY);
+    }
+    g.closePath();
+    g.fillStyle = palmGrad;
+    g.fill();
+    g.strokeStyle = baseCol + (light ? '44' : '38');
+    g.lineWidth = 1.2;
+    g.stroke();
+
+    // 2. Five fingers extending gracefully onto the keys
+    for (const fn of pts) {
+      const col = fn.active ? (fn.waiting ? WAIT_COLOR : baseCol) : baseCol;
+      const baseX = fn.f === 1 ? fn.x + dir * Math.min(10, lay.ww * 0.16) : fn.x;
+      const fingerGrad = g.createLinearGradient(0, fn.tipY, 0, fn.ky + 8);
+      if (fn.active) {
+        fingerGrad.addColorStop(0, col + (light ? '99' : '88'));
+        fingerGrad.addColorStop(0.55, col + (light ? '48' : '3d'));
+        fingerGrad.addColorStop(1, col + '14');
+      } else {
+        fingerGrad.addColorStop(0, light ? 'rgba(20, 32, 58, 0.22)' : 'rgba(200, 215, 255, 0.18)');
+        fingerGrad.addColorStop(0.65, light ? 'rgba(20, 32, 58, 0.14)' : 'rgba(120, 145, 200, 0.12)');
+        fingerGrad.addColorStop(1, 'rgba(20, 32, 58, 0.04)');
+      }
+
+      // Draw tapered rounded finger capsule from knuckle to fingertip
+      g.beginPath();
+      const topR = fn.r * 0.86, botR = fn.r * 1.08;
+      g.moveTo(baseX - botR, fn.ky);
+      g.lineTo(fn.x - topR, fn.tipY + topR);
+      g.arc(fn.x, fn.tipY + topR, topR, Math.PI, 0, false);
+      g.lineTo(baseX + botR, fn.ky);
+      g.closePath();
+      if (fn.active) {
+        g.shadowColor = col;
+        g.shadowBlur = 10 + 8 * (v.pulse ?? 0.6);
+      }
+      g.fillStyle = fingerGrad;
+      g.fill();
+      g.shadowBlur = 0;
+      g.strokeStyle = fn.active ? col : (baseCol + (light ? '55' : '44'));
+      g.lineWidth = fn.active ? 2 : 1.1;
+      g.stroke();
+
+      // 3. Fingertip number badge (1 = thumb .. 5 = pinky)
+      const br = fn.active ? Math.max(9, Math.min(15, lay.ww * 0.21)) : Math.max(7, Math.min(11.5, lay.ww * 0.16));
+      const by = fn.tipY + topR + (fn.active ? 0 : 1);
+      g.beginPath();
+      g.arc(fn.x, by, br, 0, Math.PI * 2);
+      if (fn.active) {
+        g.fillStyle = col;
+        g.fill();
+        g.fillStyle = '#06141a';
+        g.font = `800 ${Math.round(br * 1.22)}px system-ui, sans-serif`;
+      } else {
+        g.fillStyle = light ? 'rgba(255,255,255,0.82)' : 'rgba(11,16,32,0.72)';
+        g.fill();
+        g.strokeStyle = baseCol + '80';
+        g.lineWidth = 1;
+        g.stroke();
+        g.fillStyle = light ? '#16203a' : '#eef2ff';
+        g.font = `700 ${Math.round(br * 1.15)}px system-ui, sans-serif`;
+      }
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(String(fn.f), fn.x, by + 0.5);
+    }
+    g.textBaseline = 'alphabetic';
+    g.textAlign = 'left';
+    g.restore();
+  }
 }
 
 /** Which key is under canvas point (x, y)? Black keys win where they overlap. */

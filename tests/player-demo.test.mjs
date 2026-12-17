@@ -4,7 +4,7 @@ import test from 'node:test';
 import { makeDemo, DEMOS, DEMO_TITLE, scoreToMidi } from '../docs/player/demo.js';
 import { isBlack } from '../docs/player/score.js';
 import { songMap, assignFingers } from '../docs/player/learn.js';
-import { focusRange, layout } from '../docs/player/render.js';
+import { focusRange, layout, handPosture } from '../docs/player/render.js';
 
 test('default demo is Bach Prelude in C (BWV 846): complete 35 bars, 5 chunks, single-note arpeggios', () => {
   const sc = makeDemo();
@@ -36,4 +36,35 @@ test('all library demos build cleanly, Canon is all white keys, and scoreToMidi 
   }
   const canon = makeDemo('canon');
   assert.ok(canon.notes.every((n) => !isBlack(n.p)), 'Canon in C is all white keys');
+
+  // Debussy Arabesque No. 1 (E major, 19 bars, 4 chunks, authentic opening cascade)
+  const arab = makeDemo('arabesque');
+  assert.equal(arab.sheet.key, 'E');
+  assert.equal(arab.sections.length, 4);
+  assert.deepEqual(arab.notes.filter((n) => n.hand === 'R').slice(0, 6).map((n) => n.p), [73, 76, 78, 80, 75, 71]);
+
+  // Schubert Minuet in A Major (D. 334, A major, 32 bars, 4 chunks, single-note right hand)
+  const min = makeDemo('minuet');
+  assert.equal(min.sheet.key, 'A');
+  assert.equal(min.bars.filter((b) => b.t < min.duration - 0.1).length, 32);
+  assert.deepEqual(min.notes.filter((n) => n.hand === 'R').slice(0, 6).map((n) => n.p), [73, 71, 69, 73, 76, 74]);
+});
+
+test('handPosture anchors active finger on exact key and preserves anatomical 1-5 order', () => {
+  const sc = makeDemo('prelude');
+  assignFingers(sc.notes);
+  const m = songMap(sc, sc.sections);
+  const r1 = focusRange(sc, { R: 'you', L: 'auto' }, { a: m[0].a, b: m[0].b });
+  const lay = layout(r1.lo, r1.hi, 1080, { mode: 'focus' });
+  const firstR = sc.notes.find((n) => n.hand === 'R');
+  const pos = handPosture(sc, firstR.t, lay, { R: 'you', L: 'auto' }, firstR.t, { loop: { a: m[0].a, b: m[0].b } });
+  assert.ok(pos.R && !pos.L, 'only active user hand gets a shadow');
+  assert.equal(pos.R.fingers.length, 5);
+  assert.equal(pos.R.waiting, true);
+  // Active finger aligns with the exact center of G4
+  const act = pos.R.fingers.find((f) => f.active);
+  const g4 = lay.keys.get(firstR.p);
+  assert.ok(act && Math.abs(act.x - (g4.x + g4.w / 2)) < 0.01);
+  // Right hand fingers 1..5 run strictly left to right
+  for (let i = 1; i < 5; i++) assert.ok(pos.R.fingers[i].x > pos.R.fingers[i - 1].x);
 });

@@ -30,7 +30,8 @@ struct ContentView: View {
     @State private var showMake = false
     /// The header's Songs button (window coordinates), so the drawer's close button sits over it. nil = the title.
     @State private var songsAnchor: CGRect?
-    @State private var song: (id: UUID, song: Song)?
+    @State private var song: (id: UUID, song: Song, autoResume: Bool)?
+    @State private var restoredLastSong = false
     @State private var ugTab: (id: UUID, data: String)?
     @State private var reloadToken = UUID()
     @State private var pageHasUI = true
@@ -80,7 +81,7 @@ struct ContentView: View {
             // songs being made: a small pill under the player's toolbar, then "ready" with Play
             .overlay(alignment: .top) {
                 VStack(spacing: 6) {
-                    JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s) })
+                    JobsPill(onOpenSongs: { showMake = true }, onPlay: { s in song = (UUID(), s, false) })
                     FreePlayPill()
                 }
                 .padding(.top, vSize == .compact ? 100 : 62) // under the slimmer header of a phone on its side
@@ -90,6 +91,12 @@ struct ContentView: View {
                 Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
                 #endif
                 DemoCatalog.seedIfNeeded()
+                if !restoredLastSong {
+                    restoredLastSong = true
+                    if song == nil, let last = SongLibrary.lastOpenedSong() {
+                        song = (UUID(), last, true)
+                    }
+                }
                 CloudSync.shared.start() // songs, edits and progress on all your iPads and iPhones
                 _ = NativePiano.shared   // Free play left on last time: the piano is back on
                 // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet
@@ -112,7 +119,7 @@ struct ContentView: View {
                 guard let req else { return }
                 center.openRequest = nil
                 showMake = false; showSettings = false
-                song = (UUID(), req)
+                song = (UUID(), req, false)
                 center.justFinished = nil
             }
             // an audio file opened in the app (the "Undercover Keys YouTube" shortcut, Files, or "Open in"):
@@ -130,7 +137,7 @@ struct ContentView: View {
             // Songs: a drawer from the left (Settings comes from the right) (the title or the Songs button opens it)
             .overlay {
                 SideDrawer(isOpen: $showMake, anchor: songsAnchor, title: "Songs", icon: "music.note.list", fromLeft: true) {
-                    MakeMIDIView(onOpen: { picked in song = (UUID(), picked) },
+                    MakeMIDIView(onOpen: { picked in song = (UUID(), picked, false) },
                                  onUseTab: { data in ugTab = (UUID(), data); showMake = false },
                                  onClose: { withAnimation(.spring(response: 0.3, dampingFraction: 0.92)) { showMake = false } })
                 }

@@ -3,13 +3,13 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.16-6"
+let appBuild = "2026.12.17-8"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
     let reloadToken: UUID
     /// A song made on the device, to open in the player with its backing tracks. Changing the UUID opens it.
-    var song: (id: UUID, song: Song)? = nil
+    var song: (id: UUID, song: Song, autoResume: Bool)? = nil
     /// A tab from the Ultimate Guitar browser (its page data). Changing the UUID opens the player's Chords dialog with it.
     var ugTab: (id: UUID, data: String)? = nil
     var onBluetoothRequest: () -> Void
@@ -68,7 +68,8 @@ struct PlayerWebView: UIViewRepresentable {
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)';", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let willOpen = SongLibrary.lastOpenedSong() != nil
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)'; window.__appWillOpenSong = \(willOpen);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -97,7 +98,7 @@ struct PlayerWebView: UIViewRepresentable {
     func updateUIView(_ webView: WKWebView, context: Context) {
         if let song, context.coordinator.songID != song.id {
             context.coordinator.songID = song.id
-            context.coordinator.open(song.song)
+            context.coordinator.open(song.song, autoResume: song.autoResume)
         }
         if let ugTab, context.coordinator.ugID != ugTab.id {
             context.coordinator.ugID = ugTab.id
@@ -106,6 +107,7 @@ struct PlayerWebView: UIViewRepresentable {
         let safeURL = Self.validatedURL(url)
         guard context.coordinator.loaded?.0 != safeURL || context.coordinator.loaded?.1 != reloadToken else { return }
         context.coordinator.loaded = (safeURL, reloadToken)
+        context.coordinator.reopenAfterLoad = context.coordinator.current != nil
         Self.load(webView, safeURL)
     }
 
@@ -293,7 +295,7 @@ struct PlayerWebView: UIViewRepresentable {
         /// Hands the MIDI bytes to the page's own file loader (window.__player in docs/player/app.js),
         /// then the backing tracks (vocals, band, song and the separated parts) as base64 m4a. Pages from before backing
         /// tracks existed have no setBacking and just get the MIDI.
-        func open(_ song: Song) {
+        func open(_ song: Song, autoResume: Bool = false) {
             current = song
             CloudSync.shared.kick()
             SongLibrary.markPlayed(song)
@@ -305,20 +307,20 @@ struct PlayerWebView: UIViewRepresentable {
                 let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
                 await MainActor.run { [weak self] in
                     guard let self, self.current?.id == song.id else { return } // another song was picked meanwhile
-                    self.send(song, midi: midi, tracks: tracks, tab: tab)
+                    self.send(song, midi: midi, tracks: tracks, tab: tab, autoResume: autoResume)
                 }
             }
         }
 
-        private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String) {
+        private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String, autoResume: Bool) {
             let js = """
             for (let i = 0; !window.__player && i < 100; i++) await new Promise((ok) => setTimeout(ok, 100)); // page still starting
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-            await window.__player.show(await window.__player.openFile(name, bytes));
+            await window.__player.show(await window.__player.openFile(name, bytes), { autoResume });
             if (window.__player.setBacking) await window.__player.setBacking(tracks);
             if (tab && window.__player.setSheet) window.__player.setSheet(tab, { keep: true });
             """
-            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab],
+            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab, "autoResume": autoResume],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }
@@ -378,7 +380,7 @@ struct PlayerWebView: UIViewRepresentable {
             sendAppState()
             if reopenAfterLoad, let song = current {
                 reopenAfterLoad = false
-                if FileManager.default.fileExists(atPath: song.midiURL.path) { open(song) }
+                if FileManager.default.fileExists(atPath: song.midiURL.path) { open(song, autoResume: true) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 guard let self, !self.pageHasUI else { return }
@@ -438,6 +440,12 @@ struct PlayerWebView: UIViewRepresentable {
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "split" {
                 split(title: m["title"] as? String ?? "")
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "lastSong" {
+                if let title = m["title"] as? String, !title.isEmpty {
+                    SongLibrary.lastOpenedTitle = title
+                }
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "practice" {
