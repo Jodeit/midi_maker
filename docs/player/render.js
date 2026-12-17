@@ -40,14 +40,108 @@ export function loopHandle(g, x, y, text, held) {
   g.restore();
 }
 
-/** Key layout for pitches lo..hi (widened to whole octaves, at least 3). */
-export function layout(lo, hi, width) {
-  lo = Math.min(lo - 2, 60);
-  lo = Math.max(21, lo - (lo % 12)); // a little room, then down to a C
-  hi = Math.min(108, Math.max(hi + 2, lo + 35));
-  hi = Math.min(108, hi + ((11 - (hi % 12)) % 12)); // up to a B
-  const whites = [];
-  for (let p = lo; p <= hi; p++) if (!isBlack(p)) whites.push(p);
+// All 52 white keys of a standard 88-key piano (A0=21 .. C8=108).
+const ALL_WHITES = [];
+for (let p = 21; p <= 108; p++) if (!isBlack(p)) ALL_WHITES.push(p);
+
+/** Nearest index in ALL_WHITES for pitch p (rounding down or up). */
+function whiteIdx(p, up = false) {
+  p = Math.max(21, Math.min(108, Math.round(p)));
+  if (isBlack(p)) p += up ? 1 : -1;
+  p = Math.max(21, Math.min(108, p));
+  let lo = 0, hi = ALL_WHITES.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (ALL_WHITES[m] < p) lo = m + 1; else hi = m; }
+  return lo;
+}
+
+/**
+ * Pitch range [lo, hi] for the notes the user is focusing on: their active hand(s) inside the active
+ * loop/section (falling back to that hand across the song, then the whole song).
+ */
+export function focusRange(score, hands = { R: 'you', L: 'you' }, loop = null) {
+  if (!score?.notes?.length) return { lo: score?.lo ?? 48, hi: score?.hi ?? 72 };
+  const hasYou = hands.R === 'you' || hands.L === 'you';
+  const want = (n) => (hasYou ? hands[n.hand] === 'you' : hands[n.hand] !== 'hide');
+  const scan = (a, b, filter) => {
+    let lo = Infinity, hi = -Infinity;
+    for (const n of score.notes) {
+      if (n.t > b) break;
+      if (n.t + n.d < a) continue;
+      if (filter && !filter(n)) continue;
+      if (n.p < lo) lo = n.p;
+      if (n.p > hi) hi = n.p;
+    }
+    return lo <= hi ? { lo, hi } : null;
+  };
+  return (loop && scan(loop.a - 0.05, loop.b + 0.05, want))
+    || scan(-Infinity, Infinity, want)
+    || { lo: score.lo ?? 48, hi: score.hi ?? 72 };
+}
+
+/**
+ * Key layout for pitches lo..hi.
+ * opts.mode:
+ *   - 'full' (default): whole octaves C..B, at least 3 octaves (entire song)
+ *   - 'focus': tight white-key range around lo..hi for touchscreen one-hand/section practice (min ~9 white keys)
+ *   - 'real': exact physical white-key width (`opts.keyWidthPx`, default 122 CSS px ≈ 23.5 mm on iPad Retina),
+ *             centred on `opts.anchorPitch` (default Middle C = 60, or midpoint of lo..hi if `opts.follow`)
+ */
+export function layout(lo, hi, width, opts = {}) {
+  const mode = opts.mode || 'full';
+  const pan = Math.round(opts.pan || 0); // shift in white keys
+
+  if (mode === 'real') {
+    const ww = Math.max(48, Math.min(200, Number(opts.keyWidthPx) || 122));
+    const anchorP = opts.follow ? Math.round((lo + hi) / 2) : (opts.anchorPitch ?? 60);
+    const centerIdx = Math.max(0, Math.min(ALL_WHITES.length - 1, whiteIdx(anchorP) + pan));
+    const halfKeys = width / (2 * ww);
+    const leftF = centerIdx + 0.5 - halfKeys; // continuous white-key coordinate at x = 0
+    const firstI = Math.max(0, Math.floor(leftF) - 1);
+    const lastI = Math.min(ALL_WHITES.length - 1, Math.ceil(leftF + width / ww) + 1);
+    const keys = new Map();
+    for (let i = firstI; i <= lastI; i++) {
+      const p = ALL_WHITES[i];
+      keys.set(p, { x: (i - leftF) * ww, w: ww, black: false });
+    }
+    const minP = ALL_WHITES[firstI], maxP = ALL_WHITES[lastI];
+    for (let p = minP; p <= maxP; p++) {
+      if (!isBlack(p)) continue;
+      const left = keys.get(p - 1);
+      if (left) keys.set(p, { x: left.x + ww * 0.68, w: ww * 0.64, black: true });
+    }
+    // visible range (keys whose centre sits on screen)
+    const vis = [];
+    for (const [p, k] of keys) if (!k.black && k.x + k.w * 0.5 >= 0 && k.x + k.w * 0.5 <= width) vis.push(p);
+    return { lo: vis[0] ?? minP, hi: vis[vis.length - 1] ?? maxP, keys, ww, mode, whites: vis.length };
+  }
+
+  let whites;
+  if (mode === 'focus') {
+    let i0 = whiteIdx(Math.max(21, lo - 2), false);
+    let i1 = whiteIdx(Math.min(108, hi + 2), true);
+    const minW = Math.max(7, Math.min(21, opts.minWhites || 10));
+    if (i1 - i0 + 1 < minW) {
+      const need = minW - (i1 - i0 + 1);
+      i0 = Math.max(0, i0 - Math.floor(need / 2));
+      i1 = Math.min(ALL_WHITES.length - 1, i0 + minW - 1);
+      i0 = Math.max(0, i1 - minW + 1);
+    }
+    if (pan) {
+      const span = i1 - i0;
+      i0 = Math.max(0, Math.min(ALL_WHITES.length - 1 - span, i0 + pan));
+      i1 = i0 + span;
+    }
+    whites = ALL_WHITES.slice(i0, i1 + 1);
+    lo = whites[0];
+    hi = whites[whites.length - 1];
+  } else {
+    lo = Math.min(lo - 2, 60);
+    lo = Math.max(21, lo - (lo % 12)); // a little room, then down to a C
+    hi = Math.min(108, Math.max(hi + 2, lo + 35));
+    hi = Math.min(108, hi + ((11 - (hi % 12)) % 12)); // up to a B
+    whites = [];
+    for (let p = lo; p <= hi; p++) if (!isBlack(p)) whites.push(p);
+  }
   const ww = width / whites.length;
   const keys = new Map();
   whites.forEach((p, i) => keys.set(p, { x: i * ww, w: ww, black: false }));
@@ -56,7 +150,7 @@ export function layout(lo, hi, width) {
     const left = keys.get(p - 1);
     if (left) keys.set(p, { x: left.x + ww * 0.68, w: ww * 0.64, black: true });
   }
-  return { lo, hi, keys, ww };
+  return { lo, hi, keys, ww, mode, whites: whites.length };
 }
 
 /**
@@ -262,6 +356,38 @@ export function draw(g, W, H, v) {
     g.textAlign = 'left';
   }
 
+  // off-screen note indicators when zoomed in: subtle edge tags if upcoming notes fall below lay.lo or above lay.hi
+  if (lay.mode && lay.mode !== 'full') {
+    let offLo = null, offHi = null;
+    for (const n of v.score.notes) {
+      if (n.t > v.time + v.lookahead) break;
+      if (n.t + n.d < v.time - 0.05) continue;
+      const mode = v.hands[n.hand];
+      if (mode === 'hide') continue;
+      const k = lay.keys.get(n.p);
+      const vis = k && k.x + k.w > 2 && k.x < W - 2;
+      if (vis) continue;
+      const held = v.waitAt != null && mode === 'you' && !n.hit && Math.abs(n.t - v.waitAt) < 0.03;
+      if (n.p < lay.lo && (!offLo || held)) offLo = { p: n.p, hand: n.hand, held };
+      if (n.p > lay.hi && (!offHi || held)) offHi = { p: n.p, hand: n.hand, held };
+    }
+    const edgeTag = (side, info) => {
+      const text = (side < 0 ? '◀ ' : '') + noteName(info.p) + (side > 0 ? ' ▶' : '');
+      g.font = '700 12px system-ui, sans-serif';
+      const tw = g.measureText(text).width + 14;
+      const x = side < 0 ? 6 : W - tw - 6, y = rollH - 34;
+      g.fillStyle = info.held ? WAIT_COLOR : T.hand[info.hand];
+      g.globalAlpha = 0.92;
+      roundRect(g, x, y, tw, 24, 12); g.fill();
+      g.globalAlpha = 1;
+      g.fillStyle = T.label; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(text, x + tw / 2, y + 12.5);
+      g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+    };
+    if (offLo) edgeTag(-1, offLo);
+    if (offHi) edgeTag(1, offHi);
+  }
+
   // hit line
   g.fillStyle = v.waiting ? WAIT_COLOR : T.hitLine;
   g.shadowColor = g.fillStyle; g.shadowBlur = 10;
@@ -299,16 +425,19 @@ export function drawKeys(g, W, H, v) {
     return mix(T.hand[h], p, Math.max(KEY_HELD, 1 - (age / FADE_SEC) * (1 - KEY_HELD)));
   };
   const mix = (col, p, f) => blend(col, lay.keys.get(p).black ? T.black : T.white, f);
+  g.save(); g.beginPath(); g.rect(0, rollH, W, keyH); g.clip();
   for (const [p, k] of lay.keys) {
     if (k.black) continue;
     g.fillStyle = lit(p) || T.white;
     g.fillRect(k.x + 0.5, rollH + 1, k.w - 1, keyH - 1);
-    if (p % 12 === 0) {
+    if (p % 12 === 0 || (lay.ww >= 42 && (p % 12 === 5 || p === lay.lo))) {
       g.fillStyle = T.keyName;
-      g.font = `${Math.max(8, Math.min(11, k.w * 0.4))}px system-ui, sans-serif`;
-      g.fillText(noteName(p), Math.max(k.x + k.w / 2, 11), H - 6); // the lowest C's name stays on screen
+      g.font = `${Math.max(8, Math.min(13, k.w * 0.35))}px system-ui, sans-serif`;
+      g.textAlign = 'center';
+      g.fillText(noteName(p), Math.max(12, Math.min(W - 12, k.x + k.w / 2)), H - 6);
     }
   }
+  g.textAlign = 'left';
   for (const [p, k] of lay.keys) {
     if (!k.black) continue;
     g.fillStyle = lit(p) || T.black;
@@ -317,15 +446,16 @@ export function drawKeys(g, W, H, v) {
   }
   // the key's notes: a small dot on every key of its scale (D♭ major: all five black keys, F and C)
   if (v.scale) {
-    const r = Math.max(2.5, Math.min(4.5, lay.ww * 0.14));
+    const r = Math.max(2.5, Math.min(5, lay.ww * 0.14));
     for (const [p, k] of lay.keys) {
       if (!v.scale.has(p % 12) || lit(p)) continue;
-      const y = k.black ? rollH + keyH * 0.62 - r - 5 : H - r - (p % 12 === 0 ? 20 : 7);
+      const y = k.black ? rollH + keyH * 0.62 - r - 5 : H - r - (p % 12 === 0 || lay.ww >= 42 ? 22 : 7);
       g.beginPath(); g.arc(k.x + k.w / 2, y, r, 0, Math.PI * 2);
       g.fillStyle = p % 12 === v.tonic ? T.hitLine : k.black ? '#8792b0' : '#9aa3b8';
       g.fill();
     }
   }
+  g.restore();
 }
 
 /** Which key is under canvas point (x, y)? Black keys win where they overlap. */

@@ -327,6 +327,76 @@ export function songMap(score, custom = null) {
   return secs;
 }
 
+/** Pick a distinct name for a newly split second half so it gets its own learning group. */
+function splitNameFor(base, used) {
+  const clean = String(base || 'Part').replace(/\s+[a-z]$/i, '').trim() || 'Part';
+  if (/^part [a-z]$/i.test(base || '')) {
+    for (let c = 0; c < 26; c++) {
+      const cand = 'Part ' + String.fromCharCode(65 + c);
+      if (!used.has(cand)) return cand;
+    }
+  }
+  for (const suf of ['b', 'c', 'd', 'e', 'f', 'g', 'h']) {
+    const cand = `${clean} ${suf}`;
+    if (!used.has(cand)) return cand;
+  }
+  return clean + ' part';
+}
+
+/**
+ * Split part `idx` of a song map into two parts at bar index `atBar` (defaults to the midpoint bar).
+ * Returns [{ i, name }] suitable for editParts, or null if the part is shorter than 2 bars.
+ */
+export function splitPart(map, idx, atBar = null, newName = null) {
+  const s = map?.[idx];
+  if (!s || s.j - s.i < 2) return null;
+  const cut = (atBar != null && atBar > s.i && atBar < s.j) ? atBar : s.i + Math.floor((s.j - s.i) / 2);
+  const used = new Set(map.map((x) => x.name));
+  const name = (newName || '').trim() || splitNameFor(s.name, used);
+  const out = map.map((x) => ({ i: x.i, name: x.name }));
+  out.splice(idx + 1, 0, { i: cut, name });
+  return out;
+}
+
+/**
+ * Merge part `idx` with its neighbour (`dir = -1` previous, `dir = +1` next).
+ * Returns [{ i, name }] suitable for editParts, or null if there is no neighbour in that direction.
+ */
+export function mergeParts(map, idx, dir = 1) {
+  if (!map?.length || idx < 0 || idx >= map.length) return null;
+  const drop = dir < 0 ? idx : idx + 1;
+  if (drop <= 0 || drop >= map.length) return null;
+  return map.filter((_, k) => k !== drop).map((x) => ({ i: x.i, name: x.name }));
+}
+
+/**
+ * Resize part `idx` to cover bar indices [newI, newJ), adjusting neighbours cleanly.
+ * Returns [{ i, name }] suitable for editParts, or null if invalid.
+ */
+export function resizePart(map, idx, newI, newJ, totalBars) {
+  const s = map?.[idx];
+  if (!s || !totalBars) return null;
+  const a = Math.max(0, Math.min(totalBars - 1, Math.round(newI)));
+  const b = Math.max(a + 1, Math.min(totalBars, Math.round(newJ)));
+  const out = [];
+  for (let k = 0; k < map.length; k++) {
+    if (k === idx) continue;
+    const p = map[k];
+    if (p.i < a) out.push({ i: p.i, name: p.name });
+    else if (p.i >= b) out.push({ i: p.i, name: p.name });
+  }
+  out.push({ i: a, name: s.name });
+  if (b < totalBars && !out.some((p) => p.i === b)) {
+    const cover = map.find((p) => p.i <= b && p.j > b);
+    const used = new Set([...map.map((x) => x.name), ...out.map((x) => x.name)]);
+    const afterName = cover && cover !== s ? cover.name : splitNameFor(s.name, used);
+    out.push({ i: b, name: afterName });
+  }
+  out.sort((x, y) => x.i - y.i);
+  if (out[0].i > 0) out.unshift({ i: 0, name: map[0]?.name || 'Intro' });
+  return out;
+}
+
 // ---------- the notes to play now ----------
 const SUP = ['', '¹', '²', '³', '⁴', '⁵'];
 /**
