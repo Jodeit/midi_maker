@@ -659,8 +659,9 @@
       <label title="For an acoustic piano (no MIDI): Keys listens through the microphone and counts the keys it hears, for Wait for me and your score. Single notes work best; big chords and very fast runs can be missed. Put the iPad on the music stand"><input id="micOn" type="checkbox"> Listen with mic (acoustic piano)</label>
       <div id="micBox"><div id="micMeter"><i id="micLevel"></i></div><small id="micState"></small></div>
       <div id="micOpts" hidden>
-        <label title="Lets the iPad take its own sound (the song, the other hand, the metronome) out of what the mic hears. Turn off if your piano sounds muffled to Keys"><input id="micEcho" type="checkbox" checked> Ignore the iPad's own sound</label>
-        <small class="micTip">Tip: keep the song quiet or use headphones, so Keys hears just your piano.</small>
+        <label class="slide" title="Raise if your piano is quiet or far away; lower if room noise triggers notes"><span>Mic sensitivity <span id="micSensOut">1.2×</span></span><input id="micSens" type="range" min="0.6" max="2.2" step="0.1" value="1.2"></label>
+        <label title="Uses iPad voice echo cancellation to filter out loud backing tracks. Leave OFF for cleanest piano chords (Keys already ignores its own piano notes)"><input id="micEcho" type="checkbox"> iPad echo cancellation (backing tracks)</label>
+        <small class="micTip">Tip: leave echo cancellation off for the cleanest chords — iPad voice processing can muffle piano chords. Use headphones or keep backing quiet.</small>
       </div>
     </section>
     <section>

@@ -405,6 +405,63 @@ const results = [];
   }));
 }
 
+// 10. POSITIVE: Quiet iPad mic (-22 dB, autoGainControl: false on a music stand)
+{
+  const pitches = [48, 55, 60, 64, 67, 72, 76, 79];
+  const notes = pitches.map((p, i) => ({ t: 0.6 + i * 0.75, p, d: 0.55, v: 0.65 }));
+  const dur = 7.2;
+  // Real iPad mic with AGC off: piano at ~0.045 gain (RMS ~0.002-0.004) over ~0.0005 quiet room floor
+  const audio = mix(addReverb(renderRealPiano(notes, dur, { gain: 0.045 })), ambientNoise(dur, 0.0005, 110));
+  results.push(evaluate('POS: Quiet iPad mic (-22 dB, AGC off)', audio, notes));
+}
+
+// 11. POSITIVE: Human-rolled chords (fingers land 0 / +22 / +40 ms apart — how humans actually play chords!)
+{
+  const chords = [[60, 64, 67], [57, 60, 64], [53, 57, 60, 65], [55, 59, 62]];
+  const staggers = [0, 0.022, 0.040, 0.055];
+  const notes = chords.flatMap((c, i) => c.map((p, k) => ({ t: 0.6 + i * 1.3 + staggers[k], p, d: 0.9, v: 0.72 })));
+  const dur = 6.5;
+  const audio = mix(addReverb(renderRealPiano(notes, dur, { gain: 0.45 })), ambientNoise(dur, 0.003, 121));
+  results.push(evaluate('POS: Human-rolled chords (0/+22/+40ms)', audio, notes, {
+    expectedAt: (t) => new Set(chords[Math.max(0, Math.min(3, Math.floor((t - 0.5) / 1.3)))]),
+  }));
+}
+
+// 12. POSITIVE: Acoustic piano with unison-string beating (+2 cents twin string) + free chords (no expected!)
+{
+  const chords = [[60, 64, 67], [55, 59, 62], [57, 60, 64]];
+  const notes = chords.flatMap((c, i) => c.map((p, k) => ({ t: 0.6 + i * 1.2 + k * 0.018, p, d: 0.85, v: 0.70 })));
+  const dur = 5.0;
+  const s1 = renderRealPiano(notes, dur, { gain: 0.30, detuneCents: -10 });
+  const s2 = renderRealPiano(notes, dur, { gain: 0.25, detuneCents: -7 }); // 3-cent unison chorus beating!
+  const audio = mix(addReverb(mix(s1, s2)), ambientNoise(dur, 0.003, 132));
+  results.push(evaluate('POS: Unison beating chords (free play)', audio, notes));
+}
+
+// 13. POSITIVE: Quiet iPad mic (-20 dB, AGC off) + human-rolled chords (the hardest real-world combo!)
+{
+  const chords = [[60, 64, 67], [57, 60, 64], [53, 57, 60, 65], [55, 59, 62]];
+  const staggers = [0, 0.020, 0.038, 0.052];
+  const notes = chords.flatMap((c, i) => c.map((p, k) => ({ t: 0.6 + i * 1.3 + staggers[k], p, d: 0.9, v: 0.65 })));
+  const dur = 6.5;
+  const audio = mix(addReverb(renderRealPiano(notes, dur, { gain: 0.05 })), ambientNoise(dur, 0.0005, 143));
+  results.push(evaluate('POS: Quiet iPad + rolled chords (-20dB)', audio, notes, {
+    expectedAt: (t) => new Set(chords[Math.max(0, Math.min(3, Math.floor((t - 0.5) / 1.3)))]),
+  }));
+}
+
+// 14. POSITIVE: Wide-rolled 4-note chords (0 / +30 / +60 / +90 ms arpeggiated roll on acoustic piano)
+{
+  const chords = [[60, 64, 67, 72], [57, 60, 64, 69], [53, 57, 60, 65]];
+  const staggers = [0, 0.030, 0.060, 0.090];
+  const notes = chords.flatMap((c, i) => c.map((p, k) => ({ t: 0.6 + i * 1.4 + staggers[k], p, d: 0.9, v: 0.68 })));
+  const dur = 5.5;
+  const audio = mix(addReverb(renderRealPiano(notes, dur, { gain: 0.35 })), ambientNoise(dur, 0.002, 154));
+  results.push(evaluate('POS: Wide-rolled 4-note chords (90ms)', audio, notes, {
+    expectedAt: (t) => new Set(chords[Math.max(0, Math.min(2, Math.floor((t - 0.5) / 1.4)))]),
+  }));
+}
+
 // ---------- Print Scorecard ----------
 console.log('\nAcoustic NoteListener Benchmark (Real Salamander Samples + Adversarial Room Noise)');
 console.log('='.repeat(106));

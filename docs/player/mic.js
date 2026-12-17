@@ -33,7 +33,7 @@ export class Mic {
   get supported() { return !!navigator.mediaDevices?.getUserMedia; }
   get level() { return this.listener ? this.listener.level : 0; }
   /** Start listening. cancelEcho: let the system take the iPad's own sound (the song) out of what the mic hears. */
-  async start({ cancelEcho = true } = {}) {
+  async start({ cancelEcho = false, sensitivity = 1.2 } = {}) {
     if (this.on) return;
     if (!this.supported) throw new Error('this browser has no microphone access');
     const gen = ++this.gen;
@@ -71,7 +71,7 @@ export class Mic {
     }
     this.ctx = ctx;
     this.stream = stream;
-    this.listener = new NoteListener(ctx.sampleRate, this.handlers);
+    this.listener = new NoteListener(ctx.sampleRate, { ...this.handlers, sensitivity });
     this.src = ctx.createMediaStreamSource(stream);
     // nodes only run when something downstream pulls them: a silent gain to the speakers does that
     this.mute = ctx.createGain(); this.mute.gain.value = 0; this.mute.connect(ctx.destination);
@@ -84,6 +84,9 @@ export class Mic {
     this.on = true;
     // if the mic goes away (another app takes it, the iPad locks), say so
     stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.stream === stream) { this.stop(); this.onEnded?.(); } });
+  }
+  setSensitivity(v) {
+    if (this.listener) this.listener.sensitivity = Math.max(0.5, Math.min(2.5, Number(v) || 1.2));
   }
   stop() {
     this.gen++;
