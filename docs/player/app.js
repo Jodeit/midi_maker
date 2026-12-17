@@ -44,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-6';
+export const PLAYER_VERSION = '2026.12.17-7';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -832,7 +832,7 @@ async function loadFromQuery() {
 }
 
 /** Open the built-in 5-minute demo in zoomed right-hand practice mode. */
-function openDemo(startChunk = false, id = 'rising') {
+function openDemo(startChunk = false, id = 'prelude') {
   const sc = makeDemo(id);
   // On first launch (or when explicitly starting the demo), focus tightly on the right hand for iPad touchscreen play
   let savedZoom = null;
