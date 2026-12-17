@@ -79,3 +79,19 @@ test('a press heard late counts from when the key went down', () => {
   assert.equal(e.press(60, 0.1), 'hit');
   assert.ok(Math.abs(score.notes[0].off - 0.02) < 1e-6, 'timing measured from the strike: ' + score.notes[0].off);
 });
+
+test('NoteListener.reset clears onset, recent, level and noise-floor state', () => {
+  const ups = [];
+  const L = new NoteListener(SR, { onUp: (p) => ups.push(p) });
+  const audio = piano([{ t: 0.2, p: 60, d: 1 }], 0.8);
+  for (let i = 0; i < audio.length; i += 512) L.push(audio.subarray(i, i + 512));
+  assert.ok(L.level > 0 && L.floor != null && L.floorMag != null && L.lastOnset > 0 && L.recent.size > 0);
+  L.reset();
+  assert.equal(L.lastOnset, -1e9);
+  assert.equal(L.recent.size, 0);
+  assert.equal(L.level, 0);
+  assert.equal(L.floor, null);
+  assert.equal(L.floorMag, null);
+  assert.equal(L.held.size, 0);
+  assert.ok(ups.includes(60), 'held key released on reset');
+});

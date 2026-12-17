@@ -30,6 +30,18 @@ import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
 
 const $ = (id) => document.getElementById(id);
+const storeSet = (k, v) => { try { localStorage[k] = v; } catch {} };
+const storeDel = (k) => { try { delete localStorage[k]; } catch {} };
+function pitchRange(notes) {
+  let lo = Infinity, hi = -Infinity;
+  for (const n of notes) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
+  return [lo, hi];
+}
+function maxEnd(list, init = 0) {
+  let m = init;
+  for (const n of list) { const e = n.t + n.d; if (e > m) m = e; }
+  return m;
+}
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
 export const PLAYER_VERSION = '2026.12.16-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
@@ -68,7 +80,7 @@ export async function openFile(name, bytes) {
   const ug = /\[ch[\]\s]|\[syllable|js-store/.test(text) ? ugSheet(text) : null;
   if (ug) return chordScore(ug.text, ug, chordOpts());
   if (/\.(cho|chordpro|chopro|crd|pro)$/.test(lower) || looksLikeChords(text)) {
-    localStorage['player.chordText'] = text;
+    storeSet('player.chordText', text);
     return importChords(text, chordOpts());
   }
   if (/\.(ly|ily)$/.test(lower)) throw new Error('LilyPond files need converting first: run "lilypond" with a \\midi block, then open the .mid it writes.');
@@ -143,7 +155,7 @@ async function useParts() {
 let srcOff = new Set(), srcFor = null;
 const srcKey = () => song && 'player.srcOff:' + song.title;
 function loadSrcOff() { try { return new Set(JSON.parse(localStorage[srcKey()] || '[]')); } catch { return new Set(); } }
-function saveSrcOff() { if (song) localStorage[srcKey()] = JSON.stringify([...srcOff]); }
+function saveSrcOff() { if (song) storeSet(srcKey(), JSON.stringify([...srcOff])); }
 async function useSources() {
   const parts = backing.parts, s = song;
   if (!parts || !s || srcFor === parts) return;
@@ -200,7 +212,7 @@ function loadCuts() { try { return normCuts(JSON.parse(localStorage[cutsKey()] |
 function saveCuts(cuts) {
   const k = cutsKey(); if (!k) return;
   cuts = normCuts(cuts);
-  if (cuts.length) localStorage[k] = JSON.stringify(cuts.map((c) => [+c.a.toFixed(3), +c.b.toFixed(3)])); else delete localStorage[k];
+  if (cuts.length) storeSet(k, JSON.stringify(cuts.map((c) => [+c.a.toFixed(3), +c.b.toFixed(3)]))); else storeDel(k);
 }
 const cutsNow = () => (song && !editing ? loadCuts() : []);
 function trimmed(sc) {
@@ -229,13 +241,13 @@ function transposed(sc) {
   });
   const out = { ...sc, notes, shift: s };
   if (sc.chords) out.chords = sc.chords.map((c) => ({ ...c, name: transposeName(c.name, s), label: c.label && transposeName(c.label, s) }));
-  if (notes.length) { out.lo = Math.min(...notes.map((n) => n.p)); out.hi = Math.max(...notes.map((n) => n.p)); }
+  if (notes.length) { [out.lo, out.hi] = pitchRange(notes); }
   return out;
 }
 function setShift(n) {
   if (!song || song.drill) return;
   keyShift = Math.max(-6, Math.min(6, Math.round(n)));
-  if (keyShift) localStorage[shiftKey()] = String(keyShift); else delete localStorage[shiftKey()];
+  if (keyShift) storeSet(shiftKey(), String(keyShift)); else storeDel(shiftKey());
   backing.setShift(keyShift);
   if (engine && original) refresh(compose());
   verUI();
@@ -269,8 +281,8 @@ function composeRaw(pt = part) {
   const g = layer.heard && song.meter?.auto ? null : rephase(song.beats, layer.chords, song.meter?.bpb || 4);
   if (g) { sc.bars = g.bars; sc.beats = g.beats; }
   if (!notes.length) return song;
-  sc.lo = Math.min(...notes.map((n) => n.p)); sc.hi = Math.max(...notes.map((n) => n.p));
-  sc.duration = Math.max(song.duration, ...notes.map((n) => n.t + n.d));
+  [sc.lo, sc.hi] = pitchRange(notes);
+  sc.duration = maxEnd(notes, song.duration);
   return sc;
 }
 // ---------- note edits: Edit mode ----------
@@ -300,7 +312,7 @@ function fingerEdits(notes) {
 }
 function saveEdits(e) {
   const k = editsKey(); if (!k) return;
-  if (!hasEdits(e)) delete localStorage[k]; else localStorage[k] = JSON.stringify(e);
+  if (!hasEdits(e)) storeDel(k); else storeSet(k, JSON.stringify(e));
   notesUI();
 }
 function withEdits(sc) {
@@ -320,8 +332,8 @@ function withEdits(sc) {
   notes.sort((a, b) => a.t - b.t || a.p - b.p);
   const out = { ...sc, notes };
   if (notes.length) {
-    out.lo = Math.min(...notes.map((n) => n.p)); out.hi = Math.max(...notes.map((n) => n.p));
-    out.duration = Math.max(sc.duration, ...notes.map((n) => n.t + n.d));
+    [out.lo, out.hi] = pitchRange(notes);
+    out.duration = maxEnd(notes, sc.duration);
   }
   return out;
 }
@@ -333,7 +345,7 @@ function noteAtPoint(x, y) {
   let best = null, bestD = Infinity;
   for (const n of engine.score.notes) {
     const bot = yOf(n.t), top = Math.min(bot - 4, yOf(n.t + n.d));
-    if (bot < y - TY) break; // later notes are all higher up
+    if (bot < y - TY || (bothView && bot < sheetH(H))) break; // later notes are all higher up
     if (top > y + TY || engine.hands[n.hand] === 'hide') continue;
     const k = lay.keys.get(n.p);
     if (!k) continue;
@@ -395,7 +407,7 @@ function change(fn, sel = editing.sel) {
 const selected = () => editing?.sel && engine.score.notes.find((n) => noteKey(n) === editing.sel);
 function editTap(x, y) {
   if (editing.cut) return cutTap(x, y);
-  if (sheetView) { // sheet music: the nearest note head within a finger's width
+  if (sheetView && (!bothView || y < sheetH(H))) { // sheet music: the nearest note head within a finger's width
     let best = null, bd = 22;
     for (const h of sheetHits) { const d = Math.hypot(h.x - x, h.y - y); if (d < bd) { bd = d; best = h.notes[0]; } }
     editing.ghost = null; editing.chord = null;
@@ -612,7 +624,7 @@ function notesUI() {
 }
 $('notesSel').onchange = () => {
   const e = loadEdits(); e.off = $('notesSel').value === 'orig';
-  localStorage[editsKey()] = JSON.stringify(e);
+  storeSet(editsKey(), JSON.stringify(e));
   refresh(compose());
 };
 $('notesReset').onclick = () => {
@@ -686,9 +698,9 @@ function setVersion(k) {
   const v = versionsHere().find((x) => x.k === k);
   if (!v) return false;
   part = v.part;
-  if (song) localStorage[partKey()] = part;
+  if (song) storeSet(partKey(), part);
   $('simplify').value = v.simp;
-  localStorage[simpKey()] = String(v.simp);
+  storeSet(simpKey(), String(v.simp));
   verUI();
   if (engine && original) refresh(song ? compose() : original);
   return true;
@@ -796,12 +808,14 @@ async function loadFromQuery() {
     return;
   }
   if (q.get('midi') || q.get('file')) {
-    const url = q.get('midi') || q.get('file');
+    const raw = q.get('midi') || q.get('file');
     say('Loading…');
     try {
-      const r = await fetch(url);
+      const u = new URL(raw, location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Only http(s) links can be loaded.');
+      const r = await fetch(u.href);
       if (!r.ok) throw new Error('Could not download that file (HTTP ' + r.status + ').');
-      return loadBytes(decodeURIComponent(url.split('/').pop().split('?')[0]) || 'song.mid', new Uint8Array(await r.arrayBuffer()));
+      return loadBytes(decodeURIComponent(u.pathname.split('/').pop() || '') || 'song.mid', new Uint8Array(await r.arrayBuffer()));
     } catch (e) { return say(e.message, 1); }
   }
   show(demo());
@@ -996,7 +1010,7 @@ const chordEditsKey = () => song && 'player.chordEdits:' + song.title;
 function loadChordEdits() { try { return JSON.parse(localStorage[chordEditsKey()] || '{}'); } catch { return {}; } }
 function saveChordEdits(ce) {
   const k = chordEditsKey(); if (!k) return;
-  if (!Object.keys(ce).length) delete localStorage[k]; else localStorage[k] = JSON.stringify(ce);
+  if (!Object.keys(ce).length) storeDel(k); else storeSet(k, JSON.stringify(ce));
 }
 /** timed chords [{ name, label, t, d }] with this song's chord edits; shift: what turns a label into its name. */
 function applyChordEdits(timed, shift) {
@@ -1101,7 +1115,7 @@ function chordScore(text, ug, opts) {
   const g = ug.grid;
   const arr = arrangeTimed(ug.timed, { ...opts, capo: ug.meta.capo, beatLen: (t) => g.beatLen(t), beatsPerBar: g.bpb });
   const bars = [], beats = [];
-  const endT = Math.max(...ug.timed.map((c) => c.t + c.d));
+  const endT = maxEnd(ug.timed, 0);
   g.bars.forEach((t, i) => {
     if (t > endT + 0.01) return;
     bars.push({ t, n: i + 1 });
@@ -1118,14 +1132,14 @@ function chordScore(text, ug, opts) {
 
 function makeFromChords() {
   const text = $('chordText').value, opts = chordOpts();
-  localStorage['player.chordText'] = text;
-  localStorage['player.chordOpts'] = JSON.stringify(opts);
+  storeSet('player.chordText', text);
+  storeSet('player.chordOpts', JSON.stringify(opts));
   return chordScore(text, pendingUG, opts);
 }
 $('chordsBtn').onclick = () => { pop('opts', false); openChordDialog(); };
 $('chHeard').onclick = () => {
   if (!song) return;
-  localStorage.removeItem('player.sheetFor:' + song.title);
+  storeDel('player.sheetFor:' + song.title);
   layer = heardLayer(chordOpts()); useParts();
   partUI(); refresh(compose());
   $('chordDlg').close();
@@ -1135,13 +1149,13 @@ $('chGo').onclick = () => {
   try {
     if (song && $('chAlign').checked) {
       const text = $('chordText').value, opts = chordOpts();
-      localStorage['player.chordText'] = text;
-      localStorage['player.chordOpts'] = JSON.stringify(opts);
+      storeSet('player.chordText', text);
+      storeSet('player.chordOpts', JSON.stringify(opts));
       $('chordInfo').textContent = 'Lining up with the song…';
       layer = makeLayer(text, pendingUG, opts); useParts();
       // remember it for this song, so it comes back the next time the song is opened
-      try { localStorage['player.sheetFor:' + song.title] = JSON.stringify({ text, ug: pendingUG?.meta || null, opts }); } catch {}
-      if (part === 'full') { part = 'chords'; localStorage[partKey()] = part; } // you pasted chords: show them
+      storeSet('player.sheetFor:' + song.title, JSON.stringify({ text, ug: pendingUG?.meta || null, opts }));
+      if (part === 'full') { part = 'chords'; storeSet(partKey(), part); } // you pasted chords: show them
       partUI();
       refresh(compose());
       $('chordDlg').close();
@@ -1199,14 +1213,15 @@ async function requestHeard() {
   const v = backing.parts?.vocals;
   const lyr = layer?.lyrics || song?.lyrics;
   if (!song || heard || !v || !lyr?.length || !window.webkit?.messageHandlers?.midi || heardAsked === song.title) return;
-  heardAsked = song.title;
+  const title = song.title;
+  heardAsked = title;
   const half = new Int16Array(v.length >> 1); // 16 kHz is all speech recognition wants
   for (let i = 0; i < half.length; i++) half[i] = (v[2 * i] + v[2 * i + 1]) >> 1;
   const b64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.readAsDataURL(wav(half, RATE / 2)); });
-  const title = song.title;
+  if (!song || song.title !== title) return;
   window.__heardWords = (forTitle, result) => {
     if (!result || result.error) { console.warn('sung words:', result?.error); return; }
-    try { localStorage['player.heard:' + forTitle] = JSON.stringify(result.words); } catch {}
+    storeSet('player.heard:' + forTitle, JSON.stringify(result.words));
     if (song?.title === forTitle) { heard = result.words; lyricKey = null; }
   };
   window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
@@ -1216,9 +1231,9 @@ function showLyrics(score, t) {
   // lined up with the vocals on the whole recording, then the cuts taken out
   let L = prepLyrics(score.lyrics0 || score.lyrics);
   if (L && score.cuts?.length) {
-    const c = cutLyricsCache.get(L), key = JSON.stringify(score.cuts);
-    if (c?.key === key) L = c.out;
-    else { const out = cutLyrics(L, score.cuts); cutLyricsCache.set(L, { key, out }); L = out; }
+    const c = cutLyricsCache.get(L);
+    if (c?.cuts === score.cuts) L = c.out;
+    else { const out = cutLyrics(L, score.cuts); cutLyricsCache.set(L, { cuts: score.cuts, out }); L = out; }
   }
   const box = $('lyric');
   if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; lyricKey = ''; tick = null; } return; }
@@ -1285,7 +1300,7 @@ function simpLabel(score) {
   verUI();
 }
 $('simplify').oninput = () => {
-  localStorage[simpKey()] = $('simplify').value;
+  storeSet(simpKey(), $('simplify').value);
   verUI();
   if (!engine || !original) return simpLabel({ notes: [] });
   refresh(original);
@@ -1312,20 +1327,21 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
   mapOn = $('mapOn').checked;
+  const prevBoth = bothView, prevSheet = sheetView;
   sheetView = $('view').value !== 'falling';
   bothView = $('view').value === 'both';
   hideHead = $('hideHead').checked;
-  resize();
+  if (bothView !== prevBoth || sheetView !== prevSheet || !lay || W !== canvas.clientWidth || H !== canvas.clientHeight) resize();
   $('rhythmRow').hidden = !sheetView;
   document.body.classList.toggle('sheet', sheetView);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
-  localStorage['player.settings'] = JSON.stringify({
+  storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
     fingers, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
-  });
+  }));
   backing.volume = +$('backVol').value / 100;
 }
 try {
@@ -1462,7 +1478,7 @@ try {
   Object.assign(hmix.levels, m.hands?.levels || {});
   Object.assign(hmix.muted, m.hands?.muted || {});
 } catch {}
-const saveMix = () => { localStorage['player.mix'] = JSON.stringify({ levels: backing.levels, muted: backing.muted, hands: hmix }); };
+const saveMix = () => { storeSet('player.mix', JSON.stringify({ levels: backing.levels, muted: backing.muted, hands: hmix })); };
 /** The app playing a note of the song: through that hand's channel. */
 function handPlay(p, d, v, hand) {
   const lvl = hmix.muted[hand] ? 0 : hmix.levels[hand] ?? 1;
@@ -1576,14 +1592,14 @@ for (const h of [$('mixGrip'), $('mixer').querySelector('.mixhead b')]) {
     const up = () => {
       h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); h.removeEventListener('pointercancel', up);
       m.classList.remove('dragging');
-      if (m.style.left) localStorage['player.mixPos'] = JSON.stringify({ x: parseFloat(m.style.left), y: parseFloat(m.style.top) });
+      if (m.style.left) storeSet('player.mixPos', JSON.stringify({ x: parseFloat(m.style.left), y: parseFloat(m.style.top) }));
     };
     h.addEventListener('pointermove', move); h.addEventListener('pointerup', up); h.addEventListener('pointercancel', up);
   });
 }
 let gripTap = 0;
 $('mixGrip').addEventListener('pointerdown', () => { // double-tap (touch has no dblclick here)
-  if (performance.now() - gripTap < 350) { delete localStorage['player.mixPos']; placeMixer(null); gripTap = 0; }
+  if (performance.now() - gripTap < 350) { storeDel('player.mixPos'); placeMixer(null); gripTap = 0; }
   else gripTap = performance.now();
 });
 addEventListener('resize', () => { if (!$('mixer').hidden) placeMixer(mixPos()); });
@@ -1652,9 +1668,10 @@ $('resumeGo').onclick = () => {
   piano.stopAll(); lastSeek = '';
 };
 $('resumeX').onclick = () => { $('resume').hidden = true; };
-$('restart').onclick = () => { engine.seek(engine.loop ? engine.loop.a : engine.start); piano.stopAll(); };
-$('seek').oninput = () => { engine.seek(+$('seek').value); piano.stopAll(); lastSeek = ''; };
+$('restart').onclick = () => { if (!engine) return; engine.seek(engine.loop ? engine.loop.a : engine.start); piano.stopAll(); };
+$('seek').oninput = () => { if (!engine) return; engine.seek(+$('seek').value); piano.stopAll(); lastSeek = ''; };
 $('loop').onclick = () => {
+  if (!engine) return;
   if (!engine.loop && engine._a == null) { engine._a = Math.max(0, engine.time); }
   else if (!engine.loop) {
     const a = engine._a, b = Math.max(engine.time, a + 0.5);
@@ -1710,8 +1727,8 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.target.tagName === 'TEXTAREA' || $('chordDlg').open) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-  else if (e.code === 'ArrowLeft') engine.seek(engine.time - 5);
-  else if (e.code === 'ArrowRight') engine.seek(engine.time + 5);
+  else if (e.code === 'ArrowLeft') engine?.seek(engine.time - 5);
+  else if (e.code === 'ArrowRight') engine?.seek(engine.time + 5);
   else if (e.code === 'KeyL') $('loop').click();
   else if (QWERTY[e.key] != null && !e.repeat) { piano.start(); keyDown(QWERTY[e.key] + octave, 0.7); }
 });
@@ -1773,22 +1790,37 @@ function micUI() {
   $('micOpts').hidden = !mic.on;
   if (!mic.on) $('micState').textContent = mic.supported ? 'Play an acoustic piano and Keys hears which keys you press' : 'No microphone in this browser';
   else if (!$('micState').textContent.startsWith('🎤')) $('micState').textContent = '🎤 Listening… play a key';
+  syncMicMeter();
 }
 async function micStart() {
   try {
     await mic.start({ cancelEcho: $('micEcho').checked });
-    localStorage['player.mic'] = '1';
-    $('micState').textContent = '🎤 Listening… play a key';
+    if (mic.on) {
+      storeSet('player.mic', '1');
+      $('micState').textContent = '🎤 Listening… play a key';
+    }
   } catch (e) {
-    localStorage['player.mic'] = '';
+    storeSet('player.mic', '');
     $('micState').textContent = 'The microphone is off: ' + (e.name === 'NotAllowedError' ? 'allow Keys to use it in Settings > Privacy > Microphone' : e.message);
   }
   micUI();
 }
 mic.onEnded = () => { micUI(); say('The microphone stopped (another app may be using it)', 1); };
-$('micOn').onchange = () => { if ($('micOn').checked) micStart(); else { mic.stop(); micHeld.clear(); localStorage['player.mic'] = ''; micUI(); } };
+$('micOn').onchange = () => { if ($('micOn').checked) micStart(); else { mic.stop(); micHeld.clear(); storeSet('player.mic', ''); micUI(); } };
 $('micEcho').checked = localStorage['player.micEcho'] !== '0';
-$('micEcho').onchange = () => { localStorage['player.micEcho'] = $('micEcho').checked ? '1' : '0'; if (mic.on) { mic.stop(); micStart(); } };
+$('micEcho').onchange = () => { storeSet('player.micEcho', $('micEcho').checked ? '1' : '0'); if (mic.on) { mic.stop(); micStart(); } };
+// the input level, as a bar under the switch (runs only while the mic is on)
+let micMeterRaf = 0;
+function micMeter() {
+  micMeterRaf = 0;
+  if (!mic.on) { $('micLevel').style.width = '0%'; return; }
+  $('micLevel').style.width = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
+  micMeterRaf = requestAnimationFrame(micMeter);
+}
+function syncMicMeter() {
+  if (mic.on && !micMeterRaf) micMeterRaf = requestAnimationFrame(micMeter);
+  else if (!mic.on && micMeterRaf) { cancelAnimationFrame(micMeterRaf); micMeterRaf = 0; $('micLevel').style.width = '0%'; }
+}
 // an older iPad app can't use the mic (it has no permission to ask for it): no switch there until it's updated
 const micAllowed = mic.supported && (!window.__nativeMIDI || window.__appCanMic);
 $('micOn').closest('label').hidden = $('micBox').hidden = !micAllowed;
@@ -1796,11 +1828,6 @@ micUI();
 if (localStorage['player.mic'] === '1' && micAllowed) micStart();
 // the piano, the song and the mic stay audible after the iPad interrupts the sound (making a song, a preview, …)
 keepAudioAlive(() => [piano.rawContext, backing.ctx, mic.ctx]);
-// the input level, as a bar under the switch
-(function micMeter() {
-  if (mic.on) $('micLevel').style.width = Math.min(100, Math.round(Math.sqrt(mic.level) * 300)) + '%';
-  requestAnimationFrame(micMeter);
-})();
 
 // a keyboard that echoes what it's sent (MIDI thru) would look like you playing the song's notes: skip those
 const echoed = new Set();
@@ -1820,7 +1847,7 @@ const pedalSet = () => {
   window.webkit?.messageHandlers?.midi?.postMessage({ type: 'app', set: 'pedal', on: $('pedalOn').checked });
 };
 $('pedalOn').checked = localStorage['player.pedal'] !== '0';
-$('pedalOn').onchange = () => { localStorage['player.pedal'] = $('pedalOn').checked ? '1' : '0'; pedalSet(); };
+$('pedalOn').onchange = () => { storeSet('player.pedal', $('pedalOn').checked ? '1' : '0'); pedalSet(); };
 pedalSet();
 // ---------- Song sound: iPad speaker, the keyboard's own sound (MIDI out), or both ----------
 let outs = [];
@@ -1842,8 +1869,8 @@ function applySound() {
       + '. Backing tracks still play on the iPad.';
 }
 $('soundOut').value = localStorage['player.soundOut'] || 'ipad';
-$('soundOut').onchange = () => { localStorage['player.soundOut'] = $('soundOut').value; applySound(); };
-$('soundPort').onchange = () => { localStorage['player.soundPort'] = $('soundPort').value; applySound(); };
+$('soundOut').onchange = () => { storeSet('player.soundOut', $('soundOut').value); applySound(); };
+$('soundPort').onchange = () => { storeSet('player.soundPort', $('soundPort').value); applySound(); };
 $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI in this browser';
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
@@ -1868,8 +1895,8 @@ if (window.__nativeMIDI) {
   // What's new: once per batch of changes, for people who have used Keys before (new ones get the welcome instead)
   const NEWS = '2026-12-16b';
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
-  $('newsOk').onclick = () => { $('news').hidden = true; localStorage['keys.news'] = NEWS; };
-  const welcomed = () => { $('welcome').hidden = true; localStorage['keys.welcomed'] = '1'; localStorage['keys.news'] = NEWS; };
+  $('newsOk').onclick = () => { $('news').hidden = true; storeSet('keys.news', NEWS); };
+  const welcomed = () => { $('welcome').hidden = true; storeSet('keys.welcomed', '1'); storeSet('keys.news', NEWS); };
   $('welcomeOk').onclick = welcomed;
   $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
   // App settings live in the drawer too (they used to be a separate sheet in the app)
@@ -1924,7 +1951,7 @@ const touches = new Map();
 // drag the falling notes up and down to move through the song (down = later, as if pulling the notes onto the keys)
 let drag = null;
 canvas.addEventListener('pointerdown', (e) => {
-  if (engine?.loop && !editing && !drag && e.offsetY < H - keyH) { // a loop's start or end line: drag it
+  if (engine?.loop && !editing && !drag && e.offsetY < (sheetView ? sheetH(H) : H - keyH)) { // a loop's start or end line: drag it
     const E = loopEdges, vis = (k) => E[k] != null && E[k] >= E.min && E[k] <= E.max;
     const edge = edgeAt({ a: vis('a') ? E.a : null, b: vis('b') ? E.b : null }, E.axis === 'x' ? e.offsetX : e.offsetY, e.pointerType === 'mouse' ? 10 : 22);
     if (edge) {
@@ -1950,7 +1977,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (drag.edge) { // moving the loop's start or end (the notes stay where they are)
     let t;
     if (sheetView) {
-      const beats = engine.score.beats, L = staffLayout(W, H - keyH, lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+      const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
       t = timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) + dx / L.s));
     } else t = drag.t0 - dy / ((H - keyH) / lookahead);
     setLoopEdge(drag.edge, t);
@@ -2182,7 +2209,7 @@ function coachMini(on) {
   $('coach').classList.toggle('mini', on);
   $('coachMin').textContent = on ? '▴' : '▾';
   $('coachMin').title = on ? 'Show the lesson steps' : 'Make this smaller (the lesson keeps going)';
-  localStorage['player.coachMini'] = on ? '1' : '';
+  storeSet('player.coachMini', on ? '1' : '');
 }
 coachMini(!!localStorage['player.coachMini']);
 $('coachMin').onclick = () => coachMini(!$('coach').classList.contains('mini'));
@@ -2482,7 +2509,7 @@ const drillBest = (lv) => +(localStorage['player.drillBest:' + lv] || 0);
 /** A drill round, or a step of the learning path (pathId), as a score that waits for you. */
 function startDrill(pathId = null) {
   const level = pathId ? 0 : +$('drillLevel').value;
-  if (!pathId) localStorage['player.drillLevel'] = level;
+  if (!pathId) storeSet('player.drillLevel', level);
   const saved = drill?.saved || { view: $('view').value, hands: $('hands').value, other: $('other').value, wait: $('wait').checked, fingers: $('fingers').checked };
   const sc = pathId ? makeStep(pathId) : makeDrill(level);
   show(sc);
@@ -2502,7 +2529,7 @@ function drillEnd() {
   if (d.path) return pathEnd(d);
   const pm = d.score.perMinute, best = drillBest(d.level);
   const good = d.score.pct >= 90;
-  if (good && pm && pm > best) localStorage['player.drillBest:' + d.level] = pm; // a record only counts when you read them right
+  if (good && pm && pm > best) storeSet('player.drillBest:' + d.level, pm); // a record only counts when you read them right
   const line = `Round done: ${d.score.pct ?? 0}% right first time` + (pm ? `, ${pm} notes a minute` : '')
     + (good && pm > best ? best ? ` (new best, was ${best})` : ' (your first best)' : best ? ` (best ${best})` : '')
     + (d.score.pct < 80 ? '. Take it slower: right first time matters more than speed.' : '.')

@@ -9,7 +9,8 @@ export function importMidi(bytes, title) {
       name: t.name || t.instrument?.name || '',
       notes: t.notes.map((n) => ({ t: n.time, d: n.duration, p: n.midi, v: n.velocity })),
     }));
-  const end = Math.max(1, ...tracks.flatMap((t) => t.notes.map((n) => n.t + n.d)));
+  let end = 1;
+  for (const t of tracks) for (const n of t.notes) if (n.t + n.d > end) end = n.t + n.d;
   const score = buildScore(tracks, title || m.header.name || 'Untitled MIDI', midiGrid(m.header, end));
   // what the file's own grid is worth (beats.js gridKind): written music sits on it, a transcription doesn't
   const ppq = m.header.ppq || 480, q = ppq / 4, tol = ppq / 48;

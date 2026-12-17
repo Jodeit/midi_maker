@@ -110,6 +110,32 @@ assert.notEqual(b.abuf, before);
   assert.ok(Math.abs((zc / 2) * r - f * r) < f * r * 0.03, 'moved up: ' + (zc / 2) * r);
 }
 
+// WSOLA cancel + retry: cancelling a stretch must clear `stretching` so returning to that speed works
+{
+  const e2 = { playing: true, waiting: false, time: 1, speed: 1 };
+  b.follow(e2);
+  for (let i = 0; i < 100 && Math.abs(b.abuf.speed - 1) > 1e-3; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(b.abuf.speed, 1);
+  // start stretching for 0.75, then immediately cancel by returning to speed 1
+  e2.speed = 0.75; b.follow(e2);
+  assert.equal(b.stretching, 0.75);
+  e2.speed = 1; b.follow(e2);
+  for (let i = 0; i < 100 && b.stretching !== null; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(b.stretching, null, 'cancelled stretch cleared stretching');
+  assert.equal(b.abuf.speed, 1, 'cancelled stretch did not overwrite buffer');
+  // returning to 0.75 now must start and finish rebuilding
+  e2.speed = 0.75; b.follow(e2);
+  for (let i = 0; i < 100 && Math.abs(b.abuf.speed - 0.75) > 1e-3; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(b.abuf.speed, 0.75, 'retry after cancel succeeded');
+  assert.equal(b.stretching, null);
+  // stopping within the 30 ms scheduled start window never calls stop() before start()
+  const pre = started.at(-1);
+  ctx.currentTime = pre.when - 0.02;
+  b.stopNode();
+  assert.ok(pre.stopped >= pre.when, `stop (${pre.stopped}) >= start (${pre.when})`);
+}
+
 // pause stops it; everything muted stops it too
 e.playing = false; b.follow(e); assert.equal(b.node, null);
+b.clear();
 console.log('player-webaudio ok');

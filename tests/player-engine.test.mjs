@@ -118,6 +118,26 @@ e7.tick(0.016); assert.equal(e7.press(60), 'hit'); assert.equal(e7.streak, 1); a
 for (let i = 0; i < 200; i++) e7.tick(0.016); // t=1 note goes by unplayed
 assert.equal(e7.streak, 0); assert.equal(e7.best, 1); assert.equal(e7.playing, false);
 assert.deepEqual(end, { total: 2, hit: 1, miss: 1, wrong: 0 });
+// play along: seeking mid-song must not mark earlier notes as missed
+const scMid = buildScore([{ name: 'Right', notes: [
+  { t: 0, d: 0.4, p: 60, v: 1 }, { t: 1, d: 0.4, p: 62, v: 1 },
+  { t: 2, d: 0.4, p: 64, v: 1 }, { t: 3, d: 0.4, p: 65, v: 1 },
+] }]);
+const eMid = new Engine(scMid, { play() {} });
+eMid.wait = false; eMid.countIn = false; eMid.seek(2); eMid.playing = true;
+eMid.tick(0.016); assert.equal(eMid.press(64), 'hit');
+for (let i = 0; i < 30; i++) eMid.tick(0.016); // t ~ 2.5
+assert.equal(scMid.notes[0].miss, false, 'note before seek not missed');
+assert.equal(scMid.notes[1].miss, false, 'note before seek not missed');
+assert.deepEqual(eMid.stats, { hit: 1, miss: 0, acc: 100 });
+
+// large score: buildScore must not overflow the call stack when computing pitch range
+const bigNotes = Array.from({ length: 150000 }, (_, i) => ({ t: i * 0.01, d: 0.01, p: 21 + (i % 88), v: 0.7 }));
+const bigScore = buildScore([{ name: 'Right Hand', notes: bigNotes }], 'Big');
+assert.equal(bigScore.notes.length, 150000);
+assert.equal(bigScore.lo, 21);
+assert.equal(bigScore.hi, 108);
+
 console.log('engine/score tests passed');
 
 // chord sheets -> two-hand piano part

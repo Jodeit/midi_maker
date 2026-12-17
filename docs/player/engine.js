@@ -88,7 +88,7 @@ export class Engine {
       // the first chord of yours that is due and not yet played holds the clock, a moment after its time
       const grace = this.grace * this.speed;
       const due = notes.find((n) => this.mine(n) && !n.hit && !n.miss && n.t >= this.time - win - grace && n.t + grace <= target);
-      if (due && notes.some((n) => this.mine(n) && !n.hit && Math.abs(n.t - due.t) < this.chordTol && n.t + grace <= target)) {
+      if (due) {
         target = Math.max(this.time, due.t + grace);
         this.waiting = true;
         this.waitAt = due.t;
@@ -103,6 +103,7 @@ export class Engine {
     // without wait mode, your notes that went by unplayed count as misses
     if (!this.wait) for (const n of notes) {
       if (n.t > target - win) break;
+      if (n.t < this.runFrom - 1e-6) continue;
       if (this.mine(n) && !n.hit && !n.miss) { n.miss = true; this.streak = 0; }
     }
     // metronome (always during the count-in)

@@ -114,7 +114,9 @@ export async function stretch(x, speed, { N = 1024, tol = 256, cancelled = () =>
 
 /** A compressed track (URL) -> mono 16-bit samples at RATE, through Web Audio. */
 async function decodeMono(url) {
-  const ab = await (await fetch(url)).arrayBuffer();
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('backing track HTTP ' + r.status);
+  const ab = await r.arrayBuffer();
   const OAC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   const ctx = new OAC(1, 1, RATE);
   const b = await new Promise((ok, bad) => { const p = ctx.decodeAudioData(ab, ok, bad); if (p?.catch) p.catch(bad); });
@@ -161,6 +163,8 @@ export class Backing {
     this.abuf = null;         // { buffer, speed, shift }: what plays (the mix, stretched for `speed` and `shift`)
     this.node = null;         // the playing source: { src, g, startCtx, at (song s), rate (song s per s) }
     this.stretching = null;   // speed being stretched for
+    this.stretchTok = 0;
+    this.revokeTimers = new Map();
     this.shift = 0;           // semitones the recording moves (another key); needs Web Audio
     this.onshift = () => {};  // the copy in the new key is ready
     this.cuts = [];           // measures cut out of the song (trim.js): the buffer leaves them out, the element skips them
@@ -195,6 +199,7 @@ export class Backing {
 
   makeElement() {
     const el = new Audio();
+    el.crossOrigin = 'anonymous';
     el.preload = 'auto';
     el.preservesPitch = el.webkitPreservesPitch = el.mozPreservesPitch = true;
     el.addEventListener('error', () => {
@@ -233,12 +238,20 @@ export class Backing {
   /** tracks: { name: Blob | http(s) URL | base64 m4a } for any names in TRACKS. Replaces any earlier set. */
   async set(tracks = {}) {
     this.clear();
+    const gen = this.gen;
     for (const [name, v] of Object.entries(tracks)) {
-      if (!TRACKS[name] || !v) continue;
+      if (!Object.hasOwn(TRACKS, name) || !v) continue;
       if (v instanceof Blob) this.urls[name] = URL.createObjectURL(v);
       else if (/^(https?:|blob:)/.test(v)) this.urls[name] = v;
-      else this.urls[name] = URL.createObjectURL(await (await fetch('data:audio/mp4;base64,' + v)).blob());
+      else {
+        const r = await fetch('data:audio/mp4;base64,' + v);
+        if (gen !== this.gen) return;
+        const blob = await r.blob();
+        if (gen !== this.gen) return;
+        this.urls[name] = URL.createObjectURL(blob);
+      }
     }
+    if (gen !== this.gen) return;
     this.update(true);
     this.onchange();
     if (this.canMix || (this.rows.length && this.hasWebAudio())) return this.prepare();
@@ -252,17 +265,20 @@ export class Backing {
     this.status = 'decoding'; this.onchange();
     const parts = {};
     const todo = (this.canMix ? Object.keys(PARTS) : this.rows).filter((p) => this.urls[p]);
-    try {
-      // a few at a time: each decode runs on its own thread, so the parts are ready about twice as soon,
-      // without holding every part's full-size audio in memory at once
-      const worker = async () => {
-        while (todo.length && gen === this.gen) { const p = todo.shift(); parts[p] = await this.decode(this.urls[p]); }
-      };
-      await Promise.all(Array.from({ length: DECODE_AT_ONCE }, worker));
-      if (gen !== this.gen) return; // another song came in meanwhile
-    } catch (e) {
-      console.warn('mixer: could not decode the parts, playing the whole recording', e);
-      if (gen === this.gen) { this.status = ''; this.onchange(); }
+    // a few at a time: each decode runs on its own thread, so the parts are ready about twice as soon,
+    // without holding every part's full-size audio in memory at once
+    const worker = async () => {
+      while (todo.length && gen === this.gen) {
+        const p = todo.shift();
+        try { parts[p] = await this.decode(this.urls[p]); }
+        catch (e) { console.warn('mixer: could not decode ' + p, e); }
+      }
+    };
+    await Promise.allSettled(Array.from({ length: DECODE_AT_ONCE }, worker));
+    if (gen !== this.gen) return; // another song came in meanwhile
+    if (!Object.keys(parts).length) {
+      console.warn('mixer: could not decode the parts, playing the whole recording');
+      this.status = ''; this.onchange();
       return;
     }
     this.parts = parts;
@@ -274,6 +290,8 @@ export class Backing {
   clear() {
     this.gen = (this.gen || 0) + 1;
     clearTimeout(this.remixTimer);
+    for (const [id, url] of this.revokeTimers) { clearTimeout(id); URL.revokeObjectURL(url); }
+    this.revokeTimers.clear();
     this.pending = null;
     for (const el of [this.el, this.spare]) { el.pause(); el.removeAttribute('src'); }
     for (const u of Object.values(this.urls)) if (u.startsWith('blob:')) URL.revokeObjectURL(u);
@@ -353,7 +371,11 @@ export class Backing {
       this.mixURL = samples ? URL.createObjectURL(wav(samples)) : null;
       this.status = '';
       this.swap(this.mixURL, true);
-      if (old) setTimeout(() => URL.revokeObjectURL(old), 10000);
+      if (old) {
+        const id = setTimeout(() => { this.revokeTimers.delete(id); URL.revokeObjectURL(old); }, 10000);
+        id.unref?.();
+        this.revokeTimers.set(id, old);
+      }
     })();
     return this.mixing;
   }
@@ -525,12 +547,17 @@ export class Backing {
     const cut = cutSamples(src, this.cuts, RATE), f = new Float32Array(cut.length);
     for (let i = 0; i < cut.length; i++) f[i] = cut[i] / 32768;
     this.stretching = speed;
+    const tok = ++this.stretchTok;
     // another key: stretch by speed / r and play r times as fast (r = the frequency ratio)
     const r = 2 ** (shift / 12);
     const gone = () => stale() || this.mixSamples !== src || this.shift !== shift || this.cutsKey !== cutsKey;
-    const y = await stretch(f, speed / r, { cancelled: gone });
+    let y;
+    try {
+      y = await stretch(f, speed / r, { cancelled: gone });
+    } finally {
+      if (this.stretchTok === tok && this.stretching === speed) this.stretching = null;
+    }
     if (!y || gone()) return;
-    if (this.stretching === speed) this.stretching = null;
     const buffer = ctx.createBuffer(1, Math.max(1, y.length), RATE);
     if (buffer.copyToChannel) buffer.copyToChannel(y, 0); else buffer.getChannelData(0).set(y);
     const was = this.node ? this.nodeTime() : null;
@@ -560,6 +587,8 @@ export class Backing {
     if (!ctx || !ab) return;
     const when = ctx.currentTime + 0.03, fade = 0.02;
     this.stopNode(when, fade);
+    const off = Math.max(0, t / ab.per);
+    if (off >= ab.buffer.duration) return;
     const src = ctx.createBufferSource(), g = ctx.createGain();
     src.buffer = ab.buffer;
     // r: up or down to the key; times lastSpeed / speed until the copy stretched for this speed is ready
@@ -567,8 +596,7 @@ export class Backing {
     src.playbackRate.value = rate;
     src.connect(g); g.connect(this.gain || ctx.destination);
     g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(1, when + fade);
-    const off = Math.max(0, t / ab.per);
-    if (off >= ab.buffer.duration) return;
+    src.onended = () => { try { src.disconnect?.(); g.disconnect?.(); } catch {} };
     src.start(when, off);
     this.node = { src, g, startCtx: when, at: Math.max(0, t), rate: ab.per * rate }; // nodeTime() takes the latency off `now`
   }
@@ -577,13 +605,22 @@ export class Backing {
     const n = this.node;
     if (!n) return;
     this.node = null;
+    const cleanup = () => { try { n.src.disconnect?.(); n.g.disconnect?.(); } catch {} };
+    n.src.onended = cleanup;
     try {
       const ctx = this.ctx, at = when ?? ctx.currentTime;
-      n.g.gain.cancelScheduledValues(at);
-      n.g.gain.setValueAtTime(n.g.gain.value, at);
-      n.g.gain.linearRampToValueAtTime(0, at + fade);
-      n.src.stop(at + fade + 0.01);
-    } catch { try { n.src.stop(); } catch {} }
+      if (at < n.startCtx) {
+        // stopped before the scheduled start: keep silent and stop at startCtx so stop() never precedes start()
+        n.g.gain.cancelScheduledValues(0);
+        n.g.gain.setValueAtTime(0, at);
+        n.src.stop(n.startCtx);
+      } else {
+        n.g.gain.cancelScheduledValues(at);
+        n.g.gain.setValueAtTime(n.g.gain.value, at);
+        n.g.gain.linearRampToValueAtTime(0, at + fade);
+        n.src.stop(at + fade + 0.01);
+      }
+    } catch { try { n.src.stop(); } catch {} cleanup(); }
   }
 
   followBuffer(engine) {

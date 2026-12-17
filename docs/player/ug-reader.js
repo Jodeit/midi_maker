@@ -13,6 +13,15 @@ window.__ugReader = (() => {
     return null;
   };
   const dig = (o, path) => path.reduce((x, k) => (x && typeof x === 'object' ? x[k] : undefined), o);
+  const ugUrl = (raw) => {
+    if (typeof raw !== 'string') return '';
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:') return '';
+      if (u.hostname !== 'ultimate-guitar.com' && !u.hostname.endsWith('.ultimate-guitar.com')) return '';
+      return u.origin + u.pathname;
+    } catch (e) { return ''; }
+  };
   return {
     // bumped whenever a function is added; the app keeps its built-in reader if the site's copy is older
     version: 5,
@@ -126,9 +135,8 @@ window.__ugReader = (() => {
       const walk = (o, depth) => {
         if (!o || typeof o !== 'object' || depth > 7) return;
         if (Array.isArray(o)) { for (const x of o) walk(x, depth + 1); return; }
-        const url = o.tab_url || o.song_url;
-        if (typeof url === 'string' && /\/tab\//.test(url) && (o.song_name || o.name)) {
-          const u = url.split('?')[0];
+        const u = ugUrl(o.tab_url || o.song_url);
+        if (u && /\/tab\//.test(u) && (o.song_name || o.name)) {
           if (!seen.has(u) && !/^(Pro|Power|Video|Drums|Bass|Ukulele)$/i.test(String(o.type || ''))) {
             seen.add(u);
             out.push({ title: String(o.song_name || o.name || ''), artist: String(o.artist_name || o.band_name || ''), url: u,
@@ -143,8 +151,8 @@ window.__ugReader = (() => {
       let reason = out.length ? 'ok' : d ? 'no-results' : 'no-store';
       if (!out.length) {
         for (const a of document.querySelectorAll('a[href*="tabs.ultimate-guitar.com/tab/"]')) {
-          const u = a.href.split('?')[0];
-          const m = /\/tab\/([^/]+)\/(.+)-(chords|tabs|official)-(\d+)$/.exec(u);
+          const u = ugUrl(a.href);
+          const m = u && /\/tab\/([^/]+)\/(.+)-(chords|tabs|official)-(\d+)$/.exec(u);
           if (!m || seen.has(u)) continue;
           seen.add(u);
           const nice = (x) => x.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
@@ -160,15 +168,17 @@ window.__ugReader = (() => {
       const signedIn = !!(dig(d, ['store', 'user', 'id']) || dig(d, ['config', 'user', 'id']));
       let items = dig(d, ['store', 'page', 'data', 'list', 'list']);
       if (!Array.isArray(items)) items = dig(d, ['store', 'page', 'data', 'list']);
-      let tabs = Array.isArray(items) ? items.filter((x) => x && x.song_url).map((x) => ({
-        title: String(x.song_name || ''), artist: String(x.band_name || ''), url: String(x.song_url),
-        type: String(x.type || ''), id: Number(x.tab_id) || 0 })) : [];
+      let tabs = Array.isArray(items) ? items.map((x) => {
+        const url = x && ugUrl(x.song_url || x.tab_url);
+        return url ? { title: String(x.song_name || ''), artist: String(x.band_name || ''), url,
+          type: String(x.type || ''), id: Number(x.tab_id) || 0 } : null;
+      }).filter(Boolean) : [];
       let reason = tabs.length ? 'ok' : !d ? 'no-store' : !signedIn ? 'signed-out' : 'no-list';
       if (!tabs.length) { // another page layout: take the tab links on the page
         const seen = new Set();
         for (const a of document.querySelectorAll('a[href*="tabs.ultimate-guitar.com/tab/"]')) {
-          const url = a.href.split('?')[0];
-          if (seen.has(url) || !/\/tab\/[^/]+\/[^/]+-\d+$/.test(url)) continue;
+          const url = ugUrl(a.href);
+          if (!url || seen.has(url) || !/\/tab\/[^/]+\/[^/]+-\d+$/.test(url)) continue;
           seen.add(url);
           const m = /\/tab\/([^/]+)\/(.+)-(chords|tabs|official|ukulele|bass|guitar-pro|power|video|pro|drums)?-?(\d+)$/.exec(url) || [];
           const nice = (s) => (s || '').replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());

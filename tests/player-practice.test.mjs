@@ -19,3 +19,14 @@ test('practice log: minutes per day and song, streak', () => {
   assert.equal(s.streak, 0); assert.equal(s.song, null);
   assert.equal(mins(20), 'under a minute'); assert.equal(mins(75), '1 min'); assert.equal(mins(4000), '1 h 7 min'); assert.equal(mins(3600), '1 h');
 });
+
+test('practice log: prototype-safe song titles like constructor and toString', () => {
+  const store = {};
+  const day = new Date(2026, 11, 14, 20);
+  record(store, 'constructor', 120, day);
+  record(store, 'toString', 60, day);
+  const log = loadLog(store);
+  assert.deepEqual(summary(log, 'constructor', day).song, { secs: 120, days: 1 });
+  assert.deepEqual(summary(log, 'toString', day).song, { secs: 60, days: 1 });
+  assert.equal(summary(log, 'valueOf', day).song, null);
+});

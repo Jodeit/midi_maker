@@ -38,8 +38,8 @@ export function buildScore(tracks, title = 'Untitled', timing = null) {
   }
   notes.sort((a, b) => a.t - b.t || a.p - b.p);
   const duration = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
-  const lo = Math.min(...notes.map((n) => n.p));
-  const hi = Math.max(...notes.map((n) => n.p));
+  let lo = Infinity, hi = -Infinity;
+  for (const n of notes) { if (n.p < lo) lo = n.p; if (n.p > hi) hi = n.p; }
   const { bars, beats } = timing || gridFromTempo(120, 4, duration);
   return { title, notes, duration, lo, hi, bars, beats };
 }

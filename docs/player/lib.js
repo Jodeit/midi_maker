@@ -6,7 +6,11 @@ export function need(globalName, src) {
     const s = document.createElement('script');
     s.src = src;
     s.onload = () => ok(window[globalName]);
-    s.onerror = () => fail(new Error('Could not load a reader for this file type. Check your connection.'));
+    s.onerror = () => {
+      delete pending[src];
+      s.remove();
+      fail(new Error('Could not load a reader for this file type. Check your connection.'));
+    };
     document.head.append(s);
   }));
 }

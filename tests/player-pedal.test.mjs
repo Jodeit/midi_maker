@@ -47,3 +47,24 @@ test('with the pedal switched off, keys stop when let go', () => {
   midi.handle([0x90, 69, 100]); midi.handle([0x80, 69, 0]);
   assert.deepEqual(log.splice(0), [['down', 440], ['up', 440]], 'pedal ignored');
 });
+
+test('re-striking a sustained note after sampler loads releases the old synth voice, and missing Tone is safe', () => {
+  const synthLog = [], samplerLog = [];
+  const piano = new Piano();
+  piano.synth = { triggerAttack: (f) => synthLog.push(['down', Math.round(f)]), triggerRelease: (f) => synthLog.push(['up', Math.round(f)]), releaseAll() {} };
+  piano.sampler = { triggerAttack: (f) => samplerLog.push(['down', Math.round(f)]), triggerRelease: (f) => samplerLog.push(['up', Math.round(f)]), releaseAll() {} };
+  piano.ready = false;
+  piano.pedal(true);
+  piano.down(69, 0.7); piano.up(69); // sustained on synth
+  piano.ready = true;                // sampler becomes active
+  piano.down(69, 0.7);               // re-strike must release old synth voice
+  assert.deepEqual(synthLog, [['down', 440], ['up', 440]]);
+  assert.deepEqual(samplerLog, [['down', 440]]);
+  // offline / missing window.Tone does not crash
+  const prevTone = globalThis.window.Tone;
+  globalThis.window.Tone = undefined;
+  try {
+    const offline = new Piano();
+    offline.play(60, 0.2); offline.down(60); offline.up(60); offline.click(true); offline.stopAll(); offline.volume = -6;
+  } finally { globalThis.window.Tone = prevTone; }
+});

@@ -1,7 +1,7 @@
 // Ultimate Guitar tabs, lining chords up with a song, and the Chords / + fills / Full layers.
 // The fixture below is made up in UG's format (no real song text).
 import assert from 'node:assert/strict';
-import { readUG, readUGLibrary, parseUG, ugSheet } from '../docs/player/import-ug.js';
+import { readUG, readUGLibrary, parseUG, fitBars, ugSheet } from '../docs/player/import-ug.js';
 import { arrangeTimed } from '../docs/player/import-chords.js';
 import { alignChords, bestOffset } from '../docs/player/align.js';
 import { layerNotes, isFill } from '../docs/player/layers.js';
@@ -107,5 +107,20 @@ console.log('detect tests passed');
   // an ordinary Chords tab in a bundle
   const wiki = { tab: { song_name: 'X', artist_name: 'Y' }, tab_view: { meta: {}, wiki_tab: { content: '[ch]G[/ch] [ch]C[/ch]\nla la' } } };
   assert.equal(ugSheet(JSON.stringify({ kind: 'ug-bundle', proMeta: null, page: wiki })).chordCount, 1);
+  // malformed js-store JSON returns null/[] instead of throwing; hex entities are decoded
+  assert.equal(readUG('<div class="js-store" data-content="{not json"></div>'), null);
+  assert.deepEqual(readUGLibrary('<div class="js-store" data-content="{not json"></div>'), []);
+  const hexStore = `<div class="js-store" data-content="{&quot;store&quot;:{&quot;page&quot;:{&quot;data&quot;:{&quot;tab&quot;:{&quot;song_name&quot;:&quot;Don&#x27;t Stop&quot;},&quot;tab_view&quot;:{&quot;wiki_tab&quot;:{&quot;content&quot;:&quot;[ch]C[/ch]&quot;}}}}}}"></div>`;
+  assert.equal(readUG(hexStore).title, "Don't Stop");
+  // fitBars returns null when outlier filtering leaves fewer than 2 anchors, and caps huge bar counts
+  const outliers = [
+    { m: 0, b: 0, t: 0 },
+    { m: 1, b: 0, t: 100 },     // 0.1 s (too fast vs median)
+    { m: 2, b: 0, t: 2100 },    // 2.0 s -> median = 2.0 s, but from anchor 0: (2.1-0)/2 = 1.05 < 1.2 (dropped!)
+    { m: 3, b: 0, t: 2200 },    // from anchor 0: (2.2-0)/3 = 0.73 < 1.2 (dropped!)
+  ];
+  assert.equal(fitBars(outliers), null, 'fewer than 2 kept anchors -> null');
+  const capped = fitBars([{ m: 0, b: 0, t: 0 }, { m: 1, b: 0, t: 2000 }, { m: 2, b: 0, t: 4000 }], { endSec: 50000 });
+  assert.ok(capped && capped.bars.length <= 2001, 'huge bar count capped');
 }
 console.log('bundle tests passed');

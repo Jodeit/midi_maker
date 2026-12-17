@@ -14,13 +14,15 @@ export function spot(engine) {
 
 export function save(store, key, s) {
   const k = PREFIX + key;
-  if (!s) { delete store[k]; return; }
-  store[k] = JSON.stringify(s);
-  const all = Object.keys(store).filter((x) => x.startsWith(PREFIX));
-  if (all.length > MAX_SONGS) {
-    const age = (x) => { try { return JSON.parse(store[x]).at || 0; } catch { return 0; } };
-    all.sort((a, b) => age(a) - age(b)).slice(0, all.length - MAX_SONGS).forEach((x) => delete store[x]);
-  }
+  try {
+    if (!s) { delete store[k]; return; }
+    store[k] = JSON.stringify(s);
+    const all = Object.keys(store).filter((x) => x.startsWith(PREFIX));
+    if (all.length > MAX_SONGS) {
+      const age = (x) => { try { return JSON.parse(store[x]).at || 0; } catch { return 0; } };
+      all.sort((a, b) => age(a) - age(b)).slice(0, all.length - MAX_SONGS).forEach((x) => delete store[x]);
+    }
+  } catch {}
 }
 
 export function load(store, key, duration) {

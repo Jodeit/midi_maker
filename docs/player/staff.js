@@ -971,8 +971,5 @@ function drawRest(g, it, top, s, x, xEnd, mf) {
   g.font = mf();
   if (it.whole) { g.fillText(G.restWhole, (x + xEnd) / 2 - s * 0.9, top + s); return; }
   const glyph = it.dv >= 2 ? G.restHalf : it.dv >= 1 ? G.restQuarter : it.dv >= 0.5 ? G.rest8 : G.rest16;
-  const y = it.dv >= 2 ? top + 2 * s : top + 2 * s;
-  g.fillText(glyph, x, y);
+  g.fillText(glyph, x, top + 2 * s);
 }
-
-const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];

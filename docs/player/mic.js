@@ -10,7 +10,11 @@ const TAP = `class KeysMicTap extends AudioWorkletProcessor {
     const ch = inputs[0] && inputs[0][0];
     if (ch) for (let i = 0; i < ch.length; i++) {
       this.buf[this.n++] = ch[i];
-      if (this.n === this.buf.length) { this.port.postMessage(this.buf); this.buf = new Float32Array(512); this.n = 0; }
+      if (this.n === this.buf.length) {
+        const out = this.buf;
+        this.buf = new Float32Array(512); this.n = 0;
+        this.port.postMessage(out, [out.buffer]);
+      }
     }
     return true;
   }
@@ -24,6 +28,7 @@ export class Mic {
     this.handlers = handlers;
     this.on = false;
     this.listener = null;
+    this.gen = 0;
   }
   get supported() { return !!navigator.mediaDevices?.getUserMedia; }
   get level() { return this.listener ? this.listener.level : 0; }
@@ -31,28 +36,45 @@ export class Mic {
   async start({ cancelEcho = true } = {}) {
     if (this.on) return;
     if (!this.supported) throw new Error('this browser has no microphone access');
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const gen = ++this.gen;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: cancelEcho, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
     });
+    if (gen !== this.gen) { stream.getTracks().forEach((t) => t.stop()); return; }
     const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-    const ctx = this.ctx ||= new AC();
+    const ownedCtx = !this.ctx;
+    const ctx = this.ctx || new AC();
     if (ctx.state !== 'running') ctx.resume().catch(() => {}); // (not awaited: without a tap it waits for one)
     // opened without a tap (the setting was on when the page loaded): the first touch starts it
     if (ctx.state !== 'running') addEventListener('pointerdown', () => ctx.resume().catch(() => {}), { once: true, capture: true });
-    this.listener = new NoteListener(ctx.sampleRate, this.handlers);
-    this.src = ctx.createMediaStreamSource(this.stream);
-    // nodes only run when something downstream pulls them: a silent gain to the speakers does that
-    this.mute = ctx.createGain(); this.mute.gain.value = 0; this.mute.connect(ctx.destination);
     let node = null;
     if (ctx.audioWorklet && globalThis.AudioWorkletNode) try {
       if (!Mic.loaded?.has(ctx)) {
         const url = URL.createObjectURL(new Blob([TAP], { type: 'application/javascript' }));
-        await ctx.audioWorklet.addModule(url);
+        try { await ctx.audioWorklet.addModule(url); }
+        finally { URL.revokeObjectURL(url); }
         (Mic.loaded ||= new WeakSet()).add(ctx);
+      }
+      if (gen !== this.gen) {
+        stream.getTracks().forEach((t) => t.stop());
+        if (ownedCtx) ctx.close?.().catch?.(() => {});
+        return;
       }
       node = new AudioWorkletNode(ctx, 'keys-mic-tap', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1 });
       node.port.onmessage = (e) => this.listener?.push(e.data);
     } catch (e) { console.warn('mic worklet:', e); node = null; }
+    if (gen !== this.gen) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (node) { try { node.disconnect(); } catch {} if (node.port) node.port.onmessage = null; }
+      if (ownedCtx) ctx.close?.().catch?.(() => {});
+      return;
+    }
+    this.ctx = ctx;
+    this.stream = stream;
+    this.listener = new NoteListener(ctx.sampleRate, this.handlers);
+    this.src = ctx.createMediaStreamSource(stream);
+    // nodes only run when something downstream pulls them: a silent gain to the speakers does that
+    this.mute = ctx.createGain(); this.mute.gain.value = 0; this.mute.connect(ctx.destination);
     if (!node) { // older browsers
       node = ctx.createScriptProcessor(1024, 1, 1);
       node.onaudioprocess = (e) => this.listener?.push(e.inputBuffer.getChannelData(0).slice());
@@ -61,9 +83,10 @@ export class Mic {
     this.src.connect(node); node.connect(this.mute);
     this.on = true;
     // if the mic goes away (another app takes it, the iPad locks), say so
-    this.stream.getAudioTracks()[0]?.addEventListener('ended', () => { this.stop(); this.onEnded?.(); });
+    stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.stream === stream) { this.stop(); this.onEnded?.(); } });
   }
   stop() {
+    this.gen++;
     this.listener?.reset();
     try { this.src?.disconnect(); this.node?.disconnect(); this.mute?.disconnect(); } catch {}
     if (this.node) { this.node.onaudioprocess = null; if (this.node.port) this.node.port.onmessage = null; }
