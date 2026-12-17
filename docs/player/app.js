@@ -28,6 +28,7 @@ import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
+import { makeDemo } from './demo.js';
 
 const $ = (id) => document.getElementById(id);
 const storeSet = (k, v) => { try { localStorage[k] = v; } catch {} };
@@ -43,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-1';
+export const PLAYER_VERSION = '2026.12.17-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -826,32 +827,31 @@ async function loadFromQuery() {
       return loadBytes(decodeURIComponent(u.pathname.split('/').pop() || '') || 'song.mid', new Uint8Array(await r.arrayBuffer()));
     } catch (e) { return say(e.message, 1); }
   }
-  show(demo());
+  openDemo();
 }
 
-/** A short two-hand exercise so the page is never empty: 8 bars of 4/4 at 100 bpm. */
-function demo() {
-  const beat = 60 / 100;
-  const line = (pairs, v) => { // [pitch, beats] -> notes laid end to end
-    let t = 0;
-    return pairs.map(([p, b]) => { const n = { t: t * beat, d: b * beat * 0.92, p, v }; t += b; return n; });
-  };
-  const R = line([
-    [64, 1], [62, 1], [60, 1], [62, 1], [64, 1], [64, 1], [64, 2],
-    [62, 1], [62, 1], [62, 2], [64, 1], [67, 1], [67, 2],
-    [64, 1], [62, 1], [60, 1], [62, 1], [64, 1], [64, 1], [64, 1], [64, 1],
-    [62, 1], [62, 1], [64, 1], [62, 1], [60, 4],
-  ], 0.75);
-  const L = line([ // root then fifth, two per bar: C C G C | C C G C
-    [48, 2], [55, 2], [48, 2], [55, 2], [43, 2], [50, 2], [48, 2], [55, 2],
-    [48, 2], [55, 2], [48, 2], [55, 2], [43, 2], [50, 2], [48, 4],
-  ], 0.55);
-  const duration = 32 * beat;
-  const sc = buildScore([{ name: 'Right hand', notes: R }, { name: 'Left hand', notes: L }], 'Warm-up (demo)',
-    gridFromTempo(100, 4, duration));
-  sc.demo = true; // not a song to line chord sheets up with
-  return sc;
+/** Open the built-in 5-minute coffee-shop demo in zoomed right-hand practice mode. */
+function openDemo(startChunk = false) {
+  const sc = makeDemo();
+  // On first launch (or when explicitly starting the demo), focus tightly on the right hand for iPad touchscreen play
+  let savedZoom = null;
+  try { savedZoom = JSON.parse(localStorage['player.settings'] || '{}').keyZoom; } catch {}
+  if (startChunk || !savedZoom) {
+    $('keyZoom').value = keyZoom = 'focus';
+    keyPan = 0;
+  }
+  if (startChunk) {
+    $('hands').value = 'right';
+    $('wait').checked = true;
+    handsToRL();
+  }
+  show(sc);
+  if (startChunk && map.length) {
+    if (sel !== 0) selectPart(0);
+    if (engine && !engine.playing) togglePlay();
+  }
 }
+$('demoBtn').onclick = () => { pop('opts', false); openDemo(true); };
 
 $('file').onchange = async (e) => {
   const f = e.target.files[0];
@@ -1978,7 +1978,7 @@ if (window.__nativeMIDI) {
   if (localStorage['keys.welcomed'] && localStorage['keys.news'] !== NEWS) $('news').hidden = false;
   $('newsOk').onclick = () => { $('news').hidden = true; storeSet('keys.news', NEWS); };
   const welcomed = () => { $('welcome').hidden = true; storeSet('keys.welcomed', '1'); storeSet('keys.news', NEWS); };
-  $('welcomeOk').onclick = welcomed;
+  $('welcomeOk').onclick = () => { welcomed(); openDemo(true); };
   $('welcomeSongs').onclick = () => { welcomed(); tell('songs'); };
   // App settings live in the drawer too (they used to be a separate sheet in the app)
   const appState = (st) => {
@@ -2464,12 +2464,12 @@ function learnFrame() {
 // join it to the one before, or learn it. Your parts are kept per song in localStorage player.parts:<title> as
 // [{ t: song seconds, name }]; parts with the same name are the same music (learned once). Time and Bar lines set
 // the time signature (player.meter:<title>).
-const partsKey = () => song && !song.drill && 'player.parts:' + song.title;
+const partsKey = () => (song && !song.drill ? 'player.parts:' + song.title : engine?.score?.demo ? 'player.parts:' + engine.score.title : null);
 function loadParts() { try { const k = partsKey(); return k ? JSON.parse(localStorage[k] || 'null') : null; } catch { return null; } }
-/** Your parts in the playing score's time (cut measures taken out), or null for the automatic ones. */
+/** Your parts in the playing score's time (cut measures taken out), or the score's built-in sections. */
 function partsNow() {
   const list = loadParts();
-  if (!list?.length) return null;
+  if (!list?.length) return engine?.score?.sections || null;
   const cuts = cutsNow();
   return list.filter((p) => !cutAt(p.t, cuts)).map((p) => ({ t: toCut(p.t, cuts), name: p.name }));
 }
