@@ -131,8 +131,8 @@ export class NoteListener {
     for (let k = 1; k < K; k++) sum += mag[k];
     const mean = sum / K;
     this.floorMag = this.floorMag == null ? mean : mean < this.floorMag ? this.floorMag * 0.8 + mean * 0.2 : this.floorMag * 0.99995 + mean * 0.00005;
-    // Physical minimum floor keeps dead-quiet rooms from magnifying micro-clicks into huge log-flux spikes
-    const minMag = 0.00045 * Math.sqrt(this.short.n) / this.sensitivity;
+    // Tiny digital-silence floor so quiet iPad mics (-24 dB, AGC off) still trigger onsets cleanly
+    const minMag = 0.00004 * Math.sqrt(this.short.n) / this.sensitivity;
     const eps = Math.max(this.floorMag * 4.2, minMag) + 1e-9;
     for (let k = 1; k < K; k++) lg[k] = Math.log(mag[k] + eps);
     let flux = 0;
@@ -226,16 +226,18 @@ export class NoteListener {
   /**
    * Two-frame pitch stability check between early (~onset+43 ms) and late (~onset+82 ms) windows:
    *  - A struck piano string rings steadily at a fixed pitch (even inside a dense chord, at least one strong
-   *    harmonic is un-beaten and drifts <= ~10 cents).
-   *  - Knocks/claps/metronome clicks die before the late window.
-   *  - Human speech glides ALL harmonics together by the same cents, so even the minimum drift is large.
+   *    harmonic is un-beaten and drifts <= ~14 cents).
+   *  - In a human-rolled chord, a finger landing 25–45 ms after the onset starts is absent in `earlyS` and enters
+   *    in `lateS` (`lLvl > eLvl * 1.7`): we verify stability between `midS` and `lateS` instead of comparing
+   *    against pre-arrival noise!
+   *  - Knocks/claps/metronome clicks die before the late window; human speech glides ALL harmonics together.
    */
-  isSteadyString(earlyS, lateS, p) {
+  isSteadyString(earlyS, midS, lateS, p, snr = 0) {
     const hs = this.harm[p].slice(0, 6), bz = this.stabBinHz;
     let ePow = 0, lPow = 0;
     const pairs = [];
     for (const h of hs) {
-      const tol = Math.max(bz * 1.15, h.f * 0.022);
+      const tol = Math.max(bz * 1.15, h.f * 0.024);
       const ep = this.peakNear(earlyS, bz, h.f, tol);
       const lp = this.peakNear(lateS, bz, h.f, tol);
       ePow += ep.a * ep.a;
@@ -244,17 +246,31 @@ export class NoteListener {
       if (prod > 0) pairs.push({ f: h.f, prod, drift: Math.abs(centsDiff(ep.f, lp.f)) });
     }
     const eLvl = Math.sqrt(ePow), lLvl = Math.sqrt(lPow);
-    if (lLvl <= 0 || (eLvl > 0 && lLvl < eLvl * 0.25)) return false; // decayed too fast (knock/clap/click)
+    if (lLvl <= 0 || (eLvl > 0 && lLvl < eLvl * 0.24)) return false; // decayed too fast (knock/clap/click)
+    // Late-arriving note inside a human-rolled chord (entered after earlyS): compare midS vs lateS instead
+    if (lLvl > eLvl * 1.7 && midS) {
+      const mPairs = [];
+      for (const h of hs) {
+        const tol = Math.max(bz * 1.15, h.f * 0.024);
+        const mp = this.peakNear(midS, bz, h.f, tol);
+        const lp = this.peakNear(lateS, bz, h.f, tol);
+        const prod = Math.min(mp.a, lp.a);
+        if (prod > 0) mPairs.push({ f: h.f, prod, drift: Math.abs(centsDiff(mp.f, lp.f)) });
+      }
+      if (!mPairs.length) return snr >= 10;
+      const hiM = mPairs.filter((x) => x.f >= 320);
+      const poolM = (hiM.length ? hiM : mPairs).sort((a, b) => b.prod - a.prod);
+      const maxM = poolM[0].prod;
+      const strongM = poolM.filter((x) => x.prod >= maxM * 0.25).slice(0, 3);
+      return Math.min(...strongM.map((x) => x.drift)) <= (p >= 84 ? 10 : 16);
+    }
     if (!pairs.length) return false;
-    // Prefer harmonics >= 320 Hz where the 2048-sample mainlobe is well separated between chord tones
     const hiPairs = pairs.filter((x) => x.f >= 320);
     const pool = (hiPairs.length ? hiPairs : pairs).sort((a, b) => b.prod - a.prod);
     const maxProd = pool[0].prod;
-    // Take the steadiest strong harmonic (in chords, one harmonic may beat while others stay rock-steady;
-    // in gliding speech, ALL harmonics glide by the exact same cents!)
     const strong = pool.filter((x) => x.prod >= maxProd * 0.25).slice(0, 3);
     const minDrift = Math.min(...strong.map((x) => x.drift));
-    const maxDrift = p >= 84 ? 9 : 13;
+    const maxDrift = p >= 84 ? 10 : 15;
     if (minDrift > maxDrift) return false;
     return true;
   }
@@ -303,24 +319,27 @@ export class NoteListener {
     return { s, idx, amp };
   }
 
-  keys({ at, from, strength, onset }) {
-    // 1. Physical energy & hammer attack-decay envelope gate:
-    //    - Too quiet in the tail -> quiet room swell / noise floor
-    //    - Tail collapses (< 0.28x early) -> percussive knock / clap / short metronome click
-    //    - Tail swells (> 1.28x early) -> slow-onset human speech / vocal / HVAC swell (not a piano hammer!)
+  keys({ at, from, strength, onset, followUp = false }) {
+    // 1. Gain-invariant energy & transient-decay gate:
+    //    - Uses a tiny digital floor (0.00045) + relative room floor (1.8x) so quiet iPad mics (-24 dB, AGC off)
+    //      work as well as close mics, while still ignoring quiet room hiss.
+    //    - Rejects percussive impacts that already died out (tailRms < 0.26x earlyRms: knocks, claps, short clicks).
+    //    - Note: do NOT reject tailRms > 1.28 * earlyRms globally — human-rolled chords naturally build up over
+    //      20–80 ms! Slow-swelling vocal syllables are instead filtered below after inspecting the detected notes.
     const mid = Math.round((onset + at) / 2);
     const earlyRms = this.rmsRange(onset, mid);
     const tailRms = this.rmsRange(mid, at);
-    const minTail = Math.max(this.floor * 1.8, 0.0035) / this.sensitivity;
+    const minTail = Math.max(this.floor * 1.8, 0.00045) / this.sensitivity;
     if (tailRms < minTail) return;
-    if (earlyRms > 0 && (tailRms < earlyRms * 0.28 || tailRms > earlyRms * 1.28)) return;
+    if (!followUp && earlyRms > 0 && tailRms < earlyRms * 0.26) return;
+    const swellRatio = earlyRms > 0 ? tailRms / earlyRms : 1;
 
     const after = this.long.of(this.ring, at).slice();
     const before = this.long.of(this.ring, from).slice();
     const halfN = after.length;
     let top = 0;
     for (let k = 2; k < halfN; k++) if (after[k] > top) top = after[k];
-    const noise = Math.max(this.floor, 0.0025) * Math.sqrt(0.375 * this.long.n) * 3.2;
+    const noise = Math.max(this.floor, 0.00025) * Math.sqrt(0.375 * this.long.n) * 3.0;
     if (top < noise / this.sensitivity) return;
 
     // 2. Global spectral tonality (peak-to-median bin ratio in 80..4500 Hz): kills broadband noise & rustles
@@ -331,15 +350,17 @@ export class NoteListener {
     for (let k = loBin; k < hiBin; k += stride) sample.push(after[k]);
     sample.sort((a, b) => a - b);
     const medBin = sample[Math.floor(sample.length / 2)] || 1e-9;
-    if (top < medBin * (11 / this.sensitivity)) return;
+    if (top < medBin * (10 / this.sensitivity)) return;
 
     const pk = this.peaks(after, Math.max(top * 0.006, noise));
     if (!pk.length) return;
     const pk0 = pk.map((q) => q.a);
     const exp = this.expected() || new Set();
 
-    // Early & late sub-windows for two-frame pitch stability (rejects gliding speech & brief impacts)
-    const earlyS = this.stab.of(this.ring, Math.min(at, onset + this.stab.n)).slice();
+    // Early, mid & late sub-windows for two-frame pitch stability (handles both simultaneous & rolled chords!)
+    const earlyEnd = Math.min(at, onset + this.stab.n);
+    const earlyS = this.stab.of(this.ring, earlyEnd).slice();
+    const midS = this.stab.of(this.ring, Math.round((earlyEnd + at) / 2)).slice();
     const lateS = this.stab.of(this.ring, at).slice();
 
     const found = []; // [{ p, bs, tallest, idx, amp }]
@@ -347,7 +368,7 @@ export class NoteListener {
     for (let round = 0; round < 7; round++) {
       let best = -1, bs = 0, bidx = null, bamp = null;
       const cand = new Set(exp);
-      for (const q of pk.slice(0, 16)) if (q.a > 0) for (let h = 1; h <= 3; h++) {
+      for (const q of pk.slice(0, 18)) if (q.a > 0) for (let h = 1; h <= 3; h++) {
         const p = Math.round(69 + 12 * Math.log2(q.f / h / 440));
         if (p >= LO && p <= HI) { cand.add(p); cand.add(p - 1); cand.add(p + 1); }
       }
@@ -359,10 +380,11 @@ export class NoteListener {
       }
       if (best < 0) break;
       const isExp = exp.has(best);
-      const need = round === 0 ? 0 : first * (isExp ? 0.065 : 0.28);
+      // Generous secondary-note threshold so 3–4 note acoustic chords (both expected & free play) come through cleanly
+      const need = round === 0 ? 0 : first * (isExp ? 0.055 : 0.14);
       const tallest = Math.max(...bidx.map((i) => (i < 0 ? 0 : pk0[i])));
       if (bs < need || tallest < noise / this.sensitivity) break;
-      if (tallest < top * (isExp ? 0.045 : 0.11)) break;
+      if (tallest < top * (isExp ? 0.04 : 0.065)) break;
 
       // Subtract all peaks belonging to this key's harmonics (including slightly wider shoulder peaks so
       // inharmonic residuals don't spawn phantom octaves, twelfths, or adjacent bass smudges)
@@ -385,14 +407,21 @@ export class NoteListener {
       const { snr, sharp } = this.harmonicSNR(after, pk, bidx, best);
       // Very high keys (>= C6) have <= 4 harmonics, so require a pure bell-like spectral peak (rejects /s/ & rustle)
       const highNote = best >= 84;
-      const minSnr = (highNote ? (isExp ? 7.0 : 9.0) : (isExp ? 4.8 : 5.5)) / this.sensitivity;
-      const minSharp = highNote ? 1.65 : (isExp ? 1.28 : 1.42);
+      const veryHigh = best >= 88;
+      const minSnr = (veryHigh ? (isExp ? 7.5 : 11.5) : highNote ? (isExp ? 6.5 : 9.0) : (isExp ? 4.0 : 4.8)) / this.sensitivity;
+      const minSharp = veryHigh ? 1.80 : highNote ? 1.60 : (isExp ? 1.15 : 1.26);
       if (snr < minSnr || sharp < minSharp) continue;
-      if (!this.isSteadyString(earlyS, lateS, best)) continue;
+      if (!this.isSteadyString(earlyS, midS, lateS, best, snr)) continue;
 
       if (!found.length) first = bs;
-      found.push({ p: best, bs, tallest, idx: bidx, amp: bamp, isExp });
+      found.push({ p: best, bs, tallest, idx: bidx, amp: bamp, isExp, snr });
     }
+
+    // Reject slow-swelling vocal/speech syllables (real single strikes decay; human rolled chords have expected
+    // tones or >= 2 mid-register notes, whereas speech rarely has multiple steady piano-register notes)
+    const hasExp = found.some((x) => x.isExp);
+    if (!followUp && swellRatio > 1.32 && !hasExp && found.every((x) => x.p >= 84 || found.length === 1)) return;
+    if (!followUp && swellRatio > 1.55 && found.length === 1) return;
 
     const lowest = exp.size ? Math.min(...exp) : null;
     // Pre-filter rise & ignore, then resolve pairwise harmonic ghosts (so a bass note's 3rd harmonic like C2->G3
@@ -437,13 +466,25 @@ export class NoteListener {
       }
 
       const last = this.recent.get(p);
-      if (last != null && at - last < this.sr * 0.09) continue;
+      // In a follow-up chord-completion check, skip notes already emitted on this chord strike (within 250 ms)
+      const dedupWin = followUp ? 0.25 : 0.09;
+      if (last != null && at - last < this.sr * dedupWin) continue;
       this.recent.set(p, at);
       if (this.held.has(p)) this.onUp(p);
       this.held.set(p, { at, peak: item.afterLvl });
       accepted.push(item);
       const vel = Math.max(0.15, Math.min(1, 0.35 + 0.15 * Math.log2(Math.max(0.25, strength))));
       this.onDown(p, vel, { at, expected: isExp, ago: (this.ring.pos - (onset - this.short.n / 2)) / this.sr });
+    }
+
+    // Rolled-chord follow-up: when the song expects a chord (>= 2 notes) and we just heard part of it,
+    // check once more ~65 ms later (against the same pre-chord `from` baseline) to catch late-landing fingers
+    // or quieter inner voices that emerged after the initial hammer transient!
+    if (!followUp && exp.size >= 2 && accepted.some((x) => x.isExp)) {
+      const missing = [...exp].some((p) => !accepted.some((x) => x.p === p));
+      if (missing) {
+        this.queue.push({ at: at + Math.round(this.sr * 0.065), from, onset, strength, followUp: true });
+      }
     }
   }
 

@@ -44,7 +44,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-9';
+export const PLAYER_VERSION = '2026.12.17-10';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -2103,7 +2103,8 @@ function micUI() {
 }
 async function micStart() {
   try {
-    await mic.start({ cancelEcho: $('micEcho').checked });
+    const sens = +($('micSens')?.value || 1.2);
+    await mic.start({ cancelEcho: $('micEcho').checked, sensitivity: sens });
     if (mic.on) {
       storeSet('player.mic', '1');
       $('micState').textContent = '🎤 Listening… play a key';
@@ -2117,8 +2118,19 @@ async function micStart() {
 mic.onEnded = () => { micUI(); say('The microphone stopped (another app may be using it)', 1); };
 $('micOn').onchange = () => { if ($('micOn').checked) micStart(); else { mic.stop(); micHeld.clear(); storeSet('player.mic', ''); micUI(); } };
 $('youMicBtn').onclick = () => { $('micOn').checked = !mic.on; $('micOn').onchange(); };
-$('micEcho').checked = localStorage['player.micEcho'] !== '0';
+// Default echoCancellation OFF on iPad (Apple's VoiceProcessing AEC aggressively suppresses piano chords!)
+if (!localStorage['player.micRaw2']) { storeSet('player.micRaw2', '1'); storeSet('player.micEcho', '0'); }
+$('micEcho').checked = localStorage['player.micEcho'] === '1';
 $('micEcho').onchange = () => { storeSet('player.micEcho', $('micEcho').checked ? '1' : '0'); if (mic.on) { mic.stop(); micStart(); } };
+const micSensVal = Math.max(0.6, Math.min(2.2, +(localStorage['player.micSens'] || 1.2)));
+$('micSens').value = String(micSensVal);
+$('micSensOut').textContent = micSensVal.toFixed(1) + '×';
+$('micSens').oninput = () => {
+  const v = +$('micSens').value;
+  $('micSensOut').textContent = v.toFixed(1) + '×';
+  storeSet('player.micSens', String(v));
+  mic.setSensitivity(v);
+};
 // the input level, as a bar under the switch (runs only while the mic is on)
 let micMeterRaf = 0;
 function micMeter() {

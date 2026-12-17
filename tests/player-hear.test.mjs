@@ -155,3 +155,21 @@ test('hears an acoustic piano tuned 20 cents flat without false extras', () => {
   const heard = listen(detuned);
   assert.deepEqual(heard.map((h) => h.p), pitches);
 });
+
+test('hears quiet -22 dB mic input and human-rolled chords (0/+25/+55 ms)', () => {
+  // Quiet single notes (-22 dB relative to normal synth level, like iPad AGC-off mic)
+  const quietNotes = [55, 60, 64, 67, 72].map((p, i) => ({ t: 0.5 + i * 0.6, p, d: 0.5, g: 0.04 }));
+  const heardQuiet = listen(piano(quietNotes, 4, 0.0002));
+  assert.deepEqual(heardQuiet.map((h) => h.p), quietNotes.map((n) => n.p));
+
+  // Rolled 3-note chords (fingers landing 0 / +25 / +55 ms apart)
+  const chords = [[60, 64, 67], [53, 57, 60]];
+  const rolled = chords.flatMap((c, i) => c.map((p, k) => ({ t: 0.5 + i * 1.2 + k * 0.028, p, d: 0.85, g: 0.3 })));
+  const heardRolled = listen(piano(rolled, 3.2, 0.001), {
+    expectedAt: (t) => new Set(chords[t < 1.5 ? 0 : 1]),
+  });
+  const got0 = heardRolled.filter((h) => h.t < 1.5).map((h) => h.p).sort((a, b) => a - b);
+  const got1 = heardRolled.filter((h) => h.t >= 1.5).map((h) => h.p).sort((a, b) => a - b);
+  assert.deepEqual(got0, chords[0]);
+  assert.deepEqual(got1, chords[1]);
+});
