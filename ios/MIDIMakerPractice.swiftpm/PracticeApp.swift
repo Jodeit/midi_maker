@@ -89,6 +89,7 @@ struct ContentView: View {
                 #if DEBUG
                 Bench.startIfAsked()  // a speed test started from the Mac (Bench.swift)
                 #endif
+                DemoCatalog.seedIfNeeded()
                 CloudSync.shared.start() // songs, edits and progress on all your iPads and iPhones
                 _ = NativePiano.shared   // Free play left on last time: the piano is back on
                 // screenshots from the Mac (simulator): launch with -KEYS_SHOW_SONGS to open the Songs sheet

@@ -21,11 +21,21 @@ export function importMidi(bytes, title) {
     tempos: (m.header.tempos || []).length,
     onGrid: ticks.length ? on / ticks.length : 0,
   };
-  // midi_maker notes how much of the video's lead-in it cut (server/pipeline.py), for chord sheets timed to the video
+  // midi_maker metadata embedded in track 0: lead-in trim (server/pipeline.py), plus optional demo sections/chords/key
+  const sections = [], chords = [];
   for (const e of m.header.meta || []) {
-    const k = /midi_maker:trimmed=([\d.]+)/.exec(e.text || '');
+    const txt = e.text || '';
+    const k = /midi_maker:trimmed=([\d.]+)/.exec(txt);
     if (k) score.trimmed = +k[1];
+    const keyM = /^midi_maker:key=(.+)$/.exec(txt);
+    if (keyM) score.sheet = { ...(score.sheet || {}), key: keyM[1].trim() };
+    const secM = /^midi_maker:section=([\d.]+):(.+)$/.exec(txt);
+    if (secM) sections.push({ t: +secM[1], name: secM[2].trim() });
+    const chM = /^midi_maker:chord=([\d.]+):([\d.]+):(.+)$/.exec(txt);
+    if (chM) chords.push({ t: +chM[1], d: +chM[2], name: chM[3].trim() });
   }
+  if (sections.length) score.sections = sections;
+  if (chords.length) score.chords = chords;
   return score;
 }
 

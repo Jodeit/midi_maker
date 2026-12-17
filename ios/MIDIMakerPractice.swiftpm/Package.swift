@@ -45,7 +45,8 @@ let package = Package(
             exclude: ["BackgroundTasks.plist", "Keys.entitlements"],
             // Core ML models for the on-device stem split test (not in git: see Models/README.md).
             // Piano/: the Salamander Grand samples Free play sounds with (NativePiano.swift)
-            resources: [.copy("Models"), .copy("Piano")]
+            // Demos/: built-in starter MIDI demos seeded into the Song Library (SongLibrary.swift)
+            resources: [.copy("Models"), .copy("Piano"), .copy("Demos")]
         )
     ]
 )
