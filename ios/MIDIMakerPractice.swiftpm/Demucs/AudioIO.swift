@@ -1,9 +1,24 @@
 import AVFoundation
+import CoreMedia
 import Foundation
 
 enum AudioIO {
     /// Decodes any file AVFoundation can read (mp3, m4a, wav, aiff...) to 44.1 kHz stereo floats.
+    /// Falls back to AVAssetReader when AVAudioFile fails (e.g. fragmented DASH .m4a from YouTube, where
+    /// ExtAudioFile can hit eofErr / _GenericObjCError near the final fragment).
     static func load(_ url: URL) throws -> (left: [Float], right: [Float]) {
+        do {
+            return try loadWithAudioFile(url)
+        } catch let primaryError {
+            do {
+                return try loadWithAssetReader(url)
+            } catch {
+                throw primaryError
+            }
+        }
+    }
+
+    private static func loadWithAudioFile(_ url: URL) throws -> (left: [Float], right: [Float]) {
         let file = try AVAudioFile(forReading: url)
         let inRate = file.processingFormat.sampleRate
         guard inRate > 0 else {
@@ -49,6 +64,80 @@ enum AudioIO {
                 right.append(contentsOf: UnsafeBufferPointer(start: channels[1], count: n))
             }
             if status == .endOfStream || status == .error || (n == 0 && done) { break }
+        }
+        return (left, right)
+    }
+
+    private static func loadWithAssetReader(_ url: URL) throws -> (left: [Float], right: [Float]) {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .audio).first else {
+            throw NSError(domain: "AudioIO", code: 3, userInfo: [NSLocalizedDescriptionKey: "No audio track found"])
+        }
+        let reader = try AVAssetReader(asset: asset)
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: DemucsSeparator.sampleRate,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else {
+            throw NSError(domain: "AudioIO", code: 4, userInfo: [NSLocalizedDescriptionKey: "Can't decode this audio format"])
+        }
+        reader.add(output)
+        guard reader.startReading() else {
+            throw reader.error ?? NSError(domain: "AudioIO", code: 5, userInfo: [NSLocalizedDescriptionKey: "Couldn't read audio"])
+        }
+        var left: [Float] = [], right: [Float] = []
+        let secs = CMTimeGetSeconds(asset.duration)
+        if secs.isFinite && secs > 0 && secs < 14_400 {
+            let est = Int(secs * DemucsSeparator.sampleRate) + 1
+            left.reserveCapacity(est)
+            right.reserveCapacity(est)
+        }
+        var scratch: [Float] = []
+        while let sample = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+            let totalBytes = CMBlockBufferGetDataLength(block)
+            let floatCount = totalBytes / MemoryLayout<Float>.size
+            let frames = floatCount / 2
+            guard frames > 0 else { continue }
+            var lengthAtOffset = 0
+            var ptr: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
+                                                     totalLengthOut: nil, dataPointerOut: &ptr)
+            if status == kCMBlockBufferNoErr, lengthAtOffset >= totalBytes, let base = ptr {
+                base.withMemoryRebound(to: Float.self, capacity: floatCount) { p in
+                    left.reserveCapacity(left.count + frames)
+                    right.reserveCapacity(right.count + frames)
+                    for i in 0..<frames {
+                        left.append(p[2 * i])
+                        right.append(p[2 * i + 1])
+                    }
+                }
+            } else {
+                if scratch.count < floatCount { scratch = [Float](repeating: 0, count: floatCount) }
+                let copyStatus = scratch.withUnsafeMutableBytes { dst in
+                    CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: totalBytes, destination: dst.baseAddress!)
+                }
+                guard copyStatus == kCMBlockBufferNoErr else { continue }
+                left.reserveCapacity(left.count + frames)
+                right.reserveCapacity(right.count + frames)
+                for i in 0..<frames {
+                    left.append(scratch[2 * i])
+                    right.append(scratch[2 * i + 1])
+                }
+            }
+        }
+        if reader.status == .failed {
+            throw reader.error ?? NSError(domain: "AudioIO", code: 6, userInfo: [NSLocalizedDescriptionKey: "Failed while reading audio"])
+        }
+        guard !left.isEmpty else {
+            throw NSError(domain: "AudioIO", code: 7, userInfo: [NSLocalizedDescriptionKey: "The audio file was empty"])
         }
         return (left, right)
     }
