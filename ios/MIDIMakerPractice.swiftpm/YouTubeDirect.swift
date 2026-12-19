@@ -35,12 +35,12 @@ enum YouTubeDirect {
 
     /// Built in, for when the online list can't be read. Values from yt-dlp 2026.12.06.
     static let builtIn = Config(clients: [
-        Client(name: "visionos", clientName: "VISIONOS", clientVersion: "1.02", clientNameID: 101,
-               userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-               deviceMake: "Apple", deviceModel: "RealityDevice17,1", osName: "visionOS", osVersion: "26.5.23O471"),
         Client(name: "ios_producer", clientName: "IOS_PRODUCER", clientVersion: "0.147.945", clientNameID: 92,
                userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
                deviceMake: "Apple", deviceModel: "iPhone16,2", osName: "iPhone", osVersion: "18.3.2.22D82"),
+        Client(name: "visionos", clientName: "VISIONOS", clientVersion: "1.02", clientNameID: 101,
+               userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+               deviceMake: "Apple", deviceModel: "RealityDevice17,1", osName: "visionOS", osVersion: "26.5.23O471"),
     ], itags: [140, 139], chunkSize: 10_485_760, visitorData: true)
 
     static var configURL: URL {
@@ -63,6 +63,7 @@ enum YouTubeDirect {
 
     struct Failure: LocalizedError {
         var message: String
+        var noRetry = false
         var errorDescription: String? { message }
     }
 
@@ -92,11 +93,13 @@ enum YouTubeDirect {
 
     /// Asks YouTube's player API for the video, as each client in turn, until one gives a plain audio link.
     static func audio(for id: String, config c: Config) async throws -> Audio {
-        let visitor = (c.visitorData ?? true) ? await visitorData(id) : nil
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let visitor = (c.visitorData ?? true) ? await visitorData(id, session: session) : nil
         var problems: [String] = []
         for client in c.clients {
             do {
-                if let a = try await player(id, client: client, visitor: visitor, itags: c.itags ?? [140, 139]) { return a }
+                if let a = try await player(id, client: client, visitor: visitor, itags: c.itags ?? [140, 139], session: session) { return a }
                 problems.append("\(client.name): no plain audio link")
             } catch {
                 problems.append("\(client.name): \(error.localizedDescription)")
@@ -105,18 +108,18 @@ enum YouTubeDirect {
         throw Failure(message: "YouTube didn't give the audio (" + problems.joined(separator: "; ") + ").")
     }
 
-    private static func visitorData(_ id: String) async -> String? {
+    private static func visitorData(_ id: String, session: URLSession) async -> String? {
         var req = URLRequest(url: URL(string: "https://www.youtube.com/watch?v=\(id)&bpctr=9999999999&has_verified=1")!, timeoutInterval: 15)
         req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
                      forHTTPHeaderField: "User-Agent")
         req.setValue("en-US,en;q=0.9", forHTTPHeaderField: "Accept-Language")
-        guard let (data, _) = try? await URLSession.shared.data(for: req), let page = String(data: data, encoding: .utf8),
+        guard let (data, _) = try? await session.data(for: req), let page = String(data: data, encoding: .utf8),
               let r = page.range(of: #""VISITOR_DATA":"[^"]+""#, options: .regularExpression) else { return nil }
         let s = page[r].dropFirst(#""VISITOR_DATA":""#.count).dropLast()
         return String(s)
     }
 
-    private static func player(_ id: String, client: Client, visitor: String?, itags: [Int]) async throws -> Audio? {
+    private static func player(_ id: String, client: Client, visitor: String?, itags: [Int], session: URLSession) async throws -> Audio? {
         var ctx: [String: Any] = ["clientName": client.clientName, "clientVersion": client.clientVersion,
                                   "userAgent": client.userAgent, "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0]
         if let v = client.deviceMake { ctx["deviceMake"] = v }
@@ -140,7 +143,7 @@ enum YouTubeDirect {
         req.setValue(client.clientVersion, forHTTPHeaderField: "X-YouTube-Client-Version")
         req.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
         if let visitor { req.setValue(visitor, forHTTPHeaderField: "X-Goog-Visitor-Id") }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200, let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure(message: "player API said \(code)")
@@ -161,19 +164,14 @@ enum YouTubeDirect {
         return nil
     }
 
-    /// Downloads the audio of `link` into `dir` as "<Song - Artist>.m4a". `progress` gets 0...1.
-    static func download(link: String, to dir: URL, progress: @escaping (Double) -> Void) async throws -> URL {
-        guard let id = videoID(link) else { throw Failure(message: "That doesn't look like a YouTube link.") }
-        let c = await config()
-        let a = try await audio(for: id, config: c)
-        let raw = dir.appendingPathComponent("download.m4a")
+    private static func fetchStream(_ a: Audio, to raw: URL, chunk: Int, session: URLSession,
+                                    progress: @escaping (Double) -> Void) async throws {
         let fm = FileManager.default
         try? fm.removeItem(at: raw)
         fm.createFile(atPath: raw.path, contents: nil)
         let out = try FileHandle(forWritingTo: raw)
         defer { try? out.close() }
         // in pieces: YouTube slows down one long request to playback speed
-        let chunk = c.chunkSize ?? 10_485_760
         var got = 0
         while true {
             try Task.checkCancellation()
@@ -185,15 +183,19 @@ enum YouTubeDirect {
             var tries = 0
             while true {
                 do {
-                    let (d, resp) = try await URLSession.shared.data(for: req)
+                    let (d, resp) = try await session.data(for: req)
                     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                     if code == 416 { break }  // past the end (no length known)
+                    if got == 0 && (code == 401 || code == 403 || code == 410) {
+                        throw Failure(message: "YouTube refused the download (\(code)).", noRetry: true)
+                    }
                     guard code == 200 || code == 206 else { throw Failure(message: "YouTube refused the download (\(code)).") }
                     data = d
                     break
                 } catch {
                     tries += 1
-                    if tries >= 3 || error is CancellationError { throw error }
+                    // a 401/403/410 on the first chunk is client-level (e.g. GVS experiment); try the next client right away
+                    if tries >= 3 || (error as? Failure)?.noRetry == true || error is CancellationError { throw error }
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                 }
             }
@@ -207,6 +209,45 @@ enum YouTubeDirect {
         }
         try out.close()
         guard got > 10_000 else { throw Failure(message: "The download came back empty. Try again in a minute.") }
+    }
+
+    /// Downloads the audio of `link` into `dir` as "<Song - Artist>.m4a". `progress` gets 0...1.
+    static func download(link: String, to dir: URL, progress: @escaping (Double) -> Void) async throws -> URL {
+        guard let id = videoID(link) else { throw Failure(message: "That doesn't look like a YouTube link.") }
+        let c = await config()
+        let raw = dir.appendingPathComponent("download.m4a")
+        let fm = FileManager.default
+        let chunk = c.chunkSize ?? 10_485_760
+        let itags = c.itags ?? [140, 139]
+        var problems: [String] = []
+        var downloaded: Audio?
+        // Try each client end-to-end with a fresh ephemeral session: a client can return a URL from the player API
+        // whose download gets 403 (e.g. YouTube's GVS rollout experiments), and URLSession.shared would otherwise
+        // persist YouTube's visitor/rollout cookies and stay stuck in a 403 bucket across future downloads.
+        for client in c.clients {
+            try Task.checkCancellation()
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.finishTasksAndInvalidate() }
+            let visitor = (c.visitorData ?? true) ? await visitorData(id, session: session) : nil
+            do {
+                guard let a = try await player(id, client: client, visitor: visitor, itags: itags, session: session) else {
+                    problems.append("\(client.name): no plain audio link")
+                    continue
+                }
+                try await fetchStream(a, to: raw, chunk: chunk, session: session, progress: progress)
+                downloaded = a
+                break
+            } catch is CancellationError {
+                try? fm.removeItem(at: raw)
+                throw CancellationError()
+            } catch {
+                try? fm.removeItem(at: raw)
+                problems.append("\(client.name): \(error.localizedDescription)")
+            }
+        }
+        guard let a = downloaded else {
+            throw Failure(message: "YouTube didn't give the audio (" + problems.joined(separator: "; ") + ").")
+        }
         let name = songName(title: a.title, author: a.author)
         let dst = dir.appendingPathComponent(name + ".m4a")
         try? fm.removeItem(at: dst)

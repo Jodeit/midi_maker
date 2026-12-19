@@ -6,6 +6,7 @@ drums with Transkun V2 Aug instead, as songs were made before; AMT-APC failing f
 """
 import json, os, subprocess, sys, shutil, time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import numpy as np
 import pretty_midi
@@ -75,9 +76,30 @@ def make_midi(url: str, workdir: Path, log=print, progress=lambda s: None, arran
     if cookies:
         cf = workdir / "cookies.txt"
         cf.write_text(cookies)
-        cmd += ["--cookies", str(cf)]
+    # Without a JS runtime, yt-dlp's default visionos client can hit YouTube's GVS 403 experiment; ios_producer
+    # avoids it (and doesn't take cookies). Try ios_producer first when unauthenticated, falling back to default.
+    host = (urlparse(url).hostname or "").lower()
+    is_yt = any(host == h or host.endswith("." + h) for h in ("youtube.com", "youtu.be"))
+    if is_yt and not cookies:
+        attempts = [cmd + ["--extractor-args", "youtube:player_client=ios_producer"], cmd]
+    elif is_yt and cookies:
+        attempts = [cmd + ["--cookies", str(cf)], cmd + ["--extractor-args", "youtube:player_client=ios_producer"]]
+    else:
+        attempts = [cmd + (["--cookies", str(cf)] if cf else [])]
     try:
-        run(cmd + ["--", url], log, cancelled=cancelled)
+        for idx, attempt in enumerate(attempts):
+            try:
+                run(attempt + ["--", url], log, cancelled=cancelled)
+                break
+            except Cancelled:
+                raise
+            except Exception as e:
+                if idx + 1 >= len(attempts):
+                    raise
+                log(f"yt-dlp attempt failed ({e}), retrying with fallback client")
+                for p in workdir.glob("audio.*"):
+                    p.unlink(missing_ok=True)
+                (workdir / "meta.json").unlink(missing_ok=True)
     finally:
         if cf:
             cf.unlink(missing_ok=True)

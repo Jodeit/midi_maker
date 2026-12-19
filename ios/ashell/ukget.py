@@ -97,8 +97,24 @@ def main():
         "no_warnings": True,
         "overwrites": True,
     }
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(link, download=True)
+    # Without a JS runtime on iPad, yt-dlp's default visionos client can hit YouTube's GVS 403 rollout;
+    # try ios_producer first and fall back to yt-dlp's defaults if needed.
+    info = None
+    last_err = None
+    for extra in ({"extractor_args": {"youtube": {"player_client": ["ios_producer"]}}}, {}):
+        try:
+            with yt_dlp.YoutubeDL({**opts, **extra}) as ydl:
+                info = ydl.extract_info(link, download=True)
+            break
+        except Exception as e:
+            last_err = e
+            for f in glob.glob(os.path.join(HERE, "song.*")):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+    if info is None and last_err is not None:
+        raise last_err
     if not isinstance(info, dict):
         sys.exit("Couldn't read video info from YouTube. Try again, or update yt-dlp.")
     files = [f for f in glob.glob(os.path.join(HERE, "song.*")) if not f.endswith((".part", ".ytdl"))]

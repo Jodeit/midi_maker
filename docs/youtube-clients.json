@@ -2,17 +2,6 @@
   "_about": "Clients Undercover Keys pretends to be when it gets YouTube audio on the iPad (ios/MIDIMakerPractice.swiftpm/YouTubeDirect.swift). When YouTube songs stop working, update these from yt-dlp's yt_dlp/extractor/youtube/_base.py INNERTUBE_CLIENTS (and _video.py _DEFAULT_JSLESS_CLIENTS for which ones work without JavaScript). Read by the app every time, no new build needed.",
   "clients": [
     {
-      "name": "visionos",
-      "clientName": "VISIONOS",
-      "clientVersion": "1.02",
-      "clientNameID": 101,
-      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
-      "deviceMake": "Apple",
-      "deviceModel": "RealityDevice17,1",
-      "osName": "visionOS",
-      "osVersion": "26.5.23O471"
-    },
-    {
       "name": "ios_producer",
       "clientName": "IOS_PRODUCER",
       "clientVersion": "0.147.945",
@@ -22,6 +11,17 @@
       "deviceModel": "iPhone16,2",
       "osName": "iPhone",
       "osVersion": "18.3.2.22D82"
+    },
+    {
+      "name": "visionos",
+      "clientName": "VISIONOS",
+      "clientVersion": "1.02",
+      "clientNameID": 101,
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "deviceMake": "Apple",
+      "deviceModel": "RealityDevice17,1",
+      "osName": "visionOS",
+      "osVersion": "26.5.23O471"
     }
   ],
   "itags": [
