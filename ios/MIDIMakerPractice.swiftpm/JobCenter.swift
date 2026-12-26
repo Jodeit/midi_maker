@@ -454,21 +454,20 @@ final class JobCenter: ObservableObject {
 
     // MARK: continued processing (iPadOS 26+)
 
-    /// Registered once at launch (the app delegate), for every job's identifier.
-    static func registerContinuedProcessing() {
-        if #available(iOS 26.0, *) {
-            _ = BGTaskScheduler.shared.register(forTaskWithIdentifier: continuedPrefix + ".*", using: nil) { task in
-                guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
-                Task { @MainActor in JobCenter.shared.gotContinued(task) }
-            }
-        }
-    }
-
+    /// Asks iOS to keep this song going if the app leaves the screen. Each request gets its own identifier, and its
+    /// handler is registered right here, for exactly that identifier: one handler for the wildcard ("make.*", as in
+    /// Info.plist) isn't matched to the requests, and submitting one without a handler is an Objective-C exception
+    /// that `try?` can't catch, so the app closed as soon as a song was started (iPhone on iOS 27.3, Dec 25).
     private func startContinuedProcessing(title: String) {
         guard isForeground else { return }
         if #available(iOS 26.0, *) {
-            let r = BGContinuedProcessingTaskRequest(identifier: Self.continuedPrefix + "." + UUID().uuidString.prefix(8),
-                                                     title: "Making \(title)", subtitle: "Starting")
+            let identifier = Self.continuedPrefix + "." + UUID().uuidString  // never reused: registering one twice also crashes
+            let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
+                guard let task = task as? BGContinuedProcessingTask else { task.setTaskCompleted(success: false); return }
+                Task { @MainActor in JobCenter.shared.gotContinued(task) }
+            }
+            guard registered else { return }  // no handler, so don't submit: the 30 s window it is
+            let r = BGContinuedProcessingTaskRequest(identifier: identifier, title: "Making \(title)", subtitle: "Starting")
             r.strategy = .fail
             continuedTitle = "Making \(title)"
             try? BGTaskScheduler.shared.submit(r)  // not allowed (older build, no permission): the 30 s window it is
@@ -638,7 +637,6 @@ final class MacTransfer: NSObject, URLSessionDownloadDelegate, @unchecked Sendab
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
-        JobCenter.registerContinuedProcessing()
         Task { @MainActor in
             JobCenter.shared.resume()
         }
