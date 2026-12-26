@@ -295,10 +295,11 @@ enum ModelStore {
             let tmp = try MLModel.compileModel(at: pkg)
             try? fm.removeItem(at: compiled)
             try fm.moveItem(at: tmp, to: compiled)
+            // older builds of this model go; compare names, as the listing's folder URLs end in "/" and never equal `compiled`
             let prefix = "\(name)-"
             for item in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
                 let fileName = item.lastPathComponent
-                if fileName.hasPrefix(prefix) && fileName.hasSuffix(".mlmodelc") && item != compiled {
+                if fileName.hasPrefix(prefix) && fileName.hasSuffix(".mlmodelc") && fileName != compiled.lastPathComponent {
                     try? fm.removeItem(at: item)
                 }
             }
