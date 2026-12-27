@@ -33,7 +33,13 @@ enum Pipeline {
             // of ~2.1 GB; notes: Nocturne 1409 of 1409 the same plus one, Scandal 99% within 50 ms (speed test,
             // Dec 14). Transkun falls back to fp32 on the CPU (fp32 on the GPU trips an MPSGraph assertion) if fp16
             // fails or finds nothing.
-            Options(demucs: .full, transkun: [("Transkun_fp16", .cpuAndGPU), ("Transkun_fp32", .cpuOnly)])
+            // iOS 26 and later go straight to the CPU: on Tom's iPhone 16 Pro (iOS 27.3) Metal aborts the whole app
+            // while it prepares Transkun_fp16 for the GPU (MPSGraph applyOptimizationPasses, Dec 27), and an abort
+            // can't be caught, so the fallback never got its turn. Demucs is fine on that GPU.
+            if #available(iOS 26.0, *) {
+                return Options(demucs: .full, transkun: [("Transkun_fp32", .cpuOnly)])
+            }
+            return Options(demucs: .full, transkun: [("Transkun_fp16", .cpuAndGPU), ("Transkun_fp32", .cpuOnly)])
         }
     }
 
@@ -170,11 +176,21 @@ enum Pipeline {
         let t = CFAbsoluteTimeGetCurrent()
         for (i, engine) in opt.transkun.enumerated() {
             let last = i == opt.transkun.count - 1
+            // a build that closed the app here last time is skipped; the last one always gets its turn
+            let guarded = engine.units != .cpuOnly && !last
+            let trial = "\(engine.model) \(unitsName(engine.units))"
+            if guarded && ModelTrial.crashed(trial) { continue }
+            if guarded { ModelTrial.begin(trial) }
+            defer { if guarded { ModelTrial.end(trial) } }  // it came back, with notes or an ordinary error
             do {
                 let model = try ModelStore.loadSync(engine.model, units: engine.units)
                 let (notes, timing) = try Transkun(model: model, auxURL: aux).transcribe(
                     count: mix.count, left: mix.left, right: mix.right,
-                    waitFor: { try mix.wait(for: $0) }, progress: { steps.transkun($0) })
+                    waitFor: { try mix.wait(for: $0) }, progress: { p in
+                        // the first stretch is through: the chip takes this model, and being closed later isn't its fault
+                        if guarded { ModelTrial.end(trial) }
+                        steps.transkun(p)
+                    })
                 if !notes.isEmpty {
                     return Transcribed(notes: notes, timing: timing, model: engine.model, units: engine.units,
                                        seconds: CFAbsoluteTimeGetCurrent() - t)
@@ -270,6 +286,24 @@ enum Pipeline {
         stream.publish(upTo: n)
         return stream
     }
+}
+
+/// Remembers which model was being tried on the GPU or Neural Engine when the app closed. Those chips' compilers can
+/// abort the app, which no `catch` sees; the note left on disk lets the next start use the fallback instead of
+/// closing again. The note counts for one app build on one iOS version, so an update gets a fresh try.
+enum ModelTrial {
+    private static func note(_ trial: String) -> URL {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("trying \(trial) \(appBuild) \(v.majorVersion).\(v.minorVersion).\(v.patchVersion)")
+    }
+    static func crashed(_ trial: String) -> Bool { FileManager.default.fileExists(atPath: note(trial).path) }
+    static func begin(_ trial: String) {
+        let url = note(trial)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data().write(to: url)
+    }
+    static func end(_ trial: String) { try? FileManager.default.removeItem(at: note(trial)) }
 }
 
 /// Compiles bundled .mlpackage models once and caches them in Application Support.
