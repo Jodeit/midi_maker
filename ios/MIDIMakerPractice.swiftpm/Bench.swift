@@ -18,7 +18,7 @@ enum Bench {
     /// A variant is "standard" (what songs use), or changes to standard joined with "+":
     /// together (Transkun alongside Demucs), apart (Transkun after Demucs), fp32 (the old full quality), lowprec (Demucs fp32 with fp16 sums on
     /// the GPU), gpu16 (Demucs fp16 on the GPU), tkgpu16 (Transkun fp16 on the GPU), tkcpu32 (Transkun fp32 on the CPU),
-    /// tkane16 (Transkun fp16 on the Neural Engine). E.g. gpu16+tkgpu16.
+    /// guitar or piano (that note-writer whatever the song), tkane16 (Transkun fp16 on the Neural Engine). E.g. gpu16+tkgpu16.
     static func options(_ name: String) -> (Pipeline.Options, fast: Bool)? {
         var o = Pipeline.Options.standard(fast: false)
         o.saveToSongs = false
@@ -26,6 +26,8 @@ enum Bench {
             switch part {
             case "standard": break
             case "together": o.together = true
+            case "guitar": o.style = .guitar
+            case "piano": o.style = .piano
             case "apart": o.together = false
             case "lowprec": o.demucs.lowPrecisionGPU = true
             case "gpu16": o.demucs = .init(model: "HTDemucs6s_fp16", units: .cpuAndGPU)
