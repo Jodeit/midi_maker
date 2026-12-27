@@ -1,8 +1,10 @@
+import Accelerate
 import CoreML
 import Foundation
 import UIKit
 
-/// Song file -> Demucs (each part, and the mix of bass + other + guitar + piano) -> Transkun -> hand split ->
+/// Song file -> Demucs (each part, and the mix of bass + other + guitar + piano) -> Transkun, or the guitar model when
+/// the guitar carries the song (NoteStyle) -> hand split ->
 /// two-hand MIDI, all on the device.
 ///
 /// Options.together runs Demucs (GPU) and Transkun (CPU) at the same time, Transkun following Demucs through the
@@ -24,6 +26,8 @@ enum Pipeline {
         var together = false
         /// false: leave the made song in the work folder (the speed test).
         var saveToSongs = true
+        /// Who writes the notes down: Transkun (piano), or the guitar model when the guitar carries the song.
+        var style = NoteStyle.auto
 
         /// `fast` (the old "Faster, rougher" switch, now gone from the app) gets the same: with fp16 on the GPU
         /// for both models full quality became the fastest. Demucs on the Neural Engine took 2.5x as long.
@@ -68,7 +72,7 @@ enum Pipeline {
                 lines.append("Demucs: done before the app was closed (carried on from there)")
                 let steps = Steps(together: false, update: update)
                 steps.demucs(1)
-                found = try transcribeAll(stream, opt, steps)
+                found = try writeNotes(stream, opt, parts: staged, progress: steps.transkun)
             } else {
                 guard let file = try fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)
                     .first(where: { $0.lastPathComponent.hasPrefix("input.") }) else {
@@ -87,7 +91,7 @@ enum Pipeline {
                 let split: SplitParts.Result
                 var demucsSec = 0.0
                 if opt.together {
-                    async let notes = transcribeAll(stream, opt, steps)
+                    async let notes = transcribeAll(stream, opt, progress: steps.transkun)
                     do {
                         split = try await SplitParts.run(left: consume l, right: consume r, into: staged, engine: opt.demucs,
                                                          mix: stream) { steps.demucs($0) }
@@ -103,7 +107,7 @@ enum Pipeline {
                                                      mix: stream) { steps.demucs($0) }
                     demucsSec = CFAbsoluteTimeGetCurrent() - t
                     try writeMix(mixURL, stream)
-                    found = try transcribeAll(stream, opt, steps)
+                    found = try writeNotes(stream, opt, parts: staged, progress: steps.transkun)
                 }
                 let tm = split.timing
                 lines.append("Demucs \(f(demucsSec)) s (network \(f(tm.modelSeconds)), STFT \(f(tm.dspSeconds)), \(tm.chunks) chunks, "
@@ -111,10 +115,7 @@ enum Pipeline {
                              + (opt.demucs.lowPrecisionGPU ? ", low-precision GPU" : "") + "]")
             }
             let songSec = Double(stream.count) / 44_100
-            let tk = found.timing
-            lines.append("Transkun \(f(found.seconds)) s (front end \(f(tk.frontEnd)), network \(f(tk.model)), decode \(f(tk.decode)), "
-                         + "\(tk.segments) segments) [\(found.model), \(unitsName(found.units))]"
-                         + (opt.together ? ", alongside Demucs" : ""))
+            lines.append(found.line + (opt.together ? ", alongside Demucs" : ""))
             try Task.checkCancellation()
 
             // 3. Hands + MIDI
@@ -162,14 +163,111 @@ enum Pipeline {
 
     struct Transcribed {
         var notes: [TranscribedNote]
-        var timing: Transkun.Timing
+        var timing: Transkun.Timing?          // Transkun only
         var model: String
         var units: MLComputeUnits
         var seconds: Double
+
+        /// For the timing report.
+        var line: String {
+            let f = { (x: Double) in String(format: "%.1f", x) }
+            let where_ = "[\(model), \(Pipeline.unitsName(units))]"
+            guard let timing else { return "Guitar notes \(f(seconds)) s \(where_)" }
+            return "Transkun \(f(seconds)) s (front end \(f(timing.frontEnd)), network \(f(timing.model)), decode \(f(timing.decode)), "
+                + "\(timing.segments) segments) \(where_)"
+        }
+    }
+
+    /// Writes a saved song's notes down again from its separated parts, and replaces its MIDI file. The recording,
+    /// the parts and the tab stay as they are. Needs the parts (SplitParts makes them for shorter songs).
+    static func rewrite(_ song: Song, style: NoteStyle, workDir dir: URL,
+                        update: @escaping (String, Double) -> Void) async -> Result<Output, Error> {
+        do {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let stage = "Writing the notes again"
+            update(stage, 0)
+            guard canRewrite(song) else {
+                throw NSError(domain: "Pipeline", code: 5, userInfo: [NSLocalizedDescriptionKey: "This song's separate parts are gone, so its notes can't be written again."])
+            }
+            let mix = try mixOfParts(song)
+            var opt = Options.standard()
+            opt.style = style
+            let found = try writeNotes(mix, opt, parts: song) { update(stage, $0) }
+            try Task.checkCancellation()
+            let (rh, lh) = Hands.split(found.notes.filter { $0.pitch > 0 })
+            let new = dir.appendingPathComponent("out.mid")
+            try MIDIFile.write(right: rh, left: lh).write(to: new)
+            _ = try FileManager.default.replaceItemAt(song.midiURL, withItemAt: new)
+            // a new file for Songs' order and for iCloud
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: song.midiURL.path)
+            let report = ["Notes written again: \(rh.count) right + \(lh.count) left hand notes",
+                          String(format: "Total %.1f s", CFAbsoluteTimeGetCurrent() - t0), found.line].joined(separator: "\n")
+            return .success(Output(song: song, report: report, notes: found.notes))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private static let mixParts = ["bass", "other", "guitar", "piano"]
+    static func canRewrite(_ song: Song) -> Bool {
+        mixParts.allSatisfy { FileManager.default.fileExists(atPath: song.backingURL($0).path) }
+    }
+
+    /// The mix the note-writers hear, put back together from the saved parts.
+    private static func mixOfParts(_ song: Song) throws -> MixStream {
+        var mix: MixStream?
+        for part in mixParts {
+            try Task.checkCancellation()
+            let (l, r) = try AudioIO.load(song.backingURL(part))
+            let m = mix ?? MixStream(count: l.count)
+            mix = m
+            let n = vDSP_Length(min(m.count, l.count, r.count))
+            vDSP_vadd(m.left, 1, l, 1, m.left, 1, n)
+            vDSP_vadd(m.right, 1, r, 1, m.right, 1, n)
+        }
+        guard let mix, mix.count > 0 else {
+            throw NSError(domain: "Pipeline", code: 4, userInfo: [NSLocalizedDescriptionKey: "No notes were found in this song."])
+        }
+        mix.publish(upTo: mix.count)
+        return mix
+    }
+
+    /// Mean square level of each separated part (songs too long for separate parts have none).
+    private static func partLevels(_ song: Song) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for part in mixParts {
+            guard FileManager.default.fileExists(atPath: song.backingURL(part).path),
+                  let (l, r) = try? AudioIO.load(song.backingURL(part)), !l.isEmpty else { continue }
+            out[part] = Double(vDSP.meanSquare(l) + vDSP.meanSquare(r)) / 2
+        }
+        return out
+    }
+
+    /// The guitar model when the guitar carries the song (or was asked for), Transkun otherwise. If the guitar model
+    /// can't run or finds nothing, Transkun gets the song after all.
+    private static func writeNotes(_ mix: MixStream, _ opt: Options, parts: Song,
+                                   progress: @escaping (Double) -> Void) throws -> Transcribed {
+        let guitar = opt.style == .guitar || (opt.style == .auto && NoteStyle.guitarLeads(partLevels(parts)))
+        if guitar, let aux = Bundle.main.url(forResource: "Guitar_aux", withExtension: "f32", subdirectory: "Models") {
+            let t = CFAbsoluteTimeGetCurrent()
+            do {
+                // on the CPU: it is quick there, works with the app off the screen, and no chip compiler can close the app
+                let model = try ModelStore.loadSync("Guitar_fp32", units: .cpuOnly)
+                let notes = try GuitarTranscriber(model: model, auxURL: aux)
+                    .transcribe(count: mix.count, left: mix.left, right: mix.right, progress: progress)
+                if !notes.isEmpty {
+                    return Transcribed(notes: notes, timing: nil, model: "Guitar_fp32", units: .cpuOnly,
+                                       seconds: CFAbsoluteTimeGetCurrent() - t)
+                }
+            } catch {
+                if error is CancellationError { throw error }
+            }
+        }
+        return try transcribeAll(mix, opt, progress: progress)
     }
 
     /// Runs Transkun over the mix as it arrives, trying each build in `opt.transkun` until one finds notes.
-    private static func transcribeAll(_ mix: MixStream, _ opt: Options, _ steps: Steps) throws -> Transcribed {
+    private static func transcribeAll(_ mix: MixStream, _ opt: Options, progress: @escaping (Double) -> Void) throws -> Transcribed {
         guard let aux = Bundle.main.url(forResource: "Transkun_aux", withExtension: "f32", subdirectory: "Models") else {
             throw NSError(domain: "Pipeline", code: 1, userInfo: [NSLocalizedDescriptionKey: "Transkun_aux.f32 isn't in this build."])
         }
@@ -189,7 +287,7 @@ enum Pipeline {
                     waitFor: { try mix.wait(for: $0) }, progress: { p in
                         // the first stretch is through: the chip takes this model, and being closed later isn't its fault
                         if guarded { ModelTrial.end(trial) }
-                        steps.transkun(p)
+                        progress(p)
                     })
                 if !notes.isEmpty {
                     return Transcribed(notes: notes, timing: timing, model: engine.model, units: engine.units,

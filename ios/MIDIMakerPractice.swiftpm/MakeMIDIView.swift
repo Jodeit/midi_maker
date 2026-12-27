@@ -240,6 +240,13 @@ struct MakeMIDIView: View {
                             }
                             .contextMenu {
                                 Button { renaming = song; newName = song.title; renameError = nil } label: { Label("Rename", systemImage: "pencil") }
+                                if Pipeline.canRewrite(song) {
+                                    Menu {
+                                        Button("Let Keys choose") { JobCenter.shared.rewriteNotes(of: song, style: .auto) }
+                                        Button("For guitar songs") { JobCenter.shared.rewriteNotes(of: song, style: .guitar) }
+                                        Button("For piano and full bands") { JobCenter.shared.rewriteNotes(of: song, style: .piano) }
+                                    } label: { Label("Write the notes again", systemImage: "arrow.clockwise") }
+                                }
                                 Button(role: .destructive) { SongLibrary.delete(song); refreshLibrary() } label: { Label("Delete", systemImage: "trash") }
                             }
                         }

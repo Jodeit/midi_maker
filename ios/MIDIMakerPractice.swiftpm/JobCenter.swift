@@ -36,6 +36,8 @@ struct SongJob: Identifiable, Codable, Equatable {
 
     // made on this iPad
     var fast = false
+    /// Set when only the notes of a saved song are written again (`songFile`), and by which note-writer.
+    var rewrite: NoteStyle?
     /// Starts so far. A song whose run was cut short (the app closed or was stopped by iOS) starts again from
     /// where it got to, but only a few times, so a song that keeps crashing the app doesn't loop forever.
     var attempts = 0
@@ -138,6 +140,19 @@ final class JobCenter: ObservableObject {
             job.hasTab = true
         }
         job.stage = "Waiting to start"
+        jobs.append(job)
+        scrollToJob = job.id
+        save()
+        askToNotify()
+        runNextDevice()
+    }
+
+    /// Writes a saved song's notes down again from its parts.
+    func rewriteNotes(of song: Song, style: NoteStyle) {
+        guard !jobs.contains(where: { $0.isActive && $0.rewrite != nil && $0.songFile == song.name }) else { return }
+        var job = SongJob(kind: .device, title: song.title)
+        job.rewrite = style
+        job.songFile = song.name
         jobs.append(job)
         scrollToJob = job.id
         save()
@@ -344,9 +359,20 @@ final class JobCenter: ObservableObject {
         UIApplication.shared.isIdleTimerDisabled = true  // don't let the screen lock while it works
         startContinuedProcessing(title: j.title)
         let dir = Self.folder(id), fast = j.fast, link = j.link, jobTitle = j.title, keepTitle = j.hasTab || j.keepName == true
+        let rewrite = j.rewrite, saved = j.song
         deviceTask = Task.detached(priority: .userInitiated) {
             var title = jobTitle
             var last = CFAbsoluteTimeGetCurrent()
+            if let rewrite, let saved {
+                let r = await Pipeline.rewrite(saved, style: rewrite, workDir: dir) { s, p in
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if p > 0 && p < 1 && now - last < 0.25 { return }
+                    last = now
+                    Task { @MainActor in JobCenter.shared.deviceProgress(id, stage: s, progress: p) }
+                }
+                await MainActor.run { JobCenter.shared.deviceEnded(id, r) }
+                return
+            }
             // a YouTube song made on this iPad: get its audio first (once; a resumed run already has it)
             let hasInput = ((try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []).contains { $0.hasPrefix("input.") }
             if let link, !hasInput {
@@ -390,7 +416,7 @@ final class JobCenter: ObservableObject {
         return 0
     }
     static func isCombined(_ stage: String) -> Bool {
-        stage.hasPrefix("Splitting the song into parts and") || stage.hasPrefix("Finishing")
+        stage.hasPrefix("Splitting the song into parts and") || stage.hasPrefix("Finishing") || stage.hasPrefix("Writing the notes again")
     }
     private var runStart: [UUID: (t: CFAbsoluteTime, p: Double)] = [:]
     private func deviceProgress(_ id: UUID, stage: String, progress: Double) {
