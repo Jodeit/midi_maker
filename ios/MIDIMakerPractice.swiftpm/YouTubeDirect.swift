@@ -119,7 +119,8 @@ enum YouTubeDirect {
         return String(s)
     }
 
-    private static func player(_ id: String, client: Client, visitor: String?, itags: [Int], session: URLSession) async throws -> Audio? {
+    /// The player API's answer about a video, asked as one client.
+    private static func info(_ id: String, client: Client, visitor: String?, session: URLSession) async throws -> [String: Any] {
         var ctx: [String: Any] = ["clientName": client.clientName, "clientVersion": client.clientVersion,
                                   "userAgent": client.userAgent, "hl": "en", "gl": "US", "timeZone": "UTC", "utcOffsetMinutes": 0]
         if let v = client.deviceMake { ctx["deviceMake"] = v }
@@ -151,6 +152,11 @@ enum YouTubeDirect {
         if let status = json["playabilityStatus"] as? [String: Any], let s = status["status"] as? String, s != "OK" {
             throw Failure(message: (status["reason"] as? String) ?? s)
         }
+        return json
+    }
+
+    private static func player(_ id: String, client: Client, visitor: String?, itags: [Int], session: URLSession) async throws -> Audio? {
+        let json = try await info(id, client: client, visitor: visitor, session: session)
         let details = json["videoDetails"] as? [String: Any] ?? [:]
         let formats = ((json["streamingData"] as? [String: Any])?["adaptiveFormats"] as? [[String: Any]]) ?? []
         for itag in itags {
@@ -162,6 +168,52 @@ enum YouTubeDirect {
                          seconds: (details["lengthSeconds"] as? String).flatMap(Double.init))
         }
         return nil
+    }
+
+    // MARK: captions
+
+    static let captionsFile = "captions.json"
+
+    /// Saves the video's captions in `dir` as captions.json, for the song's lyrics: {video, kind: human|auto, lang, events}
+    /// with YouTube's own json3 events (docs/player/lyrics.js captionLines reads them). People's captions first, then
+    /// YouTube's automatic ones. Many videos have none (label audio never does), and a song is fine without: no error.
+    /// Not every client lists captions (Dec 27: visionos does, ios_producer never), so each is asked until one does.
+    static func captions(_ id: String, config c: Config, to dir: URL) async {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let visitor = (c.visitorData ?? true) ? await visitorData(id, session: session) : nil
+        for client in c.clients.reversed() {
+            if Task.isCancelled { return }
+            guard let json = try? await info(id, client: client, visitor: visitor, session: session),
+                  let list = (json["captions"] as? [String: Any])?["playerCaptionsTracklistRenderer"] as? [String: Any],
+                  let tracks = list["captionTracks"] as? [[String: Any]],
+                  let track = pickCaptions(tracks), let base = track["baseUrl"] as? String,
+                  var u = URLComponents(string: base) else { continue }
+            u.percentEncodedQueryItems = (u.percentEncodedQueryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
+            guard let url = u.url else { continue }
+            var req = URLRequest(url: url, timeoutInterval: 15)
+            req.setValue(client.userAgent, forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await session.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let got = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let events = got["events"] as? [[String: Any]], !events.isEmpty else { continue }
+            let out: [String: Any] = ["video": id, "kind": isAutomatic(track) ? "auto" : "human",
+                                      "lang": track["languageCode"] as? String ?? "", "events": events]
+            if let d = try? JSONSerialization.data(withJSONObject: out) {
+                try? d.write(to: dir.appendingPathComponent(captionsFile), options: .atomic)
+            }
+            return
+        }
+    }
+
+    private static func isAutomatic(_ track: [String: Any]) -> Bool { (track["kind"] as? String) == "asr" }
+
+    /// The words as sung, not a translation: people's captions in the language YouTube heard (its automatic track says
+    /// which), else in English, else the only ones there are; then the automatic track.
+    static func pickCaptions(_ tracks: [[String: Any]]) -> [String: Any]? {
+        let auto = tracks.first(where: isAutomatic), human = tracks.filter { !isAutomatic($0) }
+        let lang = { (t: [String: Any]) in String((t["languageCode"] as? String ?? "").prefix { $0 != "-" }) }
+        if let auto { return human.first { lang($0) == lang(auto) } ?? auto }
+        return human.first { lang($0) == "en" } ?? (human.count == 1 ? human[0] : nil)
     }
 
     private static func fetchStream(_ a: Audio, to raw: URL, chunk: Int, session: URLSession,
@@ -248,6 +300,7 @@ enum YouTubeDirect {
         guard let a = downloaded else {
             throw Failure(message: "YouTube didn't give the audio (" + problems.joined(separator: "; ") + ").")
         }
+        await captions(id, config: c, to: dir)
         let name = songName(title: a.title, author: a.author)
         let dst = dir.appendingPathComponent(name + ".m4a")
         try? fm.removeItem(at: dst)

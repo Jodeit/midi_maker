@@ -266,6 +266,7 @@
  #mixer .mixrow.handL input[type=range]{accent-color:var(--coral)}
  #lyric .track{position:absolute;left:0;top:0;height:100%;will-change:transform}
  #lyric .w{position:absolute;top:10px;white-space:nowrap;font-size:20px;font-weight:600;color:var(--dim)}
+ #lyric .w.unsure{opacity:.5}
  #lyric .w.sung{color:var(--text)}
  #lyric .w.cur{color:var(--coral)}
  #lyric .sec{position:absolute;top:2px;white-space:nowrap;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
@@ -470,6 +471,7 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Lyrics without a tab</b>: new YouTube songs bring the video's captions along as lyrics. When there are none, Keys listens to the singer and writes the words itself (iPadOS or iOS 26 and later); fainter words are ones it wasn't sure of. Turn lyrics off in ⚙︎ &gt; Screen.</li>
       <li><b>Chords you can use anywhere</b>: every key in ⚙︎ &gt; Learning path has three new steps: the six chords most songs use, three ways to play them, and the same chord in new places on the keyboard.</li>
       <li><b>Chord numbers</b>: chord names show their number in the key (in G, Em is 6m), the same in every key. <b>ⓘ Song</b> lists the song's chords by number. Turn them off in ⚙︎ &gt; Screen.</li>
       <li><b>Steadier speeding up</b>: in a part's last step, two clean passes in a row now add about 3 beats a minute. Two with slips take it back down a little.</li>
@@ -649,6 +651,7 @@
       <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
       <label title="A translucent hand shadow over the keys showing a relaxed 1–5 finger posture for your active hand"><input id="handGuide" type="checkbox"> Hand shadow guide</label>
       <label title="The next notes for the hand you play, in big letters at the top left"><input id="nowOn" type="checkbox" checked> Play-now notes</label>
+      <label title="The words across the top as they're sung: from the song's tab, else from its YouTube video's captions, else heard in the recording by the computer (words it wasn't sure of are fainter). Tap them to fix the timing"><input id="lyricsOn" type="checkbox" checked> Lyrics</label>
       <label title="The song's parts under the timeline, coloured by how hard they are, with an order to learn them in"><input id="mapOn" type="checkbox" checked> Song map</label>
       <label title="While a song plays, the top bar slides away to make room. Tap the music to bring it back"><input id="hideHead" type="checkbox" checked> Hide the top bar while playing</label>
       <label><input id="theme" type="checkbox"> Light mode</label>

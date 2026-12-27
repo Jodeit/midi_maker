@@ -20,7 +20,7 @@ import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, load
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
-import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, tickerX } from './lyrics.js';
+import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, tickerX, captionLines, placeCaptions, heardLines, heardWell } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart, ladder, LADDER } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
@@ -45,7 +45,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.27-1';
+export const PLAYER_VERSION = '2026.12.27-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -293,7 +293,7 @@ $('keyEasy').onclick = () => setShift(easiestShift(songKey));
 function composeRaw(pt = part) {
   if (!layer) return song;
   const notes = layerNotes(pt, layer.notes, song.notes, layer.chords);
-  const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics || song.lyrics };
+  const sc = { ...song, notes, chords: layer.chords, lyrics: layer.lyrics?.length ? layer.lyrics : song.lyrics };
   // bar lines start where the chords change (the beat grid from the recording doesn't know where bar 1 is);
   // chords heard in the notes themselves are no surer guide than beats.js, which already found bar 1
   const g = layer.heard && song.meter?.auto ? null : rephase(song.beats, layer.chords, song.meter?.bpb || 4);
@@ -1383,17 +1383,19 @@ function setLyricOff(v) {
 function lyricSyncUI() {
   const off = lyricOffNow();
   $('lyricOffVal').textContent = (off > 0 ? '+' : '') + off.toFixed(1) + 's';
-  $('lyrRelisten').hidden = !(window.webkit?.messageHandlers?.midi && backing.parts?.vocals);
+  $('lyrRelisten').hidden = !(window.webkit?.messageHandlers?.midi && backing.parts?.vocals && !tabLyrics()?.some((l) => l.fixed));
 }
 function prepLyrics(L) {
   if (!L?.length) return null;
   if (vocalEnv && !heard) requestHeard(); // once per song
+  const fixed = L.some((l) => l.fixed); // every word already has its own time (automatic captions)
   const off = lyricOffNow();
   let c = prepCache.get(L);
   if (!c || c.env !== vocalEnv || c.heard !== heard || c.off !== off) {
-    let out = spreadWords(vocalEnv ? refineLyrics(L, vocalEnv) : L);
+    const caption = L.some((l) => l.caption);
+    let out = caption ? placeCaptions(L, vocalEnv, heard) : spreadWords(vocalEnv && !fixed ? refineLyrics(L, vocalEnv) : L);
     // the words heard in the vocal track (speech recognition on the iPad/Mac) put each word where it's sung
-    if (heard?.length) out = spreadWords(alignToWords(out, heard, vocalEnv).lyrics);
+    if (heard?.length && !fixed && !caption) out = spreadWords(alignToWords(out, heard, vocalEnv).lyrics);
     if (off) out = shiftLyrics(out, off);
     c = { env: vocalEnv, heard, off, out }; prepCache.set(L, c);
   }
@@ -1408,10 +1410,34 @@ function loadHeard() {
     return Array.isArray(arr) && arr.length ? arr : null;
   } catch { return null; }
 }
+/** The open song's lyrics from its chord sheet, or else from its YouTube video's captions. */
+const tabLyrics = () => [layer?.lyrics, song?.lyrics].find((l) => l?.length) || null;
+/** No sheet and no captions: the words heard in the vocal track are the lyrics. */
+let heardL = null;
+function heardLyrics() {
+  if (!song || song.drill || !heard) return null;
+  const off = lyricOffNow();
+  if (heardL?.heard !== heard || heardL.env !== vocalEnv || heardL.off !== off) {
+    const L = heardLines(heard, vocalEnv);
+    heardL = { heard, env: vocalEnv, off, out: L && shiftLyrics(L, off) };
+  }
+  return heardL.out;
+}
+/** The app hands over the captions it saved with a YouTube song (JSON text, see captionLines). */
+function setCaptions(text) {
+  if (!song) return;
+  let L = null;
+  try { L = captionLines(JSON.parse(text), song.trimmed || 0); } catch (e) { console.warn('captions', e); }
+  if (!L) return;
+  song.lyrics = L;
+  refresh(compose());
+}
 async function requestHeard(force = false) {
   const v = backing.parts?.vocals;
-  const lyr = layer?.lyrics || song?.lyrics;
-  if (!song || (!force && heard) || !v || !lyr?.length || !window.webkit?.messageHandlers?.midi || (!force && heardAsked === song.title)) return;
+  const lyr = tabLyrics();
+  // with lyrics, the words heard put them in time; without, they are the lyrics (where the app hears well enough)
+  const want = lyr ? !lyr.some((l) => l.fixed) : window.__appHearsWell;
+  if (!song || song.drill || (!force && (lyr ? heard : heardWell(heard))) || !v || !want || !window.webkit?.messageHandlers?.midi || (!force && heardAsked === song.title)) return;
   const title = song.title;
   heardAsked = title;
   const half = new Int16Array(v.length >> 1); // 16 kHz is all speech recognition wants
@@ -1429,10 +1455,12 @@ async function requestHeard(force = false) {
   };
   window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
 }
+/** Room the lyrics take at the top of the sheet music, so they don't cover its chord names. */
+const lyricH = () => ($('lyric').hidden ? 0 : 58);
 const cutLyricsCache = new WeakMap();
 function showLyrics(score, t) {
   // lined up with the vocals on the whole recording, then the cuts taken out
-  let L = prepLyrics(score.lyrics0 || score.lyrics);
+  let L = !$('lyricsOn').checked ? null : prepLyrics(score.lyrics0 || score.lyrics) || heardLyrics();
   if (L && score.cuts?.length) {
     const c = cutLyricsCache.get(L);
     if (c?.cuts === score.cuts) L = c.out;
@@ -1453,9 +1481,14 @@ function showLyrics(score, t) {
         s.style.left = x + 'px'; track.append(s);
         right = x + 8 * l.section.length;
       }
+      if (l.note) { // where the words come from, before the first one
+        const x = Math.max(l.t * TICK_PX, right + 24);
+        const s = Object.assign(document.createElement('span'), { className: 'sec', textContent: l.note });
+        s.style.left = x + 'px'; s.dataset.over = '1'; track.append(s);
+      }
       for (const p of l.parts || []) {
         const x = Math.max(p.t * TICK_PX, right + 4);
-        const w = Object.assign(document.createElement('span'), { className: 'w', textContent: p.text.trim() });
+        const w = Object.assign(document.createElement('span'), { className: p.unsure ? 'w unsure' : 'w', textContent: p.text.trim() });
         w.style.left = x + 'px'; track.append(w);
         items.push({ t: p.t, x, el: w });
         right = x + 11 * p.text.trim().length; // about the width at 20px; refined below
@@ -1467,6 +1500,7 @@ function showLyrics(score, t) {
     // measure the real widths and push later words right where they would overlap, keeping their true x
     let edge = -Infinity;
     for (const el of track.children) {
+      if (el.dataset.over) continue; // sits above the words
       const x = Math.max(parseFloat(el.style.left), edge + (el.classList.contains('sec') ? 24 : 6));
       el.style.left = x + 'px';
       edge = x + el.offsetWidth;
@@ -1576,7 +1610,7 @@ function applyControls() {
   $('speedVal').textContent = $('speed').value + '%';
   storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, handGuide, nowOn, mapOn, keyDots, chordNums, hideHead, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, handGuide, nowOn, mapOn, keyDots, chordNums, lyricsOn: $('lyricsOn').checked, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
@@ -1586,7 +1620,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'lyricsOn']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
   if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
@@ -1608,7 +1642,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'lyricsOn', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
@@ -2201,7 +2235,7 @@ $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI 
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
-const NEWS_VERSION = '2026-12-27';
+const NEWS_VERSION = '2026-12-27b';
 if (window.__nativeMIDI) {
   // inside the iPad app: the song title opens the app's Songs list (where Make MIDI and tabs live);
   // the gear's panel ends with App settings
@@ -2298,7 +2332,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (drag.edge) { // moving the loop's start or end (the notes stay where they are)
     let t;
     if (sheetView) {
-      const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+      const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead, lyricH()), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
       t = timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) + dx / L.s));
     } else t = drag.t0 - dy / ((H - keyH) / lookahead);
     setLoopEdge(drag.edge, t);
@@ -2307,7 +2341,7 @@ canvas.addEventListener('pointermove', (e) => {
   if (!drag.moved && Math.abs(sheetView ? dx : dy) < 6) return;
   if (!drag.moved) { drag.moved = true; engine.playing = false; piano.stopAll(); backing.stop(); }
   if (sheetView) { // sheet music: drag left to move on through the song, right to go back
-    const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
+    const beats = engine.score.beats, L = staffLayout(W, sheetH(H), lookahead, lyricH()), sp = spacing(sheetFor(engine.score), L.ppb / L.s);
     scrubTo(timeAtBeat(beats, sp.b(sp.u(beatPos(beats, drag.t0)) - dx / L.s)));
   } else scrubTo(drag.t0 + dy / ((H - keyH) / lookahead));
 });
@@ -3214,7 +3248,7 @@ function frame(now) {
         draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: null });
         g.restore();
       } else drawKeys(g, W, H, { ...view, waitAt: null });
-      drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
+      drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, top: lyricH(), hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
     } else draw(g, W, H, view);
     if (engine.loop && !editing) { // the loop's drag handles, over the notes (one you hold stays in view at the edge)
       const rollH = H - keyH, E = loopEdges;
@@ -3260,5 +3294,5 @@ requestAnimationFrame(frame);
 // openChords(text): the iPad app (or anything embedding the page) hands over chord-sheet text, e.g. from a page
 // you are viewing; the dialog opens with it so you can pick a style before making the part.
 window.__player = { get engine() { return engine; }, get backing() { return backing; }, get mic() { return mic; }, openFile, show, loopEdges, startTour,
-  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet,
+  setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet, setCaptions,
   press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)

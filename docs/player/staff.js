@@ -482,16 +482,17 @@ export function spacing(eng, k) {
   return sp;
 }
 
-/** Geometry shared by drawing and touch: staff space, where each staff sits, the play line. */
-export function staffLayout(W, H, zoom = 3) {
+/** Geometry shared by drawing and touch: staff space, where each staff sits, the play line. `top`: px kept free above (lyrics). */
+export function staffLayout(W, H, zoom = 3, top = 0) {
+  H -= top;
   const s = Math.max(7, Math.min(16, H / 20)); // staff space in px
   const gap = s * 6.5; // treble bottom line to bass top line
   const total = 8 * s + gap;
-  const trebleTop = Math.round((H - total) / 2 + s * 0.6);
+  const trebleTop = top + Math.round((H - total) / 2 + s * 0.6);
   const bassTop = trebleTop + 4 * s + gap;
   const panel = s * (2.2 + 3.2 + 2.2) + 4; // brace + clef + key signature/time, widened per key in drawStaff
   const ppb = s * Math.max(3.2, 24 / zoom); // px per beat: "Note speed" further ahead = closer together
-  return { s, trebleTop, bassTop, panel, ppb, W, H };
+  return { s, trebleTop, bassTop, panel, ppb, W, H: H + top };
 }
 
 /**
@@ -500,7 +501,7 @@ export function staffLayout(W, H, zoom = 3) {
  */
 export function drawStaff(g, W, H, v) {
   const T = v.theme;
-  const L = staffLayout(W, H, v.zoom);
+  const L = staffLayout(W, H, v.zoom, v.top);
   const { s, ppb } = L;
   const eng = v.eng;
   const beats = v.score.beats || [];
