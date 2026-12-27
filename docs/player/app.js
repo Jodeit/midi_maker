@@ -15,13 +15,14 @@ import { Mic } from './mic.js';
 import { layout, focusRange, handPosture, draw, drawKeys, keyAt, loopHandle, THEMES } from './render.js';
 import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
+import { chordNumber, chordSummary } from './numbers.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, tickerX } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
-import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart } from './learn.js';
+import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart, ladder, LADDER } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
 import { pageLayout, drawPage, pageHit, barSystem } from './page.js';
 import * as resume from './resume.js';
@@ -44,13 +45,13 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.17-10';
+export const PLAYER_VERSION = '2026.12.27-1';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
-let fingers = false, handGuide = false, nowOn = true, mapOn = true, keyDots = true, micListening = false;
+let fingers = false, handGuide = false, nowOn = true, mapOn = true, keyDots = true, chordNums = true, micListening = false;
 let currentDemoId = 'prelude', tourStep = -1; // tourStep: -1 = off, 0..2 = active welcome tour step
 // Keyboard zoom: 'full' (whole song), 'focus' (active hand + section for iPad touchscreen), 'real' (1:1 MIDI key width)
 let keyZoom = 'full', keyPan = 0, realKeyPx = 122, realAnchor = 60, realFollow = false;
@@ -1560,6 +1561,7 @@ function applyControls() {
   handGuide = $('handGuide').checked;
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
+  chordNums = $('chordNums').checked;
   mapOn = $('mapOn').checked;
   const prevBoth = bothView, prevSheet = sheetView, prevZoom = keyZoom;
   sheetView = $('view').value !== 'falling';
@@ -1574,7 +1576,7 @@ function applyControls() {
   $('speedVal').textContent = $('speed').value + '%';
   storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, handGuide, nowOn, mapOn, keyDots, hideHead, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, handGuide, nowOn, mapOn, keyDots, chordNums, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
@@ -1584,7 +1586,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
   if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
@@ -1600,13 +1602,13 @@ $('keyWidthSlider').value = String(realKeyPx);
 $('keyFollowChk').checked = realFollow;
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
 const setSpeed = (v) => { $('speed').value = Math.max(25, Math.min(150, v)); applyControls(); };
-$('slower').onclick = () => setSpeed(+$('speed').value - 5);
-$('faster').onclick = () => setSpeed(+$('speed').value + 5);
+$('slower').onclick = () => setSpeed(Math.ceil(+$('speed').value / 5) * 5 - 5); // (the coach can leave it in between)
+$('faster').onclick = () => setSpeed(Math.floor(+$('speed').value / 5) * 5 + 5);
 $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
@@ -2199,7 +2201,7 @@ $('midiState').textContent = midi.supported ? 'Connect keyboard' : 'No Web MIDI 
 $('midiState').onclick = async () => {
   try { await piano.start(); await midi.connect(); } catch (e) { say('MIDI access was blocked: ' + e.message, 1); }
 };
-const NEWS_VERSION = '2026-12-16b';
+const NEWS_VERSION = '2026-12-27';
 if (window.__nativeMIDI) {
   // inside the iPad app: the song title opens the app's Songs list (where Make MIDI and tabs live);
   // the gear's panel ends with App settings
@@ -2383,7 +2385,7 @@ const STEP_TIPS = {
   right: 'Right hand alone, slowly. Keep the same fingers every time.',
   left: 'Left hand alone, slowly. Listen for how it fits under the tune.',
   both: 'Both hands together, still slowly. Wrong notes are fine; keep going.',
-  ramp: 'Each clean pass speeds it up a little, up to 100%.',
+  ramp: 'Go slow enough to get it right, and look ahead to what comes next. Two clean passes in a row add about 3 beats a minute, up to full speed.',
 };
 function stepsFor(s) {
   const has = (h) => engine.score.notes.some((n) => n.hand === h && n.t >= s.a && n.t < s.b);
@@ -2421,7 +2423,7 @@ function applyStep() {
   keyPan = 0;
   handsToRL();
   setSpeed(st.speed);
-  coach.streak = 0;
+  coach.streak = 0; coach.slips = 0;
   engine.seek(engine.loop ? engine.loop.a : map[sel].a);
   piano.stopAll();
   coachUI();
@@ -2467,12 +2469,17 @@ function coachPass(p) {
   const acc = p.hit / (p.total + p.wrong);
   coach.last = Math.round(acc * 100);
   const st = coach.steps[coach.step];
-  if (acc < 0.9) coach.streak = 0;
-  else if (st.ramp && +$('speed').value < 100) {
-    setSpeed(Math.min(100, +$('speed').value + 10));
-    coach.streak = 0;
-    toast(`Clean! Speed up to ${$('speed').value}%`);
-  } else if (++coach.streak >= 3) nextStep(true);
+  const speed = +$('speed').value, bpm = meter(engine.score).bpm;
+  if (st.ramp && (speed < 100 || acc < 0.9)) {
+    const r = ladder({ speed, streak: coach.streak, slips: coach.slips }, acc >= 0.9, bpm);
+    coach.streak = r.streak; coach.slips = r.slips;
+    if (r.move) {
+      setSpeed(r.speed);
+      const at = r.speed + '%' + (bpm ? ` (${Math.round((bpm * r.speed) / 100)} beats a minute)` : '');
+      toast(r.move > 0 ? `2 clean passes! Up to ${at}` : `A little slower, so it comes out right: ${at}`);
+    }
+  } else if (acc < 0.9) coach.streak = 0;
+  else if (++coach.streak >= 3) nextStep(true);
   coachUI();
 }
 function nextStep(earned) {
@@ -2504,19 +2511,20 @@ function coachUI() {
     li.append(b);
     return li;
   }));
+  const climbing = st.ramp && +$('speed').value < 100, need = climbing ? LADDER.clean : 3;
   const tip = $('coachTip');
   tip.textContent = coach.finished ? 'Done! Keep replaying it now and then so it stays fresh, or pick the next part on the map.' : st.tip + ' ';
   if (!coach.finished) {
     const dots = document.createElement('span'); dots.id = 'dots';
-    for (let i = 0; i < 3; i++) dots.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
+    for (let i = 0; i < need; i++) dots.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
     const lab = document.createElement('span'); lab.style.color = 'var(--dim)'; lab.style.fontSize = '12px';
-    lab.textContent = st.ramp && +$('speed').value < 100 ? 'Clean passes speed it up:' : '3 clean passes in a row:';
+    lab.textContent = climbing ? '2 clean passes in a row speed it up:' : '3 clean passes in a row:';
     tip.append(document.createElement('br'), lab, dots);
     if (coach.last != null) tip.append(Object.assign(document.createElement('span'), { id: 'coachLast', textContent: `last pass ${coach.last}%` }));
   }
   const mini = $('coachMini');
   mini.textContent = coach.finished ? `${s.name}: done ✓` : `${s.name} · ${coach.step + 1}/${coach.steps.length} ${st.title}`;
-  if (!coach.finished) for (let i = 0; i < 3; i++) mini.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
+  if (!coach.finished) for (let i = 0; i < need; i++) mini.append(Object.assign(document.createElement('i'), { className: i < coach.streak ? 'f' : '' }));
   if (coach.last != null && !coach.finished) mini.append(` ${coach.last}%`);
   $('coachNext').hidden = coach.finished || coach.step + 1 >= coach.steps.length;
   const done = loadLearned().has(s.group);
@@ -2653,6 +2661,11 @@ function aboutUI() {
     const b = document.createElement('button'); b.type = 'button'; b.textContent = pk.name + ' steps';
     b.onclick = () => openPath(pk.id);
     p.append(b); out.push(p);
+  }
+  const cs = chordSummary(sc.chords, k);
+  if (cs.list.length) { // the song's chords as numbers: the same shapes and moves work in any key
+    out.push(P('Chords', cs.list.slice(0, 8).map((c) => `${c.name} (${c.num})`).join(', ') + (cs.list.length > 8 ? ' and a few more' : '')
+      + `. The six main chords (1, 4, 5, 2m, 3m, 6m) cover ${Math.round(100 * cs.six)}% of the song. The number counts up from ${k.minor ? spell(k.pc + 3, k.flats) + ', the major key with the same notes' : 'the key\'s own note'}.`));
   }
   const pr = practice.summary(practice.loadLog(localStorage), song?.title);
   if (pr.song?.secs >= 60) {
@@ -3049,10 +3062,11 @@ function keyView() {
   if (!keyInfo) return {};
   if (keyViewCache?.k !== keyInfo) {
     const major = keyInfo.minor ? (keyInfo.pc + 3) % 12 : keyInfo.pc;
-    keyViewCache = { k: keyInfo, scale: new Set([0, 2, 4, 5, 7, 9, 11].map((x) => (x + major) % 12)),
+    const nums = new Map(), key = keyInfo;
+    keyViewCache = { k: keyInfo, num: (name) => { if (!nums.has(name)) nums.set(name, chordNumber(name, key)); return nums.get(name); }, scale: new Set([0, 2, 4, 5, 7, 9, 11].map((x) => (x + major) % 12)),
       names: Array.from({ length: 12 }, (_, pc) => spell(pc, keyInfo.flats)) };
   }
-  return { scale: keyDots ? keyViewCache.scale : null, tonic: keyInfo.pc, names: keyViewCache.names };
+  return { chordNum: chordNums ? keyViewCache.num : null, scale: keyDots ? keyViewCache.scale : null, tonic: keyInfo.pc, names: keyViewCache.names };
 }
 
 

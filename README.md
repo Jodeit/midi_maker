@@ -27,6 +27,7 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 - **Hands:** tracks named Right/Left (as MIDI Maker writes them), a grand staff's upper/lower staff, or otherwise lowest track = left hand. **Hands** picks Right hand, Left hand, Both hands or Just listen; *Other hand* (under the gear) has the computer play the hand you aren't playing, or hides it.
 - **Practice:** *Wait for me* stops at each of your notes until you play it; speed 25–150%; A–B loop (press **Loop** at the start, again at the end); metronome and a one-bar count-in; bar lines with measure numbers; note names; light or dark theme.
 - **Input:** a USB/Bluetooth MIDI keyboard via Web MIDI (Chrome, Edge, Firefox on desktop/Android; **not Safari or iPad**), tapping the on-screen keys, or the computer keys `A W S E D F T G Y H U J K` for C4–C5.
+- **Learning path and chord numbers:** ⚙︎ > Learning path goes through every key: scale, main chords, the six chords most songs use (1, 4, 5, 2m, 3m, 6m), three ways to play them, the same chord in new places, and reading. Chord names show their number in the key. The practice coach's last step adds about 3 beats a minute after two clean passes in a row.
 - Load a file by URL with `player.html?midi=<url>` (the host must allow CORS).
 - **iPad with a MIDI keyboard:** use the small app in [`ios/`](ios/README.md) (Swift Playgrounds, no Mac needed). It gives the player Web MIDI through CoreMIDI, for USB and Bluetooth keyboards.
 

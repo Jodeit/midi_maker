@@ -583,13 +583,20 @@ export function drawStaff(g, W, H, v) {
     g.font = `700 ${Math.round(Math.max(12, s * 1.15))}px system-ui, sans-serif`;
     g.fillStyle = T.chord;
     let lastX = -1e9;
-    for (const c of v.score.chords) {
+    for (const [ci, c] of v.score.chords.entries()) {
       const b = beatPos(beats, c.t);
       if (b < bFrom || b > bTo) continue;
       const x = xOf(b), label = c.label || c.name;
       if (x - lastX < g.measureText(label).width + 8) continue;
       lastX = x;
       g.fillText(label, x - s * 0.4, L.trebleTop - s * 2.6);
+      const num = v.chordNum?.(c.name); // its number in the key (6m), small, after the name if there's room
+      if (num) {
+        const f = g.font, x1 = x - s * 0.4 + g.measureText(label).width + 5, nx = v.score.chords[ci + 1];
+        g.font = `600 ${Math.round(Math.max(11, s * 0.85))}px system-ui, sans-serif`; g.fillStyle = T.num;
+        if (!nx || x1 + g.measureText(num).width + 6 < xOf(beatPos(beats, nx.t)) - s * 0.4) g.fillText(num, x1, L.trebleTop - s * 2.6);
+        g.font = f; g.fillStyle = T.chord;
+      }
     }
   }
 
@@ -858,7 +865,7 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
       g.save(); g.font = `800 ${Math.round(s * 0.95)}px system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillStyle = mode === 'auto' ? T.auto : (T.hand?.[it.heads[0].notes[0]?.hand] || T.ink);
       const below = !!up && it.dv < 4, cx = x + headW / 2, step = s * 0.95;
-      const list = below ? fs : [...fs].reverse(); // nearest the heads first
+      const list = below ? [...fs].reverse() : fs; // stacked like the notes: the highest note's finger on top
       list.forEach((f, i) => {
         const y = below ? Math.max(yBot + s * 1.2, staffBottom(staff, L, s) + s * 0.9) + i * step
           : Math.min(yTop - s * 1.2, staffTopY(staff, L) - s * 0.9) - i * step;

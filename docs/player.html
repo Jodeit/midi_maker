@@ -429,7 +429,7 @@
   <button id="youBtn" type="button" class="chip menu" aria-haspopup="true" title="Which hands you play, and whether the music waits for you"><small>You play</small><span id="youVal">Right hand · Wait for me</span></button>
   <select id="hands" hidden><option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select>
   <span class="step" title="Playback speed: tap − or +, tap the number for 100%"><button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" class="chip" title="Back to 100%"><small>Speed</small><span id="speedVal">100%</span></button><button id="faster" type="button" aria-label="Faster">+</button>
-    <input id="speed" type="range" min="25" max="150" step="5" value="100" hidden></span>
+    <input id="speed" type="range" min="25" max="150" step="1" value="100" hidden></span>
   </div>
   <div class="grp tools">
   <span id="backingGrp"><button id="mixBtn" type="button" class="withtxt" title="Mix: volume, mute and solo for the app's right and left hand, and for each part of the recording (vocals, drums, bass, guitar, piano, other)" aria-label="Mix"><svg viewBox="0 0 24 24"><path d="M6 4v16M12 4v16M18 4v16"/><rect x="3.5" y="13" width="5" height="3" rx="1.2"/><rect x="9.5" y="7" width="5" height="3" rx="1.2"/><rect x="15.5" y="11" width="5" height="3" rx="1.2"/></svg><span id="mixTxt">Mix</span></button></span>
@@ -470,6 +470,9 @@
   <div id="news" hidden>
     <h2>New in Keys</h2>
     <ul>
+      <li><b>Chords you can use anywhere</b>: every key in ⚙︎ &gt; Learning path has three new steps: the six chords most songs use, three ways to play them, and the same chord in new places on the keyboard.</li>
+      <li><b>Chord numbers</b>: chord names show their number in the key (in G, Em is 6m), the same in every key. <b>ⓘ Song</b> lists the song's chords by number. Turn them off in ⚙︎ &gt; Screen.</li>
+      <li><b>Steadier speeding up</b>: in a part's last step, two clean passes in a row now add about 3 beats a minute. Two with slips take it back down a little.</li>
       <li><b>Whole song on one page</b>: <b>𝄞 Whole song</b> (next to the song map) shows the song as printed sheet music, line under line, with its parts. Tap a bar to start a new part there, rename a part, or join it to the one before. <b>Time</b> sets 3/4 or 4/4; songs made on the iPad now follow the song's real beat.</li>
       <li><b>Trim a song</b>: ✎ Edit &gt; <b>✂ Cut measures</b>, tap a measure (and another to take in the ones between), then <b>Delete</b>. The notes, chords, lyrics and the recording all skip them. Edit shows the cuts again, so you can put one back.</li>
       <li><b>Free play</b>: ⚙︎ &gt; Keyboard &gt; <b>Free play</b> keeps your keyboard's piano sound going when you switch to another app or lock the screen, so you can play from a chord sheet anywhere, through AirPods or the speaker.</li>
@@ -641,6 +644,7 @@
       <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
       <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
       <label><input id="labels" type="checkbox"> Note names</label>
+      <label title="Each chord's number in the key, next to its name: in G, G is 1, D is 5 and Em is 6m. The numbers stay the same in every key"><input id="chordNums" type="checkbox" checked> Chord numbers</label>
       <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
       <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>
       <label title="A translucent hand shadow over the keys showing a relaxed 1–5 finger posture for your active hand"><input id="handGuide" type="checkbox"> Hand shadow guide</label>

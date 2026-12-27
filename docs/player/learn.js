@@ -567,3 +567,19 @@ export function nextNotes(notes, time, hands, { flats = true, fingers = false, w
   }
   return out;
 }
+
+// ---------- getting up to speed ----------
+export const LADDER = { clean: 2, slips: 2, bpm: 3, min: 40 };
+/**
+ * The practice coach's last step: after two clean passes in a row the speed goes up about 3 beats a minute, up to
+ * 100%; after two passes in a row with slips it goes back down as much, so mistakes don't get practised in.
+ * st = { speed (%), streak, slips }, bpm = the song's tempo at 100%. Returns the new state, with move: 1, -1 or 0.
+ */
+export function ladder(st, clean, bpm) {
+  const step = Math.max(1, Math.round((100 * LADDER.bpm) / (bpm || 100)));
+  let { speed, streak = 0, slips = 0 } = st;
+  if (clean) { streak++; slips = 0; } else { slips++; streak = 0; }
+  if (streak >= LADDER.clean && speed < 100) return { speed: Math.min(100, speed + step), streak: 0, slips: 0, move: 1 };
+  if (slips >= LADDER.slips && speed > LADDER.min) return { speed: Math.max(LADDER.min, speed - step), streak: 0, slips: 0, move: -1 };
+  return { speed, streak, slips, move: 0 };
+}

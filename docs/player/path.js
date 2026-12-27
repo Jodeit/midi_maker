@@ -1,11 +1,13 @@
 // Learning path: the order most piano methods and exam boards (ABRSM, RCM, Faber, Alfred) teach in.
 // First reading: middle C, the bass clef, both clefs, ledger lines. Then one key at a time around the circle
 // of fifths, each adding one sharp or flat: C, G, F, D, B♭, A, E♭, E, A♭, B, D♭, F♯. For each key: its scale
-// with the usual fingering (right hand, left hand, then together), its three main chords, then reading in it.
+// with the usual fingering (right hand, left hand, then together), its three main chords, the six chords most
+// songs use, three ways to play them, moving them around the keyboard, then reading in it.
 // Once your hand knows a scale, a key signature is no longer a list to remember: your fingers already sit on
 // the right black keys.
 import { buildScore, gridFromTempo } from './score.js';
 import { makeDrill } from './drill.js';
+import { spell } from './learn.js';
 
 const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 // standard one-octave fingerings, going up (going down is the same, backwards)
@@ -53,7 +55,7 @@ export function keyLesson(k) {
   return `${what} ${every} ${rule} ${order}${extra}${minor}`;
 }
 
-/** Steps: reading first, then for each key a scale per hand, both hands, its chords and reading in it. */
+/** Steps: reading first, then for each key a scale per hand, both hands, its chords and what to do with them, and reading in it. */
 const READING = [
   { id: 'read1', title: 'Middle C, right hand', how: 'Notes from middle C up to G on the treble staff. Thumb on middle C, one finger per key.', drill: 1 },
   { id: 'read2', title: 'Bass clef, left hand', how: 'C to G below middle C. Little finger on that C.', drill: 2 },
@@ -65,6 +67,9 @@ const KEY_STEPS = [
   { kind: 'scaleL', title: 'Scale, left hand', how: 'Same scale an octave lower. The left hand crosses over going up and the thumb tucks under going down.' },
   { kind: 'scaleB', title: 'Scale, hands together', how: 'Both hands, an octave apart. The thumbs tuck under at different places: go slowly.' },
   { kind: 'chords', title: 'Main chords', how: 'The three chords most songs in this key are built on (I, IV and V), with the right hand moving as little as it can.' },
+  { kind: 'six', title: 'The six chords', how: 'Most songs use only these: 1, 4 and 5 (major), 2m, 3m and 6m (minor). Hold each one, listen to it ring, and hear what changes when the next one comes.' },
+  { kind: 'ways', title: 'Three ways to play', how: 'The same four chords (1, 5, 6m, 4) three times: all together, one note after another, then back and forth between the thumb and the rest.' },
+  { kind: 'travel', title: 'Same chord, new places', how: 'Each chord climbs the keyboard: same three notes, a different one at the bottom each time. Look for the next shape before you move.' },
   { kind: 'read', title: 'Read in this key', how: 'Random notes with this key signature. Say the sharps or flats to yourself before you start.' },
 ];
 
@@ -107,7 +112,7 @@ export function makeStep(id, { rnd = Math.random } = {}) {
     return tag(sc, st);
   }
   const bpm = 72, beat = 60 / bpm;
-  const R = [], L = [];
+  const R = [], L = [], chords = [];
   let t = 4 * beat; // a bar of room before the first note
   if (st.kind.startsWith('scale')) {
     const up = (lo) => octave(k, lo);
@@ -121,6 +126,8 @@ export function makeStep(id, { rnd = Math.random } = {}) {
       seq.forEach((x, i) => arr.push({ t: t + i * beat, d: (x.last ? 4 : 1) * beat * 0.9, p: x.p, v: 0.7, fix: x.f }));
     }
     t += (parts[0][1].length + 3) * beat;
+  } else if (st.kind !== 'chords') {
+    t = chordStep(st.kind, k, t, beat, R, L, chords);
   } else { // chords: I IV I V I, the I-IV-I-V-I "cadence" with the right hand barely moving
     const r = 60 + ((k.pc - 60) % 12 + 12) % 12 - (k.pc > 7 ? 12 : 0); // tonic from G3 up to G4
     const lRoot = r - 12;
@@ -133,6 +140,7 @@ export function makeStep(id, { rnd = Math.random } = {}) {
     ];
     for (let rep = 0; rep < 2; rep++) {
       prog.forEach((c, i) => {
+        chords.push({ t, d: (i === prog.length - 1 ? 4 : 2) * beat, name: chordName(k, [0, 5, 0, 7, 0][i], false) });
         const d = (i === prog.length - 1 ? 4 : 2) * beat;
         c.rh.forEach((p, j) => R.push({ t, d: d * 0.92, p, v: 0.65, fix: c.f[j] }));
         L.push({ t, d: d * 0.92, p: c.lh, v: 0.6, fix: c.lf });
@@ -145,7 +153,55 @@ export function makeStep(id, { rnd = Math.random } = {}) {
   if (R.length) tracks.push({ name: 'Right hand', notes: R });
   if (L.length) tracks.push({ name: 'Left hand', notes: L });
   const sc = buildScore(tracks, `${k.name} · ${st.title}`, gridFromTempo(bpm, 4, duration));
+  if (chords.length) sc.chords = chords;
   return tag(sc, st);
+}
+// the six chords: semitones above the key's note, and whether it's minor
+const CHORDS = { 1: [0, false], 4: [5, false], 5: [7, false], '2m': [2, true], '3m': [4, true], '6m': [9, true] };
+const chordName = (k, up, minor) => spell(k.pc + up, k.sig < 0) + (minor ? 'm' : '');
+/** The steps about using chords (six, ways, travel): adds their notes and chord names from t on, returns the end. */
+function chordStep(kind, k, t, beat, R, L, chords) {
+  const at = (pc, lo) => lo + ((pc - lo) % 12 + 12) % 12; // the note of that name in [lo, lo + 11]
+  const hit = (ps, f, beats) => ps.forEach((p, j) => R.push({ t, d: beats * beat * 0.92, p, v: 0.65, fix: f[j] }));
+  const begin = (num, beats) => { // the chord's name and its root in the left hand
+    const [up, minor] = CHORDS[num];
+    chords.push({ t, d: beats * beat, name: chordName(k, up, minor) });
+    L.push({ t, d: beats * beat * 0.92, p: at(k.pc + up, 41), v: 0.6 });
+  };
+  if (kind === 'six') { // a bar each, in the plain shape: root at the bottom, skip a key, skip a key
+    const r = at(k.pc, 55);
+    for (const num of ['1', '4', '5', '1', '2m', '3m', '6m', '1']) {
+      const [up, minor] = CHORDS[num];
+      begin(num, 4);
+      hit([r + up, r + up + (minor ? 3 : 4), r + up + 7], [1, 3, 5], 4);
+      t += 4 * beat;
+    }
+  } else if (kind === 'ways') { // 1 5 6m 4 with the hand hardly moving: together, broken, back and forth
+    const r = at(k.pc, 56);
+    const prog = [
+      ['1', [r, r + 4, r + 7], [1, 3, 5]],
+      ['5', [r - 1, r + 2, r + 7], [1, 2, 5]],
+      ['6m', [r, r + 4, r + 9], [1, 2, 5]],
+      ['4', [r, r + 5, r + 9], [1, 3, 5]],
+    ];
+    for (const way of ['block', 'broken', 'back']) for (const [num, ps, f] of prog) {
+      begin(num, 4);
+      if (way === 'block') { hit(ps, f, 4); t += 4 * beat; continue; }
+      const groups = way === 'broken' ? [[0], [1], [2], [1]] : [[0], [1, 2], [0], [1, 2]];
+      for (const gr of groups) { hit(gr.map((i) => ps[i]), gr.map((i) => f[i]), 1); t += beat; }
+    }
+    begin('1', 4); hit(...prog[0].slice(1), 4); t += 4 * beat;
+  } else { // travel: root at the bottom, then the next note up, and so on to the same shape an octave higher
+    for (const num of ['1', '4', '5', '6m']) {
+      const [up, minor] = CHORDS[num], r = at(k.pc + up, 55), tri = [r, r + (minor ? 3 : 4), r + 7];
+      begin(num, 8);
+      for (let i = 0; i < 4; i++) {
+        hit([0, 1, 2].map((j) => tri[(i + j) % 3] + 12 * Math.floor((i + j) / 3)), i === 1 ? [1, 2, 5] : [1, 3, 5], 2);
+        t += 2 * beat;
+      }
+    }
+  }
+  return t;
 }
 function tag(sc, st) {
   sc.demo = true; // not a song: no chord sheets, no resume point
