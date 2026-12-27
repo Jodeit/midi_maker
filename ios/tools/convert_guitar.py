@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Convert the guitar note model (guitar-fl, MIT, https://huggingface.co/xavriley/midi-transcription-models) to Core ML.
 
-    pip install torch==2.7.* coremltools piano_transcription_inference
+    pip install torch==2.7.* coremltools piano_transcription_inference audioread
     curl -LO https://huggingface.co/xavriley/midi-transcription-models/resolve/main/guitar-fl.pth
     python convert_guitar.py guitar-fl.pth --out ../MIDIMakerPractice.swiftpm/Models [--check song.wav]
 
@@ -19,7 +19,8 @@ from piano_transcription_inference.models import Regress_onset_offset_frame_velo
 
 def load(path):
     import numpy.core.multiarray as m
-    ok = [m._reconstruct, m.scalar, np.ndarray, np.dtype] + [type(np.dtype(t)) for t in ("f4", "f8", "i8", "i4", "u4", "bool", "S1", "U1", "O")]
+    # by the names in the file: NumPy 2 calls the module numpy._core
+    ok = [(m._reconstruct, "numpy.core.multiarray._reconstruct"), (m.scalar, "numpy.core.multiarray.scalar"), np.ndarray, np.dtype] + [type(np.dtype(t)) for t in ("f4", "f8", "i8", "i4", "u4", "bool", "S1", "U1", "O")]
     with torch.serialization.safe_globals(ok):  # numbers only: the file can't run code
         sd = torch.load(path, map_location="cpu", weights_only=True)["model"]
     net = Net(frames_per_second=100, classes_num=88)
@@ -66,6 +67,7 @@ def main():
     ap.add_argument("weights")
     ap.add_argument("--out", type=Path, default=Path("."))
     ap.add_argument("--check")
+    ap.add_argument("--fp32", action="store_true", help="also save the fp32 build (the app ships fp16 only)")
     a = ap.parse_args()
     net = load(a.weights)
     if a.check:
@@ -79,7 +81,7 @@ def main():
     np.concatenate([window, net.logmel_extractor.melW.detach().numpy().ravel()]).astype("<f4").tofile(a.out / "Guitar_aux.f32")
     x = torch.rand(1, 1, 1001, 229) * 60 - 60
     traced = torch.jit.trace(Core(net).eval(), (x,))
-    for name, prec in (("fp32", ct.precision.FLOAT32), ("fp16", ct.precision.FLOAT16)):
+    for name, prec in [("fp16", ct.precision.FLOAT16)] + ([("fp32", ct.precision.FLOAT32)] if a.fp32 else []):
         ml = ct.convert(traced, inputs=[ct.TensorType(name="logmel", shape=x.shape)],
                         outputs=[ct.TensorType(name=n, dtype=np.float32) for n in ("onset", "offset", "frame", "velocity")],
                         minimum_deployment_target=ct.target.iOS17, convert_to="mlprogram", compute_precision=prec)
