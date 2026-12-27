@@ -3,7 +3,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.27-3"
+let appBuild = "2026.12.27-4"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -69,7 +69,7 @@ struct PlayerWebView: UIViewRepresentable {
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
         let willOpen = SongLibrary.lastOpenedSong() != nil
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)'; window.__appWillOpenSong = \(willOpen);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appHearsWell = \(SungWords.good); window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)'; window.__appWillOpenSong = \(willOpen);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -305,22 +305,24 @@ struct PlayerWebView: UIViewRepresentable {
                 guard let midi = try? Data(contentsOf: song.midiURL) else { return }
                 let tracks = Self.backingTracks(song)
                 let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
+                let captions = (try? String(contentsOf: song.captionsURL, encoding: .utf8)) ?? ""
                 await MainActor.run { [weak self] in
                     guard let self, self.current?.id == song.id else { return } // another song was picked meanwhile
-                    self.send(song, midi: midi, tracks: tracks, tab: tab, autoResume: autoResume)
+                    self.send(song, midi: midi, tracks: tracks, tab: tab, captions: captions, autoResume: autoResume)
                 }
             }
         }
 
-        private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String, autoResume: Bool) {
+        private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String, captions: String, autoResume: Bool) {
             let js = """
             for (let i = 0; !window.__player && i < 100; i++) await new Promise((ok) => setTimeout(ok, 100)); // page still starting
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes), { autoResume });
+            if (captions && window.__player.setCaptions) window.__player.setCaptions(captions);
             if (window.__player.setBacking) await window.__player.setBacking(tracks);
             if (tab && window.__player.setSheet) window.__player.setSheet(tab, { keep: true });
             """
-            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab, "autoResume": autoResume],
+            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab, "captions": captions, "autoResume": autoResume],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }

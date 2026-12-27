@@ -241,7 +241,7 @@ final class CloudSync: NSObject {
 
     // MARK: songs
 
-    private static let songSuffixes: [String] = [".mid", ".ug.json"] + Song.tracks.map { ".\($0).m4a" }
+    private static let songSuffixes: [String] = [".mid", ".ug.json", ".captions.json"] + Song.tracks.map { ".\($0).m4a" }
     private static func title(of name: String) -> String? {
         for s in songSuffixes where name.count > s.count && name.hasSuffix(s) { return String(name.dropLast(s.count)) }
         return nil

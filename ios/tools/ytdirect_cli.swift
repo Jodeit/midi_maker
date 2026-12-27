@@ -24,6 +24,9 @@ struct YTDirectCLI {
             let secs = Double(file.length) / file.processingFormat.sampleRate
             let size = (try? FileManager.default.attributesOfItem(atPath: f.path)[.size] as? Int) ?? 0
             print(String(format: "OK %@  %.1f s audio, %d bytes, %.1f s to get", f.lastPathComponent, secs, size, Date().timeIntervalSince(t)))
+            let caps = (try? Data(contentsOf: dir.appendingPathComponent(YouTubeDirect.captionsFile)))
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            print("captions:", caps.map { "\($0["kind"] ?? "") \($0["lang"] ?? ""), \(($0["events"] as? [Any])?.count ?? 0) events" } ?? "none")
         } catch {
             print("FAILED:", error.localizedDescription)
             exit(1)

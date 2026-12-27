@@ -4,7 +4,9 @@ import Speech
 
 /// The words sung in a vocal track, with their times, heard on the iPad itself (Apple's on-device speech
 /// recognition: SpeechAnalyzer on iPadOS 26, SFSpeechRecognizer on-device before that). The player lines a chord sheet's lyrics up with them, so songs made on the iPad
-/// get lyrics in time without the Mac. Same shape as the Mac's /api/words: [{w, t, end}].
+/// get lyrics in time without the Mac. Same shape as the Mac's /api/words: [{w, t, end, p}]; p, how sure it is, is left
+/// out by the older recognizer: the player shows heard words as lyrics only when they have it (Dec 27, 9 songs against
+/// their real lyrics: 23% of words wrong with SpeechAnalyzer, 49% with SFSpeechRecognizer).
 ///
 /// Measured on "Untitled Hymn" (Dec 14, SpeechAnalyzer): ~1 s for a 4-minute vocal track; line starts within ~0.5 s of the
 /// Mac's whisper words, and closer than whisper to where the singing actually starts.
@@ -188,7 +190,7 @@ enum SungWords {
             throw Failure.noLanguage
         }
         let transcriber = SpeechTranscriber(locale: locale, transcriptionOptions: [], reportingOptions: [],
-                                            attributeOptions: [.audioTimeRange])
+                                            attributeOptions: [.audioTimeRange, .transcriptionConfidence])
         // the speech model is downloaded once by the system if it isn't on the iPad yet
         if let install = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await install.downloadAndInstall()
@@ -205,7 +207,9 @@ enum SungWords {
                     if w.isEmpty { continue }
                     let t = range.start.seconds, end = range.end.seconds
                     guard t.isFinite, end.isFinite else { continue }
-                    out.append(["w": w, "t": (t * 1000).rounded() / 1000, "end": (end * 1000).rounded() / 1000])
+                    let p = run.transcriptionConfidence ?? 0.5
+                    out.append(["w": w, "t": (t * 1000).rounded() / 1000, "end": (end * 1000).rounded() / 1000,
+                                "p": (p * 1000).rounded() / 1000])
                 }
             }
             return out

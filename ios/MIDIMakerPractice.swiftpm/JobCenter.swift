@@ -455,6 +455,7 @@ final class JobCenter: ObservableObject {
                 if job(id)?.hasTab == true, let data = try? String(contentsOf: Self.folder(id).appendingPathComponent("tab.json"), encoding: .utf8) {
                     SongLibrary.saveTab(data, for: out.song)
                 }
+                SongLibrary.saveCaptions(from: Self.folder(id).appendingPathComponent(YouTubeDirect.captionsFile), for: out.song)
                 done(id, song: out.song, report: out.report)
             }
         case .failure(let e):

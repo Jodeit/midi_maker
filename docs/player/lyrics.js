@@ -59,7 +59,7 @@ export function spreadWords(lyrics, end = Infinity) {
     if (l.parts?.length || !l.text || l.t == null) return l;
     const ws = words(l.text);
     const syl = ws.reduce((s, w) => s + w.weight, 0);
-    const next = lyrics.slice(i + 1).find((x) => x.text && x.t != null)?.t ?? end;
+    const next = Math.min(lyrics.slice(i + 1).find((x) => x.text && x.t != null)?.t ?? end, l.end ?? Infinity);
     const span = Math.max(0.3, Math.min(next - l.t - 0.15, syl * 0.45));
     let t = l.t;
     const parts = ws.map((w) => { const p = { t: +t.toFixed(3), text: w.text }; t += (span * w.weight) / syl; return p; });
@@ -141,12 +141,12 @@ export function refineLyrics(lyrics, env) {
   // chord-timed lines keep the times their chords give them: measured against the words speech recognition
   // hears (Dec 10, two real songs), snapping them to phrase starts (placeLines) made them later, not better.
   // The heard words (alignToWords) are what fixes them; placeLines stays for reference.
-  out = leadIn(out, env);
+  if (!lyrics.some((l) => l.caption)) out = leadIn(out, env);
   // words follow the singing: spread over the voiced frames until the next line, then each word moves onto
   // a syllable onset close by
   return out.map((l, i) => {
     if (!l.text || l.parts?.length) return l;
-    const next = out.slice(i + 1).find((x) => x.text)?.t ?? l.t + 6;
+    const next = Math.min(out.slice(i + 1).find((x) => x.text)?.t ?? l.t + 6, l.end ? Math.max(l.end, l.t + 0.5) : Infinity);
     let f0 = Math.round(l.t / env.hop), f1 = Math.round(next / env.hop) - 1;
     while (f1 > f0 && !voiced(env, f1)) f1--;
     const ws = words(l.text), syl = ws.reduce((s, w) => s + w.weight, 0);
@@ -488,4 +488,106 @@ export function alignToWords(lyrics, heard, env = null) {
     if (next && out[i].t >= next.t) out[i] = { ...out[i], t: +Math.max((prev?.t ?? 0) + 0.3, next.t - 1.5).toFixed(3), parts: undefined };
   }
   return { lyrics: out, matched };
+}
+
+// ---------- lyrics for a song without a chord sheet: YouTube's captions, or the words heard in the vocal track ----------
+
+const SOUND = /\[[^\]]*\]|\((?:[^)]*\b(?:music|applause|cheer(?:s|ing)?|laugh(?:s|ter|ing)?|instrumental|silence)\b[^)]*)\)|[♪♫♬♩]/gi;
+const cleanCaption = (s) => s.replace(SOUND, ' ').replace(/^\s*(?:>>+|[-–—])\s*/, '').replace(/^\s*[A-Z][A-Z .'&-]{2,}:\s+/, '')
+  .replace(/[\s\u200b\ufeff]+/g, ' ').trim();
+
+/**
+ * A video's captions as lyrics. `data` = { kind: 'human' | 'auto', events } as the app saved them (events are
+ * YouTube's json3: { tStartMs, dDurationMs, segs: [{ utf8, tOffsetMs }] }). `cut` = seconds of intro the song lost.
+ * Human captions give each line's time (words are placed on the singing later); automatic ones time every word,
+ * so those lines are `fixed`: nothing moves them. Returns null when there's too little to call lyrics.
+ */
+export function captionLines(data, cut = 0) {
+  const auto = data?.kind === 'auto', out = [];
+  const events = (Array.isArray(data?.events) ? data.events : []).filter((e) => e?.segs?.length && isFinite(e.tStartMs))
+    .sort((a, b) => a.tStartMs - b.tStartMs);
+  for (const e of events) {
+    const t = e.tStartMs / 1000 - cut;
+    if (t < -0.5) continue; // in the intro that was cut
+    const line = { t: +Math.max(0, t).toFixed(3) };
+    if (auto) {
+      const parts = [];
+      for (const s of e.segs) {
+        const w = cleanCaption(s.utf8 || '');
+        if (w) parts.push({ t: +Math.max(0, t + (s.tOffsetMs || 0) / 1000).toFixed(3), text: w + ' ' });
+      }
+      if (!parts.length) continue;
+      out.push({ ...line, t: parts[0].t, text: parts.map((p) => p.text).join('').trim(), parts, fixed: true });
+    } else {
+      const text = cleanCaption(e.segs.map((s) => s.utf8 || '').join(''));
+      const last = out[out.length - 1];
+      if (!text || (last && last.text === text && line.t - last.t < 0.3)) continue;
+      out.push({ ...line, text, caption: true, ...(e.dDurationMs > 0 ? { end: +(line.t + e.dDurationMs / 1000).toFixed(3) } : {}) });
+    }
+  }
+  if (out.reduce((n, l) => n + l.text.split(' ').length, 0) < 8) return null;
+  out[0].note = auto ? 'YouTube auto captions' : 'YouTube captions';
+  return out;
+}
+
+/**
+ * Word times for people's captions. Their line times are good already (Dec 27, three songs: about 0.1 s from the
+ * singing), so the vocal track and the heard words only place the words: a line they would move further than
+ * `most` seconds stays where its caption is.
+ */
+export function placeCaptions(lines, env, heard, most = 1.2) {
+  const base = spreadWords(env ? refineLyrics(lines, env) : lines);
+  if (!heard?.length) return base;
+  const near = alignToWords(base, heard, env).lyrics;
+  let prev = -Infinity;
+  return base.map((l, i) => {
+    const n = near[i], next = base[i + 1]?.t ?? Infinity;
+    const ok = n?.heard && Math.abs(n.t - l.t) <= most && n.t > prev && n.parts[n.parts.length - 1].t < Math.max(next, l.end ?? 0) + most;
+    const out = ok ? n : l;
+    prev = out.parts?.length ? out.parts[out.parts.length - 1].t : out.t;
+    return out;
+  });
+}
+
+/** Heard by a recognizer good enough to show its words as lyrics (those give each word a confidence, p). */
+export const heardWell = (heard) => !!heard?.length && heard.some((h) => h.p != null);
+
+/**
+ * The words heard in the vocal track as lyric lines: a new line where the singer rests, or at the widest gap of a
+ * long run. Words heard where nobody sings (`env`) are dropped; unsure ones are marked. Null when it isn't singing:
+ * a few stray words, or mostly guesses.
+ */
+export function heardLines(heard, env = null) {
+  if (!heardWell(heard)) return null;
+  const sings = (h) => {
+    if (!env) return true;
+    for (let f = Math.floor((h.t - 0.1) / env.hop), e = Math.ceil((Math.max(h.end ?? 0, h.t) + 0.1) / env.hop); f <= e; f++) if (voiced(env, f)) return true;
+    return false;
+  };
+  const W = [];
+  for (const h of heard) {
+    const w = String(h.w).trim();
+    if (!norm(w)) continue; // punctuation on its own
+    if (sings(h)) W.push({ t: h.t, end: Math.max(h.end ?? h.t, h.t), text: w, p: h.p ?? 0.5 });
+  }
+  if (W.length < 8 || W.map((w) => w.p).sort((a, b) => a - b)[W.length >> 1] < 0.3) return null;
+  const REST = 0.7, MOST = 10;
+  const out = [];
+  const add = (a, b) => { // words a..b-1: one line, or two if it's long
+    if (b - a > MOST) {
+      let k = a + 3, g = -Infinity;
+      for (let i = a + 3; i <= b - 3; i++) {
+        const gap = W[i].t - W[i - 1].end + (/[.,!?;]$/.test(W[i - 1].text) ? 0.3 : 0);
+        if (gap > g + 1e-6) { g = gap; k = i; }
+      }
+      add(a, k); add(k, b);
+      return;
+    }
+    const parts = W.slice(a, b).map((w) => ({ t: +w.t.toFixed(3), text: w.text + ' ', ...(w.p < 0.3 ? { unsure: true } : {}) }));
+    out.push({ t: parts[0].t, text: parts.map((p) => p.text).join('').trim(), parts, fixed: true });
+  };
+  let from = 0;
+  for (let i = 1; i <= W.length; i++) if (i === W.length || W[i].t - W[i - 1].end > REST) { add(from, i); from = i; }
+  out[0].note = 'Heard in the recording';
+  return out;
 }

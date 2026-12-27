@@ -23,6 +23,8 @@ struct Song: Identifiable, Equatable {
     }
     /// The Ultimate Guitar tab saved with this song (the page's data), if any: the player lines its chords up.
     var tabURL: URL { midiURL.deletingPathExtension().appendingPathExtension("ug").appendingPathExtension("json") }
+    /// The YouTube video's captions (YouTubeDirect.captions), if it had any: lyrics when there is no tab.
+    var captionsURL: URL { midiURL.deletingPathExtension().appendingPathExtension("captions").appendingPathExtension("json") }
     var hasTab: Bool { FileManager.default.fileExists(atPath: tabURL.path) }
 
     var backing: [String: URL] {
@@ -164,6 +166,7 @@ enum SongLibrary {
         try? fm.removeItem(at: song.midiURL)
         for t in Song.tracks { try? fm.removeItem(at: song.backingURL(t)) }
         try? fm.removeItem(at: song.tabURL)
+        try? fm.removeItem(at: song.captionsURL)
         movePlayed(from: song.title, to: nil)
         movePractice(from: song.title, to: nil)
         CloudSync.shared.songRemoved(song.title) // and on your other devices
@@ -183,9 +186,9 @@ enum SongLibrary {
                 try? fm.setAttributes([.modificationDate: now], ofItemAtPath: new.backingURL(t).path)
             }
         }
-        if fm.fileExists(atPath: song.tabURL.path) {
-            if (try? fm.moveItem(at: song.tabURL, to: new.tabURL)) != nil {
-                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: new.tabURL.path)
+        for (from, to) in [(song.tabURL, new.tabURL), (song.captionsURL, new.captionsURL)] where fm.fileExists(atPath: from.path) {
+            if (try? fm.moveItem(at: from, to: to)) != nil {
+                try? fm.setAttributes([.modificationDate: now], ofItemAtPath: to.path)
             }
         }
         movePlayed(from: song.title, to: new.title)
@@ -197,6 +200,14 @@ enum SongLibrary {
 
     static func saveTab(_ data: String, for song: Song) {
         try? data.write(to: song.tabURL, atomically: true, encoding: .utf8)
+    }
+
+    /// The captions a job got with the song's audio, in place of any from an earlier try.
+    static func saveCaptions(from file: URL, for song: Song) {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: file.path) else { return }
+        try? fm.removeItem(at: song.captionsURL)
+        try? fm.copyItem(at: file, to: song.captionsURL)
     }
 
     /// "Song - Artist" as a file name.
