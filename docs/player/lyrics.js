@@ -493,7 +493,7 @@ export function alignToWords(lyrics, heard, env = null) {
 // ---------- lyrics for a song without a chord sheet: YouTube's captions, or the words heard in the vocal track ----------
 
 const SOUND = /\[[^\]]*\]|\((?:[^)]*\b(?:music|applause|cheer(?:s|ing)?|laugh(?:s|ter|ing)?|instrumental|silence|door|phone|footsteps|chatter|engine|thunder|wind|crowd|sighs?|gasps?|coughs?|creak(?:s|ing)|ringing|beep(?:s|ing)|bark(?:s|ing)|whistl(?:es|ing))\b[^)]*)\)|[♪♫♬♩]/gi;
-const cleanCaption = (s) => s.replace(/<[^>]*>/g, ' ').replace(SOUND, ' ').replace(/^\s*(?:>>+|[-–—])\s*/, '').replace(/^\s*(?:[A-Z][A-Z .'&-]{2,})?:\s*/, '')
+const cleanCaption = (s) => s.replace(/<[^>]*>/g, ' ').replace(/^\s*(?:\([^()]* [^()]*ing\)\s*)+$/i, ' ').replace(SOUND, ' ').replace(/^\s*(?:>>+|[-–—])\s*/, '').replace(/^\s*(?:[A-Z][A-Z .'&-]{2,})?:\s*/, '')
   .replace(/[\s\u200b\ufeff]+/g, ' ').trim();
 
 /** A line typed in capitals, in ordinary writing. */

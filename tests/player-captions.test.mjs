@@ -20,7 +20,7 @@ const RATE = 8000, x = new Int16Array(40 * RATE);
 for (let i = 12 * RATE; i < 36 * RATE; i++) x[i] = 8000 * Math.sin(i * 0.3);
 assert.ok(refineLyrics(h, vocalEnvelope(x, RATE))[0].parts.every((p) => p.t < 15.3), 'refined words stay in the caption');
 // captions typed in capitals, with markup and more sound notes
-const caps = captionLines({ kind: 'human', events: [ev(1, 2, "PAPER BOATS<br>AND I'M DRIFTING"), ev(4, 2, '(door creaking)'), ev(6, 2, ': WHERE AM I GOING NOW')] });
+const caps = captionLines({ kind: 'human', events: [ev(1, 2, "PAPER BOATS<br>AND I'M DRIFTING"), ev(4, 2, '(door creaking)'), ev(5, 1, '(lock clicking) (fabric rustling)'), ev(6, 2, ': WHERE AM I GOING NOW')] });
 assert.deepEqual(caps.map((l) => l.text), ["Paper boats and I'm drifting", 'Where am I going now']);
 // heard words place the words of a line, but never drag a line away from its caption
 {
