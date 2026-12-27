@@ -27,7 +27,7 @@ enum SungWords {
     /// SpeechAnalyzer (iPadOS 26): as good as the Mac's whisper. Before that only SFSpeechRecognizer, which
     /// hears fewer words and some wrongly (Untitled Hymn: 9 lines over 2 s off vs 1), so the Mac goes first.
     static var good: Bool {
-        if #available(iOS 26.0, *) { return true }
+        if #available(iOS 26.0, *) { return SpeechTranscriber.isAvailable }
         return false
     }
 
@@ -36,8 +36,9 @@ enum SungWords {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         try wav.write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
-        if #available(iOS 26.0, *) {
-            if let w = try? await recognize(url), !w.isEmpty { return w }
+        // nothing heard is an answer too (a song without singing): the older recognizer is only for when this one can't run
+        if #available(iOS 26.0, *), SpeechTranscriber.isAvailable {
+            if let w = try? await recognize(url) { return w }
         }
         return try await recognizeOld(url)
     }

@@ -492,9 +492,12 @@ export function alignToWords(lyrics, heard, env = null) {
 
 // ---------- lyrics for a song without a chord sheet: YouTube's captions, or the words heard in the vocal track ----------
 
-const SOUND = /\[[^\]]*\]|\((?:[^)]*\b(?:music|applause|cheer(?:s|ing)?|laugh(?:s|ter|ing)?|instrumental|silence)\b[^)]*)\)|[♪♫♬♩]/gi;
-const cleanCaption = (s) => s.replace(SOUND, ' ').replace(/^\s*(?:>>+|[-–—])\s*/, '').replace(/^\s*[A-Z][A-Z .'&-]{2,}:\s+/, '')
+const SOUND = /\[[^\]]*\]|\((?:[^)]*\b(?:music|applause|cheer(?:s|ing)?|laugh(?:s|ter|ing)?|instrumental|silence|door|phone|footsteps|chatter|engine|thunder|wind|crowd|sighs?|gasps?|coughs?|creak(?:s|ing)|ringing|beep(?:s|ing)|bark(?:s|ing)|whistl(?:es|ing))\b[^)]*)\)|[♪♫♬♩]/gi;
+const cleanCaption = (s) => s.replace(/<[^>]*>/g, ' ').replace(SOUND, ' ').replace(/^\s*(?:>>+|[-–—])\s*/, '').replace(/^\s*(?:[A-Z][A-Z .'&-]{2,})?:\s*/, '')
   .replace(/[\s\u200b\ufeff]+/g, ' ').trim();
+
+/** A line typed in capitals, in ordinary writing. */
+const calm = (s) => s.toLowerCase().replace(/^[^\p{L}]*\p{L}/u, (c) => c.toUpperCase()).replace(/\bi(?=$|[^\p{L}\p{N}])/gu, 'I');
 
 /**
  * A video's captions as lyrics. `data` = { kind: 'human' | 'auto', events } as the app saved them (events are
@@ -526,6 +529,8 @@ export function captionLines(data, cut = 0) {
     }
   }
   if (out.reduce((n, l) => n + l.text.split(' ').length, 0) < 8) return null;
+  const letters = out.map((l) => l.text).join('').replace(/[^\p{L}]/gu, '');
+  if (!auto && letters.replace(/[^\p{Lu}]/gu, '').length > letters.length * 0.85) for (const l of out) l.text = calm(l.text);
   out[0].note = auto ? 'YouTube auto captions' : 'YouTube captions';
   return out;
 }
