@@ -211,7 +211,9 @@ final class CloudSync: NSObject {
                 setStatus("On. \(songs == 1 ? "1 song" : "\(songs) songs") in iCloud, synced with your other devices.")
                 if changedSongs { NotificationCenter.default.post(name: CloudSync.changed, object: nil) }
                 guard !apply.isEmpty, let write = writePage else { completion?(); return }
-                let reload = !firstApplied && !songOpen() && apply.keys.contains { CloudSync.startupKeys.contains($0) }
+                // after a wipe the page runs on its defaults: reload even with a song open, or it saves them over yours
+                let wiped = merged?.wiped == true
+                let reload = (wiped || (!firstApplied && !songOpen())) && apply.keys.contains { CloudSync.startupKeys.contains($0) }
                 write(apply) { [self] ok in
                     q.async { [self] in
                         if ok {
@@ -374,19 +376,22 @@ final class CloudSync: NSObject {
 
     /// Notes what the page changed since last time, merges in the other devices, and returns what the page should set
     /// (a nil value removes the key).
-    private func mergeState(page: [String: String], others: [DeviceState]) -> (apply: [String: String?], pendingSeen: [String: String?], pendingPractice: PracticeLog) {
+    private func mergeState(page: [String: String], others: [DeviceState]) -> (apply: [String: String?], pendingSeen: [String: String?], pendingPractice: PracticeLog, wiped: Bool) {
         let now = Date().timeIntervalSince1970
         let first = local.seen.isEmpty && local.keys.isEmpty
-        // 1. this device's own changes. The very first time, everything counts as old, so a device that's new to iCloud
-        // takes the others' settings and progress instead of overwriting them with its fresh defaults.
-        for (k, v) in page where !CloudSync.excluded.contains(k) && k != CloudSync.practiceKey && local.seen[k] != .some(.some(v)) {
-            local.keys[k] = Stamped(v: v, t: first ? 0 : now)
-        }
-        // keys the page removed. If most of them went at once, the page's storage was wiped (not you): those come back
-        // from iCloud instead of being deleted everywhere.
+        // Did the page's storage get wiped (not by you)? Then most keys it had are gone at once.
         let gone = local.seen.filter { $0.value != nil && page[$0.key] == nil && !CloudSync.excluded.contains($0.key) && $0.key != CloudSync.practiceKey }
         let kept = local.seen.values.filter { $0 != nil }.count
-        if gone.count <= 10 || gone.count * 2 < kept {
+        let wiped = gone.count > 10 && gone.count * 2 >= kept
+        // 1. this device's own changes. The very first time, everything counts as old, so a device that's new to iCloud
+        // takes the others' settings and progress instead of overwriting them with its fresh defaults. The same after a
+        // wipe: what the page has then is the defaults it starts with, and the saved values go back in below.
+        for (k, v) in page where !CloudSync.excluded.contains(k) && k != CloudSync.practiceKey && local.seen[k] != .some(.some(v)) {
+            if wiped && local.keys[k] != nil { continue }
+            local.keys[k] = Stamped(v: v, t: first || wiped ? 0 : now)
+        }
+        // keys the page removed (after a wipe they come back instead of being deleted everywhere)
+        if !wiped {
             for k in gone.keys { local.keys[k] = Stamped(v: nil, t: now) }
         }
         // practice: what the page added since the merged log was last handed to it is this device's own time
@@ -423,7 +428,7 @@ final class CloudSync: NSObject {
             SongLibrary.applyPracticeLog(songs: pendingPractice.songs.mapValues { $0.secs }, days: pendingPractice.days)
         }
         local.save()
-        return (apply, pendingSeen, pendingPractice)
+        return (apply, pendingSeen, pendingPractice, wiped)
     }
 
     private func writeOwnState(root: URL) {
