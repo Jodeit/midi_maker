@@ -197,12 +197,19 @@ struct YTSongRow: View {
                         .frame(width: 96, height: 54)
                         .overlay(Color.black.opacity(mine ? 0.45 : 0.15))
                         .overlay { playMark }
+                        .overlay(alignment: .bottomTrailing) {
+                            if let l = video.length {
+                                Text(l).font(.caption2.monospacedDigit()).foregroundStyle(.white)
+                                    .padding(.horizontal, 4).padding(.vertical, 1)
+                                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 3)).padding(3)
+                            }
+                        }
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                         VStack(alignment: .leading, spacing: 3) {
                             Text(video.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
                             HStack(spacing: 4) {
                                 if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(KeysTheme.accent(light)) }
-                                Text(video.details).lineLimit(1)
+                                Text(video.listDetails).lineLimit(1)
                             }
                             .font(.caption).foregroundStyle(.secondary)
                         }

@@ -599,6 +599,9 @@ private struct AddSongSheet: View {
     /// Plays results in the list, and the ones already added from it.
     @StateObject private var listPreview = ListPreview()
     @State private var made: Set<String> = []
+    /// Results order: "views" (most watched first) or "newest". Remembered.
+    @AppStorage("youTubeSort") private var sort = "views"
+    private var sortedResults: [YTResult] { sort == "newest" ? YouTubeFinder.byNewest(results) : YouTubeFinder.byViews(results) }
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
     @State private var resultsFor = ""
@@ -844,7 +847,14 @@ private struct AddSongSheet: View {
             } else {
                 if searchingNow { HStack(spacing: 10) { ProgressView(); Text("Searching YouTube…") } }
                 if let searchError { Text(searchError).foregroundStyle(.orange) }
-                ForEach(results) { v in
+                if results.count > 1 {
+                    Picker("Sort by", selection: $sort) {
+                        Text("Most viewed").tag("views")
+                        Text("Newest").tag("newest")
+                    }
+                    .pickerStyle(.segmented)
+                }
+                ForEach(sortedResults) { v in
                     YTSongRow(video: v, preview: listPreview, made: made.contains(v.id)) { makeFromList(v) } onWatch: {
                         listPreview.stop(); preview = v
                     }

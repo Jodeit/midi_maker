@@ -9,6 +9,8 @@ struct YTResult: Identifiable, Decodable, Hashable {
     let duration: Double?
     let thumb: String
     let official: Bool
+    /// How long ago it went up, as YouTube says it ("11 months ago").
+    var published: String? = nil
 
     var link: String { "https://www.youtube.com/watch?v=\(id)" }
 
@@ -18,6 +20,27 @@ struct YTResult: Identifiable, Decodable, Hashable {
         if let v = views { parts.append(Self.short(v) + " views") }
         if let d = duration, d > 0 { parts.append(String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)) }
         return parts.joined(separator: " · ")
+    }
+
+    var length: String? {
+        guard let d = duration, d > 0 else { return nil }
+        let t = Int(d)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// "198M views · 11 months ago · Bruno Mars": what the list is sorted by first, so a narrow row doesn't cut it.
+    var listDetails: String {
+        [views.map { Self.short($0) + " views" }, published, channel.isEmpty ? nil : channel].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Roughly how many days ago it went up; nil when YouTube didn't say.
+    var ageInDays: Double? {
+        guard let words = published?.lowercased().split(separator: " "),
+              let i = words.firstIndex(where: { Double($0) != nil }), i + 1 < words.count, let n = Double(words[i]) else { return nil }
+        let unit = words[i + 1]
+        for (name, days) in [("second", 1 / 86400.0), ("minute", 1 / 1440.0), ("hour", 1 / 24.0), ("day", 1), ("week", 7), ("month", 30.4), ("year", 365)]
+        where unit.hasPrefix(name) { return n * days }
+        return nil
     }
 
     static func short(_ n: Int) -> String {
@@ -30,7 +53,7 @@ struct YTResult: Identifiable, Decodable, Hashable {
     }
 }
 
-/// Searches YouTube straight from this device (no Mac, no API key), most watched first. Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
+/// Searches YouTube straight from this device (no Mac, no API key). Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
 enum YouTubeFinder {
     struct Failure: LocalizedError { var errorDescription: String? }
 
@@ -47,7 +70,7 @@ enum YouTubeFinder {
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure(errorDescription: "YouTube didn't answer the search (\(code)).") }
-        return byViews(parse(d))
+        return parse(d)
     }
 
     static func parse(_ d: Data) -> [YTResult] {
@@ -78,7 +101,8 @@ enum YouTubeFinder {
         let official = title.lowercased().contains("official") || low.hasSuffix("vevo") || low.hasSuffix(" - topic")
             || styles.contains { $0.contains("VERIFIED") }
         return YTResult(id: id, title: title, channel: channel, views: Int(text(v["viewCountText"]).filter(\.isNumber)),
-                        duration: length, thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: official)
+                        duration: length, thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: official,
+                        published: text(v["publishedTimeText"]).isEmpty ? nil : text(v["publishedTimeText"]))
     }
 
     private static func text(_ t: Any?) -> String {
@@ -91,6 +115,14 @@ enum YouTubeFinder {
         let parts = s.split(separator: ":").map { Double($0) }
         guard parts.count > 1, !parts.contains(nil) else { return nil }
         return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
+    }
+
+    /// Newest first. YouTube only says "2 years ago", so videos of the same age go by views; unknown ages go last.
+    static func byNewest(_ list: [YTResult]) -> [YTResult] {
+        byViews(list).enumerated().sorted { a, b in
+            let x = a.element.ageInDays ?? .infinity, y = b.element.ageInDays ?? .infinity
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
     }
 
     /// Most watched first (Tom's choice). Videos without a count go last, in YouTube's order.
