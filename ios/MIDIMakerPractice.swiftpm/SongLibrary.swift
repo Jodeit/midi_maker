@@ -16,6 +16,27 @@ struct Song: Identifiable, Equatable {
     var title: String { midiURL.deletingPathExtension().lastPathComponent }
     var isDemo: Bool { DemoCatalog.isDemo(title) }
 
+    /// Splits "Song Title - Artist" on the last separator into (songTitle, artist).
+    var songTitle: String {
+        for sep in [" - ", " \u{2013} ", " \u{2014} "] {
+            if let r = title.range(of: sep, options: .backwards) {
+                let left = String(title[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                if !left.isEmpty { return left }
+            }
+        }
+        return title
+    }
+
+    var artist: String {
+        for sep in [" - ", " \u{2013} ", " \u{2014} "] {
+            if let r = title.range(of: sep, options: .backwards) {
+                let right = String(title[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if !right.isEmpty { return right }
+            }
+        }
+        return ""
+    }
+
     /// Backing tracks in the order the player lists them, and the file each lives in.
     static let tracks = ["vocals", "band", "song", "drums", "bass", "guitar", "piano", "other"]
     func backingURL(_ track: String) -> URL {

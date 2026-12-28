@@ -76,6 +76,8 @@ struct MakeMIDIView: View {
     private func dismiss() { if let onClose { onClose() } else { envDismiss() } }
     @AppStorage("backend") private var savedBackend = ""
     @AppStorage(MacLink.key) private var useMac = false
+    @AppStorage("songsSort") private var sortMode = "recent"
+    @AppStorage("songsGroupArtist") private var groupByArtist = false
     private var backend: String { useMac ? savedBackend : "" }
     @ObservedObject private var center = JobCenter.shared
     @State private var showTabs = false
@@ -92,23 +94,98 @@ struct MakeMIDIView: View {
     @State private var downloadingDemo: String?
     @State private var error: String?
 
-    /// User songs listed before "Show all".
-    static let shortList = 12
+    /// User songs listed before "Show all" in flat view.
+    static let shortList = 24
 
     private var userSongs: [Song] { library.filter { !$0.isDemo } }
     private var demoSongs: [Song] { library.filter { $0.isDemo } }
 
-    /// Songs shown in the main section: search matches everything; otherwise your own songs (or demos if none yet).
-    private var shownSongs: [Song] {
-        let q = filter.trimmingCharacters(in: .whitespaces)
-        if !q.isEmpty { return library.filter { $0.title.localizedCaseInsensitiveContains(q) } }
-        let base = userSongs.isEmpty ? library : userSongs
-        return showAll ? base : Array(base.prefix(Self.shortList))
+    private static func sortKey(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["The ", "A ", "An "] {
+            if t.range(of: prefix, options: [.anchored, .caseInsensitive]) != nil {
+                return String(t.dropFirst(prefix.count))
+            }
+        }
+        return t
     }
 
-    private var mainCount: Int { userSongs.isEmpty ? library.count : userSongs.count }
+    private func sortedSongs(_ list: [Song]) -> [Song] {
+        switch sortMode {
+        case "title":
+            return list.sorted {
+                let a = Self.sortKey($0.songTitle), b = Self.sortKey($1.songTitle)
+                let c = a.localizedCaseInsensitiveCompare(b)
+                return c == .orderedSame ? $0.artist.localizedCaseInsensitiveCompare($1.artist) == .orderedAscending : c == .orderedAscending
+            }
+        case "artist":
+            return list.sorted {
+                let a = Self.sortKey($0.artist), b = Self.sortKey($1.artist)
+                if a.isEmpty != b.isEmpty { return !a.isEmpty }
+                let c = a.localizedCaseInsensitiveCompare(b)
+                return c == .orderedSame
+                    ? Self.sortKey($0.songTitle).localizedCaseInsensitiveCompare(Self.sortKey($1.songTitle)) == .orderedAscending
+                    : c == .orderedAscending
+            }
+        default:
+            return list // SongLibrary.all() is already sorted by most recently played/made
+        }
+    }
 
-    /// Concise single-line metadata: "Played today · 6 parts · Tab"
+    /// Filtered & sorted songs for the main area.
+    private var mainSongsAll: [Song] {
+        let q = filter.trimmingCharacters(in: .whitespaces)
+        let base = !q.isEmpty ? library.filter { $0.title.localizedCaseInsensitiveContains(q) } : (userSongs.isEmpty ? library : userSongs)
+        return sortedSongs(base)
+    }
+
+    private var shownSongs: [Song] {
+        let all = mainSongsAll
+        if !filter.isEmpty || groupByArtist || showAll { return all }
+        return Array(all.prefix(Self.shortList))
+    }
+
+    private struct ArtistGroup: Identifiable {
+        let name: String
+        let songs: [Song]
+        var id: String { name }
+    }
+
+    private var artistGroups: [ArtistGroup] {
+        var byKey: [String: (label: String, songs: [Song])] = [:]
+        for s in mainSongsAll {
+            let label = s.artist.isEmpty ? "Other" : s.artist
+            let key = label.lowercased()
+            if var existing = byKey[key] {
+                existing.songs.append(s)
+                byKey[key] = existing
+            } else {
+                byKey[key] = (label, [s])
+            }
+        }
+        let sortedKeys = byKey.keys.sorted { k1, k2 in
+            if k1 == "other" { return false }
+            if k2 == "other" { return true }
+            return Self.sortKey(byKey[k1]!.label).localizedCaseInsensitiveCompare(Self.sortKey(byKey[k2]!.label)) == .orderedAscending
+        }
+        return sortedKeys.map { k in
+            let entry = byKey[k]!
+            let list = sortMode == "recent" ? entry.songs : entry.songs.sorted {
+                Self.sortKey($0.songTitle).localizedCaseInsensitiveCompare(Self.sortKey($1.songTitle)) == .orderedAscending
+            }
+            return ArtistGroup(name: entry.label, songs: list)
+        }
+    }
+
+    private var sortLabel: String {
+        switch sortMode {
+        case "title": return "Title"
+        case "artist": return "Artist"
+        default: return "Recent"
+        }
+    }
+
+    /// Concise metadata for the row's ⋯ menu header: "Played today · 6 parts · Tab"
     static func details(_ song: Song) -> String {
         if song.isDemo {
             var bits: [String] = []
@@ -130,61 +207,69 @@ struct MakeMIDIView: View {
     }
 
     @ViewBuilder
-    private func songRow(_ song: Song) -> some View {
-        HStack(spacing: 8) {
+    private func songRow(_ song: Song, hideArtist: Bool = false) -> some View {
+        HStack(spacing: 6) {
             Button { onOpen(song); dismiss() } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text(song.title)
-                                .foregroundStyle(Color.primary)
-                                .lineLimit(2)
-                            if song.isDemo && !filter.isEmpty {
-                                Text("Demo")
-                                    .font(.caption2.weight(.semibold))
-                                    .padding(.horizontal, 6).padding(.vertical, 2)
-                                    .background(Color.accentColor.opacity(0.16), in: Capsule())
-                                    .foregroundStyle(Color.accentColor)
-                            }
-                        }
-                        Text(Self.details(song))
+                HStack(spacing: 6) {
+                    Text(hideArtist ? song.songTitle : song.songTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if !hideArtist && !song.artist.isEmpty {
+                        Text(song.artist)
                             .font(.caption)
                             .foregroundStyle(Color.secondary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 4)
+                    if song.isDemo && !filter.isEmpty {
+                        Text("Demo")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                            .foregroundStyle(Color.accentColor)
+                    } else if song.hasTab {
+                        Text("Tab")
+                            .font(.caption2.weight(.medium))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Color.secondary.opacity(0.15), in: Capsule())
+                            .foregroundStyle(Color.secondary)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
 
             Menu {
-                Button { renaming = song; newName = song.title; renameError = nil } label: {
-                    Label("Rename", systemImage: "pencil")
+                Section(Self.details(song)) {
+                    Button { renaming = song; newName = song.title; renameError = nil } label: {
+                        Label("Rename", systemImage: "pencil")
+                    }
+                    ShareLink(item: song.midiURL) {
+                        Label("Share MIDI", systemImage: "square.and.arrow.up")
+                    }
+                    if Pipeline.canRewrite(song) {
+                        Menu {
+                            Button("Let Keys choose") { JobCenter.shared.rewriteNotes(of: song, style: .auto) }
+                            Button("For guitar songs") { JobCenter.shared.rewriteNotes(of: song, style: .guitar) }
+                            Button("For piano and full bands") { JobCenter.shared.rewriteNotes(of: song, style: .piano) }
+                        } label: { Label("Write notes again", systemImage: "arrow.clockwise") }
+                    }
                 }
-                ShareLink(item: song.midiURL) {
-                    Label("Share MIDI", systemImage: "square.and.arrow.up")
-                }
-                if Pipeline.canRewrite(song) {
-                    Menu {
-                        Button("Let Keys choose") { JobCenter.shared.rewriteNotes(of: song, style: .auto) }
-                        Button("For guitar songs") { JobCenter.shared.rewriteNotes(of: song, style: .guitar) }
-                        Button("For piano and full bands") { JobCenter.shared.rewriteNotes(of: song, style: .piano) }
-                    } label: { Label("Write notes again", systemImage: "arrow.clockwise") }
-                }
-                Divider()
                 Button(role: .destructive) { SongLibrary.delete(song); refreshLibrary() } label: {
                     Label("Delete", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.subheadline)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 26, height: 26)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
         }
+        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 8))
         .contextMenu {
             Button { renaming = song; newName = song.title; renameError = nil } label: { Label("Rename", systemImage: "pencil") }
             ShareLink(item: song.midiURL) { Label("Share MIDI", systemImage: "square.and.arrow.up") }
@@ -197,6 +282,38 @@ struct MakeMIDIView: View {
             }
             Button(role: .destructive) { SongLibrary.delete(song); refreshLibrary() } label: { Label("Delete", systemImage: "trash") }
         }
+    }
+
+    @ViewBuilder
+    private var sortGroupMenu: some View {
+        Menu {
+            Section("Sort by") {
+                Button { sortMode = "recent" } label: {
+                    Label("Recent", systemImage: sortMode == "recent" ? "checkmark" : "clock")
+                }
+                Button { sortMode = "title" } label: {
+                    Label("Song title", systemImage: sortMode == "title" ? "checkmark" : "textformat.abc")
+                }
+                Button { sortMode = "artist" } label: {
+                    Label("Artist", systemImage: sortMode == "artist" ? "checkmark" : "person")
+                }
+            }
+            Section {
+                Button { withAnimation { groupByArtist.toggle() } } label: {
+                    Label("Group by artist", systemImage: groupByArtist ? "checkmark" : "rectangle.3.group")
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: groupByArtist ? "rectangle.3.group" : "arrow.up.arrow.down")
+                Text(groupByArtist ? "Artist" : sortLabel)
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 8).padding(.vertical, 5)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .foregroundStyle(Color.accentColor)
+        }
+        .buttonStyle(.borderless)
     }
 
     var body: some View {
@@ -228,45 +345,69 @@ struct MakeMIDIView: View {
                         }
                         .buttonStyle(.borderless)
                     }
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 4, trailing: 0))
                     .listRowBackground(Color.clear)
                 }
 
                 if !library.isEmpty {
+                    // Compact search + sort/group row
                     Section {
-                        if library.count > 5 {
-                            HStack(spacing: 8) {
-                                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                                TextField("Find a song", text: $filter)
-                                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                                if !filter.isEmpty {
-                                    Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                        .buttonStyle(.borderless)
-                                }
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass").font(.caption).foregroundStyle(.secondary)
+                            TextField("Find a song", text: $filter)
+                                .font(.subheadline)
+                                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            if !filter.isEmpty {
+                                Button { filter = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                    .buttonStyle(.borderless)
                             }
+                            sortGroupMenu
                         }
-                        ForEach(shownSongs) { song in
-                            songRow(song)
-                        }
-                        .onDelete { idx in
-                            let shown = shownSongs
-                            for i in idx { SongLibrary.delete(shown[i]) }
-                            refreshLibrary()
-                        }
-                        if filter.isEmpty && mainCount > Self.shortList {
-                            Button(showAll ? "Show fewer" : "Show all \(mainCount) songs") { withAnimation { showAll.toggle() } }
-                        } else if !filter.isEmpty && shownSongs.isEmpty {
-                            Text("No song matching \u{201C}\(filter)\u{201D}.").foregroundStyle(.secondary)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 10))
+
+                        if !groupByArtist {
+                            ForEach(shownSongs) { song in
+                                songRow(song)
+                            }
+                            .onDelete { idx in
+                                let shown = shownSongs
+                                for i in idx { SongLibrary.delete(shown[i]) }
+                                refreshLibrary()
+                            }
+                            if filter.isEmpty && mainSongsAll.count > Self.shortList {
+                                Button(showAll ? "Show fewer" : "Show all \(mainSongsAll.count) songs") { withAnimation { showAll.toggle() } }
+                                    .font(.subheadline)
+                            } else if !filter.isEmpty && shownSongs.isEmpty {
+                                Text("No song matching \u{201C}\(filter)\u{201D}.").font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        } else if !filter.isEmpty && artistGroups.isEmpty {
+                            Text("No song matching \u{201C}\(filter)\u{201D}.").font(.subheadline).foregroundStyle(.secondary)
                         }
                     } header: {
                         HStack {
-                            Text(userSongs.isEmpty ? "Starter demos" : "Your songs")
+                            Text(userSongs.isEmpty ? "Starter demos" : "Your songs (\(mainSongsAll.count))")
                             Spacer()
                             if let week = SongLibrary.weekLine {
                                 Text(week.replacingOccurrences(of: "This week: ", with: "").replacingOccurrences(of: " practiced", with: " this week"))
                                     .font(.caption)
                                     .textCase(nil)
                                     .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+
+                    if groupByArtist {
+                        ForEach(artistGroups) { group in
+                            Section {
+                                ForEach(group.songs) { song in
+                                    songRow(song, hideArtist: true)
+                                }
+                                .onDelete { idx in
+                                    for i in idx { SongLibrary.delete(group.songs[i]) }
+                                    refreshLibrary()
+                                }
+                            } header: {
+                                Text(group.songs.count > 1 ? "\(group.name) (\(group.songs.count))" : group.name)
                             }
                         }
                     }
@@ -285,11 +426,8 @@ struct MakeMIDIView: View {
                             }
                             ForEach(missingDemos) { item in
                                 Button { redownloadDemo(item) } label: {
-                                    HStack {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(item.title).foregroundStyle(Color.primary)
-                                            Text(item.subtitle).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-                                        }
+                                    HStack(spacing: 6) {
+                                        Text(item.title).font(.subheadline).foregroundStyle(Color.primary).lineLimit(1)
                                         Spacer()
                                         if downloadingDemo == item.id {
                                             ProgressView()
@@ -301,10 +439,11 @@ struct MakeMIDIView: View {
                                 }
                                 .buttonStyle(.borderless)
                                 .disabled(downloadingDemo != nil)
+                                .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 10))
                             }
                         } label: {
                             HStack(spacing: 6) {
-                                Text("Starter demos")
+                                Text("Starter demos").font(.subheadline)
                                 Text("\(demoSongs.count + missingDemos.count)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -315,6 +454,7 @@ struct MakeMIDIView: View {
 
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }.keysRows() }
+            .environment(\.defaultMinListRowHeight, 34)
             .keysFormStyle()
             .onAppear {
                 DemoCatalog.seedIfNeeded()
