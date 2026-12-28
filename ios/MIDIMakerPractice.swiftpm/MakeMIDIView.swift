@@ -668,7 +668,6 @@ private struct AddSongSheet: View {
                             }
                         }
                     }
-                    .onChange(of: link) { typed() }
                 } else if source == "timings" {
                     Section {
                         Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
@@ -721,7 +720,6 @@ private struct AddSongSheet: View {
                     } footer: {
                         Text("Your Mac downloads and processes the song on the same Wi-Fi or Tailscale.")
                     }
-                    .onChange(of: link) { typed() }
 
                     if searchingNow || !results.isEmpty || searchError != nil {
                         Section(resultsFor.isEmpty ? "Results" : "Results for \u{201C}\(resultsFor)\u{201D}") {
@@ -769,6 +767,8 @@ private struct AddSongSheet: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }.keysRows() }
             .keysFormStyle()
+            // on the whole form: the box can be in the top bar, and a section there missed its first change
+            .onChange(of: link) { typed() }
             .contentMargins(.top, short ? 8 : nil, for: .scrollContent)
             .scrollDismissesKeyboard(.immediately)
             .navigationTitle(sourceTitle)
@@ -889,6 +889,7 @@ private struct AddSongSheet: View {
         suggestTask?.cancel()
         let q = link.trimmingCharacters(in: .whitespaces)
         if q != tapped { tapped = "" }
+        guard source == "ipad" || source == "link" else { return }
         if isLink || q.isEmpty || q == tapped || (source == "link" && q == resultsFor) { suggestions = []; return }
         suggestTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
