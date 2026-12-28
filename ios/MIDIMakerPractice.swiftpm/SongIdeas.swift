@@ -165,7 +165,7 @@ enum SongIdeas {
 
     // MARK: YouTube Music
 
-    private static let slowDown = Failure(errorDescription: "YouTube wants a break from suggestions. Try again in an hour. Searching still works.")
+    private static let slowDown = Failure(errorDescription: "YouTube is refusing suggestions for now. Try again in an hour or so.")
 
     private static func post(_ path: String, _ body: [String: Any]) async throws -> Any {
         if await IdeaCache.shared.paused { throw slowDown }

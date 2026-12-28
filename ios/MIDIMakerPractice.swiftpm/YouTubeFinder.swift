@@ -72,6 +72,9 @@ enum YouTubeFinder {
         r.httpBody = try JSONSerialization.data(withJSONObject: ["query": q, "params": "EgIQAfABAQ==", "context": ["client": client]])
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 403 || code == 429 {
+            throw Failure(errorDescription: "YouTube is refusing searches from this network for now. Try again in an hour or so, or paste the song's YouTube link: that still works.")
+        }
         guard code == 200 else { throw Failure(errorDescription: "YouTube didn't answer the search (\(code)).") }
         return parse(d)
     }
