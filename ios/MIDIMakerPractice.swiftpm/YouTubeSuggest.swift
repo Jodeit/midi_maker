@@ -61,10 +61,13 @@ enum YouTubeSuggest {
     /// Artists and songs first, then words. Albums, playlists and episodes are left out: they can't be made into a song.
     static func parseMusic(_ d: Data) -> [YTSuggestion] {
         guard let root = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
-              let sections = root["contents"] as? [[String: Any]] else { return [] }
+              let top = root["contents"] as? [[String: Any]] else { return [] }
+        // about 1 answer in 7 comes in a second layout, with the same rows inside sectionListRenderer > musicShelfRenderer
+        let sections = top.flatMap { ($0["sectionListRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? [$0] }
         var named: [YTSuggestion] = [], words: [YTSuggestion] = []
         for section in sections {
-            let items = (section["searchSuggestionsSectionRenderer"] as? [String: Any])?["contents"] as? [[String: Any]] ?? []
+            let box = (section["searchSuggestionsSectionRenderer"] ?? section["musicShelfRenderer"]) as? [String: Any]
+            let items = box?["contents"] as? [[String: Any]] ?? []
             for item in items {
                 if let s = item["searchSuggestionRenderer"] as? [String: Any] {
                     let t = runs(s["suggestion"]).joined()
@@ -77,7 +80,7 @@ enum YouTubeSuggest {
         return unique(Array(named.prefix(4)) + words.prefix(6))
     }
 
-    /// A row with a picture: "Name / Artist • 40M monthly audience" or "Title / Song • Artist • 2B plays".
+    /// A row with a picture: "Name / 40M monthly audience" (an artist page) or "Title / Song • Artist • 2B plays".
     private static func entity(_ m: [String: Any]) -> YTSuggestion? {
         let columns = (m["flexColumns"] as? [[String: Any]] ?? []).map {
             runs(($0["musicResponsiveListItemFlexColumnRenderer"] as? [String: Any])?["text"])
@@ -87,6 +90,10 @@ enum YouTubeSuggest {
         let pics = (((m["thumbnail"] as? [String: Any])?["musicThumbnailRenderer"] as? [String: Any])?["thumbnail"]
                     as? [String: Any])?["thumbnails"] as? [[String: Any]]
         let thumb = (pics?.last?["url"] as? String).flatMap { URL(string: $0) }
+        let browse = (m["navigationEndpoint"] as? [String: Any])?["browseEndpoint"] as? [String: Any]
+        let page = ((browse?["browseEndpointContextSupportedConfigs"] as? [String: Any])?["browseEndpointContextMusicConfig"]
+                    as? [String: Any])?["pageType"] as? String
+        if page == "MUSIC_PAGE_TYPE_ARTIST" { return YTSuggestion(kind: .artist, title: title, artist: "", thumb: thumb) }
         switch details.first {
         case "Artist": return YTSuggestion(kind: .artist, title: title, artist: "", thumb: thumb)
         case "Song", "Video": return YTSuggestion(kind: .song, title: title, artist: details.count > 1 ? details[1] : "", thumb: thumb)
