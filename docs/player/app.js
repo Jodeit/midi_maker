@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-4';
+export const PLAYER_VERSION = '2026.12.28-5';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1635,7 +1635,7 @@ function applyControls() {
   engine.hands.L = $('lh').value;
   if (!$('mixer').hidden) mixerUI();
   engine.speed = +$('speed').value / 100;
-  engine.wait = $('wait').checked;
+  engine.wait = !pageOn && $('wait').checked;
   engine.metronome = $('metro').checked;
   engine.countIn = $('count').checked;
   theme = $('theme').checked ? 'light' : 'dark';
@@ -1946,8 +1946,8 @@ $('mixReset').onclick = () => {
 async function togglePlay() {
   if (!engine) return;
   $('resume').hidden = true;
-  await piano.start();
   backing.unlock();
+  await piano.start();
   if (engine.time >= engine.score.duration) engine.seek(engine.loop ? engine.loop.a : engine.start);
   engine.playing = !engine.playing;
   if (!engine.playing) { piano.stopAll(); keepSpot(true); }
@@ -3031,6 +3031,31 @@ function leadHeadUI() {
     $('leadBody').classList.toggle('cols2', leadCols === 2);
   }
 }
+function pagePlayFrom(t) {
+  if (!engine) return;
+  const target = Math.max(0, Math.min(t, Math.max(0, engine.score.duration - 0.05)));
+  // Whole-song playback should never be trapped by a previous chunk loop or frozen by Wait-for-me
+  engine.loop = null;
+  engine.wait = false;
+  engine.waiting = false;
+  engine.waitAt = null;
+  engine.seek(target);
+  piano.stopAll();
+  backing.unlock();
+  pageUserScroll = 0;
+  if (engine.playing) {
+    backing.follow(engine);
+    if (pageMode === 'lead') leadUpdateActive(true); else pageDraw();
+  } else {
+    togglePlay().then(() => {
+      if (!engine || !pageOn) return;
+      engine.wait = false;
+      backing.follow(engine);
+      if (pageMode === 'lead') leadUpdateActive(true); else pageDraw();
+    });
+  }
+}
+
 function leadRender() {
   if (!pageOn || pageMode !== 'lead' || !engine) return;
   leadHeadUI();
@@ -3102,11 +3127,9 @@ function leadRender() {
         acts.className = 'ls-sec-acts';
         const playSec = document.createElement('button');
         playSec.type = 'button'; playSec.textContent = '▶ Play';
-        playSec.onclick = () => {
-          engine.loop = null;
-          engine.seek(sec.t0); piano.stopAll();
-          if (!engine.playing) togglePlay();
-          pageUserScroll = 0;
+        playSec.onclick = (e) => {
+          e.stopPropagation();
+          pagePlayFrom(sec.t0);
         };
         const learnSec = document.createElement('button');
         learnSec.type = 'button'; learnSec.textContent = 'Learn';
@@ -3130,12 +3153,7 @@ function leadRender() {
           }
           div.append(makeChordBtn(c));
         });
-        div.onclick = () => {
-          engine.seek(row.t0); piano.stopAll();
-          if (!engine.playing) togglePlay();
-          pageUserScroll = 0;
-          leadUpdateActive(true);
-        };
+        div.onclick = () => pagePlayFrom(row.t0);
         card.append(div);
       } else {
         const div = document.createElement('div');
@@ -3158,12 +3176,7 @@ function leadRender() {
           ws.append(txt);
           div.append(ws);
         }
-        div.onclick = () => {
-          engine.seek(row.t0); piano.stopAll();
-          if (!engine.playing) togglePlay();
-          pageUserScroll = 0;
-          leadUpdateActive(true);
-        };
+        div.onclick = () => pagePlayFrom(row.t0);
         card.append(div);
       }
     }
@@ -3251,11 +3264,7 @@ function leadFootUI() {
   what.innerHTML = `<b></b> at ${fmt(c.t)}` + (c.num ? ` (${c.num})` : '');
   what.querySelector('b').textContent = c.label;
   const out = [what];
-  out.push(el('button', '▶ Play from here', '', () => {
-    engine.seek(c.t); piano.stopAll();
-    if (!engine.playing) togglePlay();
-    pageUserScroll = 0;
-  }));
+  out.push(el('button', '▶ Play from here', '', () => pagePlayFrom(c.t)));
   if (song) {
     const inp = el('input'); inp.id = 'pageName'; inp.type = 'text'; inp.value = c.label; inp.placeholder = 'e.g. G7';
     inp.style.width = '7.5em';
@@ -3411,11 +3420,7 @@ function pageFootUI() {
   what.innerHTML = `<b>${bar.pickup ? 'Pickup' : 'Bar ' + bar.n}</b>` + (part ? ` · in <b></b> (learn it ${part.order} of ${map.groups}, ${LV[part.level]})` : '');
   if (part) what.querySelector('b + b').textContent = part.name;
   const out = [what];
-  out.push(el('button', '▶ Play from here', '', () => {
-    engine.seek(barTimeK(P, k)); piano.stopAll();
-    if (!engine.playing) togglePlay();
-    pageUserScroll = 0;
-  }));
+  out.push(el('button', '▶ Play from here', '', () => pagePlayFrom(barTimeK(P, k))));
   if (part) {
     if (isStart) {
       out.push(el('button', 'Rename', '', () => { pageNaming = true; pageFootUI(); }));
@@ -3488,6 +3493,8 @@ function openPage() {
   menu(null); pop('opts', false);
   if (onrampOpen) closeOnramp({ restore: true });
   pageOn = true; pageSel = null; pageNaming = false; pageP = null; leadSelChord = null;
+  // Whole-song view plays continuously without stalling on Wait-for-me (restored on closePage)
+  engine.wait = false; engine.waiting = false; engine.waitAt = null;
   // Default to Lead sheet when the song has chords or lyrics, else Sheet music (unless user picked a mode)
   if (!localStorage['player.pageMode']) {
     pageMode = (leadChordsNow().length || leadLyricsNow().length) ? 'lead' : 'sheet';
@@ -3515,6 +3522,7 @@ function openPage() {
 function closePage() {
   pageOn = false;
   $('page').hidden = true;
+  applyControls();
   resize();
 }
 $('pageBtn').onclick = openPage;
