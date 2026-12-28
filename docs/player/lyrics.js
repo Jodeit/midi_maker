@@ -531,7 +531,7 @@ export function captionLines(data, cut = 0) {
   if (out.reduce((n, l) => n + l.text.split(' ').length, 0) < 8) return null;
   const letters = out.map((l) => l.text).join('').replace(/[^\p{L}]/gu, '');
   if (!auto && letters.replace(/[^\p{Lu}]/gu, '').length > letters.length * 0.85) for (const l of out) l.text = calm(l.text);
-  out[0].note = auto ? 'YouTube auto captions' : 'YouTube captions';
+  out[0].note = data?.source === 'lrclib' ? 'Synced lyrics' : (auto ? 'YouTube auto captions' : 'YouTube captions');
   return out;
 }
 

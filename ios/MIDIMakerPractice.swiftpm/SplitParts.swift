@@ -14,7 +14,8 @@ enum SplitParts {
     struct Result {
         var timing: DemucsSeparator.Timing
         var parts: Bool                    // false: too long, saved vocals + band instead of each part
-        var writeSeconds = 0.0             // saving the tracks as m4a
+        var writeSeconds = 0.0             // saving the tracks as m4a (streamed during Demucs)
+        var partLevels: [String: Double] = [:]
     }
 
     /// Which Core ML build of htdemucs_6s, and where it runs.
@@ -23,6 +24,8 @@ enum SplitParts {
         var units: MLComputeUnits = .cpuAndGPU
         /// Core ML's allowLowPrecisionAccumulationOnGPU (fp16 sums on the GPU).
         var lowPrecisionGPU = false
+        /// Overlap fraction between 7.8 s Demucs chunks (0.25 = 25% overlap, 0.10 = 10% overlap).
+        var overlap = 0.25
         /// fp16 on the GPU: about 1.5x faster than fp32 on the iPad Air 4, and the notes made from it match.
         static let full = Engine(model: "HTDemucs6s_fp16", units: .cpuAndGPU)
         static let fp32 = Engine()
@@ -32,41 +35,101 @@ enum SplitParts {
 
     /// Separates the stereo audio and writes the tracks to `song`'s backing files. With `mix`, the mix Transkun
     /// hears (bass + other + guitar + piano) goes into it as each stretch of the song is finished.
+    /// Streams finalized chunks directly into the AAC writers while Demucs runs (overlapping CPU encoding with
+    /// GPU inference) and accumulates per-part RMS energy so Pipeline doesn't have to re-decode M4As from disk.
     static func run(left: consuming [Float], right: consuming [Float], into song: Song, engine: Engine,
                     mix: MixStream? = nil, progress: @escaping (Double) -> Void) async throws -> Result {
         let model = try await ModelStore.load(engine.model, units: engine.units, lowPrecisionGPU: engine.lowPrecisionGPU)
         let sep = try DemucsSeparator(model: model)
         // sources: drums 0, bass 1, other 2, vocals 3, guitar 4, piano 5
-        let long = Double(left.count) / DemucsSeparator.sampleRate > maxSeconds
+        let sampleCount = left.count
+        let long = Double(sampleCount) / DemucsSeparator.sampleRate > maxSeconds
         let groups = long ? [[1, 2, 4, 5], [3], [0, 1, 2, 3, 4]] : [[0], [1], [2], [3], [4], [5]]
         let mixOf = long ? [0] : [1, 2, 4, 5]
-        var (out, timing) = try sep.separate(left: consume left, right: consume right, groups: groups, progress: progress) { range, out in
-            guard let mix else { return }
-            for (c, dst) in [mix.left, mix.right].enumerated() {
-                let d = dst + range.lowerBound, n = vDSP_Length(range.count)
-                out[mixOf[0]][c].withUnsafeBufferPointer { (d).update(from: $0.baseAddress! + range.lowerBound, count: range.count) }
-                for g in mixOf.dropFirst() {
-                    out[g][c].withUnsafeBufferPointer { vDSP_vadd(d, 1, $0.baseAddress! + range.lowerBound, 1, d, 1, n) }
+        let names = long ? ["", "vocals", "band"] : DemucsSeparator.sources
+
+        // Open streaming M4A writers upfront; delete partial files on failure/cancellation.
+        var writers: [(groupIdx: Int, url: URL, writer: AudioIO.M4AStreamWriter)] = []
+        var completed = false
+        defer {
+            let urls = writers.map(\.url)
+            writers.removeAll()  // closes AVAudioFile handles
+            if !completed {
+                for u in urls { try? FileManager.default.removeItem(at: u) }
+            }
+        }
+        var openedURLs: [URL] = []
+        do {
+            for (g, name) in names.enumerated() where !name.isEmpty {
+                let url = song.backingURL(name)
+                openedURLs.append(url)
+                writers.append((g, url, try AudioIO.M4AStreamWriter(url: url)))
+            }
+        } catch {
+            for u in openedURLs { try? FileManager.default.removeItem(at: u) }
+            throw error
+        }
+
+        var sumSq = [Double](repeating: 0, count: names.count)
+        var writeSeconds = 0.0
+        let (_, timing) = try sep.separate(left: consume left, right: consume right, groups: groups,
+                                           overlap: engine.overlap, progress: progress) { range, out in
+            let n = vDSP_Length(range.count)
+            if let mix {
+                for (c, dst) in [mix.left, mix.right].enumerated() {
+                    let d = dst + range.lowerBound
+                    out[mixOf[0]][c].withUnsafeBufferPointer { (d).update(from: $0.baseAddress! + range.lowerBound, count: range.count) }
+                    for g in mixOf.dropFirst() {
+                        out[g][c].withUnsafeBufferPointer { vDSP_vadd(d, 1, $0.baseAddress! + range.lowerBound, 1, d, 1, n) }
+                    }
+                }
+                mix.publish(upTo: range.upperBound)
+            }
+            if !long {
+                for g in names.indices {
+                    var sL: Float = 0, sR: Float = 0
+                    out[g][0].withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + range.lowerBound, 1, &sL, n) }
+                    out[g][1].withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + range.lowerBound, 1, &sR, n) }
+                    sumSq[g] += Double(sL) + Double(sR)
                 }
             }
-            mix.publish(upTo: range.upperBound)
-        }
-        let t = CFAbsoluteTimeGetCurrent()
-        let names = long ? ["", "vocals", "band"] : DemucsSeparator.sources
-        // the parts are encoded side by side (AAC is CPU work; Demucs is done with the GPU by now)
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            for (g, name) in names.enumerated() where !name.isEmpty {
-                let track = out[g]
-                out[g] = []  // only the encoder holds it now, and lets it go when done
-                group.addTask { try AudioIO.writeM4A(song.backingURL(name), left: track[0], right: track[1]) }
+            let tw = CFAbsoluteTimeGetCurrent()
+            let errLock = NSLock()
+            var writeErr: Error?
+            DispatchQueue.concurrentPerform(iterations: writers.count) { wi in
+                let item = writers[wi]
+                do {
+                    try out[item.groupIdx][0].withUnsafeBufferPointer { lb in
+                        try out[item.groupIdx][1].withUnsafeBufferPointer { rb in
+                            try item.writer.append(left: lb.baseAddress! + range.lowerBound,
+                                                   right: rb.baseAddress! + range.lowerBound,
+                                                   count: range.count)
+                        }
+                    }
+                } catch {
+                    errLock.lock()
+                    if writeErr == nil { writeErr = error }
+                    errLock.unlock()
+                }
             }
-            try await group.waitForAll()
+            writeSeconds += CFAbsoluteTimeGetCurrent() - tw
+            if let writeErr { throw writeErr }
         }
+        // Close writers cleanly so M4A headers/atoms are flushed before returning.
+        writers.removeAll()
+        completed = true
         if !long {
             // a lighter "band" track isn't needed once each part is there
             try? FileManager.default.removeItem(at: song.backingURL("band"))
         }
-        return Result(timing: timing, parts: !long, writeSeconds: CFAbsoluteTimeGetCurrent() - t)
+        var partLevels: [String: Double] = [:]
+        if !long && sampleCount > 0 {
+            let denom = Double(sampleCount) * 2.0
+            for (g, name) in names.enumerated() where !name.isEmpty {
+                partLevels[name] = sumSq[g] / denom
+            }
+        }
+        return Result(timing: timing, parts: !long, writeSeconds: writeSeconds, partLevels: partLevels)
     }
 
     /// True when the song can be split: it has the whole recording but not the separate parts.

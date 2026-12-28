@@ -31,9 +31,13 @@ enum Bench {
             case "apart": o.together = false
             case "lowprec": o.demucs.lowPrecisionGPU = true
             case "gpu16": o.demucs = .init(model: "HTDemucs6s_fp16", units: .cpuAndGPU)
+            case "ov10": o.demucs.overlap = 0.10
+            case "ov15": o.demucs.overlap = 0.15
             case "tkgpu16": o.transkun = [("Transkun_fp16", .cpuAndGPU)]
             case "tkcpu32": o.transkun = [("Transkun_fp32", .cpuOnly)]
             case "tkane16": o.transkun = [("Transkun_fp16", .cpuAndNeuralEngine)]
+            case "step10": o.transkunStep = 10.0
+            case "step12": o.transkunStep = 12.0
             case "fp32":  // full quality before Dec 14: Demucs fp32 on the GPU, Transkun fp32 on the CPU
                 o.demucs = .fp32; o.transkun = [("Transkun_fp32", .cpuOnly)]
             default: return nil

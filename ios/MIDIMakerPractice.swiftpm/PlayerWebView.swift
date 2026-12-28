@@ -1,9 +1,10 @@
+import AVFoundation
 import SwiftUI
 import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.28-1"
+let appBuild = "2026.12.28-2"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -69,7 +70,9 @@ struct PlayerWebView: UIViewRepresentable {
         scripts.addUserScript(WKUserScript(source: webMIDIShim, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // the player shows this next to its own version, so you can tell which build is installed
         let willOpen = SongLibrary.lastOpenedSong() != nil
-        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appHearsWell = \(SungWords.good); window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)'; window.__appWillOpenSong = \(willOpen);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let macReady = MacLink.on && !(UserDefaults.standard.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        let hearsWell = SungWords.good || macReady
+        scripts.addUserScript(WKUserScript(source: "window.__appBuild = '\(appBuild)'; window.__appCanSplit = true; window.__appCanMic = true; window.__appHearsWell = \(hearsWell); window.__appCanFreePlay = true; window.__nativePiano = \(NativePiano.shared.on); window.__appDevice = '\(thisDevice)'; window.__appWillOpenSong = \(willOpen);", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         scripts.add(context.coordinator, name: "midi")
 
         let webView = WKWebView(frame: .zero, configuration: config)
@@ -295,6 +298,8 @@ struct PlayerWebView: UIViewRepresentable {
         /// Hands the MIDI bytes to the page's own file loader (window.__player in docs/player/app.js),
         /// then the backing tracks (vocals, band, song and the separated parts) as base64 m4a. Pages from before backing
         /// tracks existed have no setBacking and just get the MIDI.
+        var lrclibTried: Set<String> = []
+
         func open(_ song: Song, autoResume: Bool = false) {
             current = song
             CloudSync.shared.kick()
@@ -309,6 +314,30 @@ struct PlayerWebView: UIViewRepresentable {
                 await MainActor.run { [weak self] in
                     guard let self, self.current?.id == song.id else { return } // another song was picked meanwhile
                     self.send(song, midi: midi, tracks: tracks, tab: tab, captions: captions, autoResume: autoResume)
+                    if tab.isEmpty && captions.isEmpty && tracks["vocals"] != nil {
+                        self.backfillLRCLIB(for: song)
+                    }
+                }
+            }
+        }
+
+        private func backfillLRCLIB(for song: Song) {
+            guard !lrclibTried.contains(song.name) else { return }
+            lrclibTried.insert(song.name)
+            let songURL = song.backingURL("song")
+            Task.detached(priority: .utility) { [weak self] in
+                var duration: Double?
+                if let file = try? AVAudioFile(forReading: songURL), file.processingFormat.sampleRate > 0 {
+                    duration = Double(file.length) / file.processingFormat.sampleRate
+                }
+                guard let data = await YouTubeDirect.fetchLRCLIB(title: song.title, seconds: duration),
+                      let text = String(data: data, encoding: .utf8) else { return }
+                try? data.write(to: song.captionsURL, options: .atomic)
+                await MainActor.run {
+                    guard let self, self.current?.name == song.name else { return }
+                    self.webView?.callAsyncJavaScript(
+                        "if (window.__player && window.__player.setCaptions) window.__player.setCaptions(captions);",
+                        arguments: ["captions": text], in: nil, in: .page) { _ in }
                 }
             }
         }
@@ -426,7 +455,12 @@ struct PlayerWebView: UIViewRepresentable {
                 // a switch or the player address changed in the drawer's App section
                 let d = UserDefaults.standard
                 switch m["set"] as? String {
-                case "useMac": d.set((m["on"] as? Bool) ?? false, forKey: MacLink.key)
+                case "useMac":
+                    let on = (m["on"] as? Bool) ?? false
+                    d.set(on, forKey: MacLink.key)
+                    let macReady = on && !(d.string(forKey: "backend") ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+                    let hw = SungWords.good || macReady
+                    webView?.evaluateJavaScript("window.__appHearsWell = \(hw);", completionHandler: nil)
                 case "icloud": CloudSync.shared.setEnabled((m["on"] as? Bool) ?? true)
                 case "freePlay": NativePiano.shared.set((m["on"] as? Bool) ?? false)
                 case "pedal": PianoVoices.shared.usePedal = (m["on"] as? Bool) ?? true

@@ -30,6 +30,15 @@ assert.deepEqual(caps.map((l) => l.text), ["Paper boats and I'm drifting", 'Wher
   const far = placeCaptions(h, null, w(24, 'paper boats are drifting slowly down'));
   assert.deepEqual(far.map((l) => l.t), [12, 20, 30]);
 }
+// LRCLIB synced lyrics use the same human caption format with source: 'lrclib'
+const lrc = captionLines({ source: 'lrclib', kind: 'human', events: [
+  ev(12.52, 3.05, "That's life (that's life)"),
+  ev(15.57, 4.04, "That's what all the people say"),
+  ev(19.61, 5.72, "You're riding high in April, shot down in May"),
+] });
+assert.equal(lrc[0].note, 'Synced lyrics');
+assert.equal(lrc[0].t, 12.52);
+
 // the intro the song lost
 const c = captionLines(human, 15);
 assert.equal(c[0].text, 'past the harbour (oh yeah)'); assert.equal(c[0].t, 5);

@@ -26,7 +26,7 @@ public final class Transkun {
     static let nWins = 6
     static let dim = 256
     static let pitches: [Int] = [-64, -67] + Array(21...108)
-    static let segSeconds = 16.0, stepSeconds = 8.0
+    public static let segSeconds = 16.0, stepSeconds = 8.0
 
     public struct Timing {
         public var segments = 0
@@ -64,27 +64,33 @@ public final class Transkun {
 
     // MARK: - Whole song
 
-    public func transcribe(left: [Float], right: [Float], progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
+    public func transcribe(left: [Float], right: [Float], stepSeconds: Double = Transkun.stepSeconds,
+                           progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
         let n = min(left.count, right.count)
         guard n > 0 else { return ([], Timing()) }
         return try left.withUnsafeBufferPointer { l in
             try right.withUnsafeBufferPointer { r in
                 guard let lb = l.baseAddress, let rb = r.baseAddress else { return ([], Timing()) }
-                return try transcribe(count: n, left: lb, right: rb, progress: progress)
+                return try transcribe(count: n, left: lb, right: rb, stepSeconds: stepSeconds, progress: progress)
             }
         }
     }
 
     /// `waitFor(n)` returns once the first n samples of `left` / `right` are there (they can still be arriving
     /// from Demucs while the start of the song is transcribed), or throws to stop.
+    ///
+    /// CPU front-end (segment si+1) and multi-core semi-CRF decode (segment si-1) overlap with GPU inference
+    /// (segment si) while keeping `startPos` propagation strictly sequential and deterministic.
     public func transcribe(count n: Int, left: UnsafePointer<Float>, right: UnsafePointer<Float>,
+                           stepSeconds: Double = Transkun.stepSeconds,
                            waitFor: (Int) throws -> Void = { _ in },
                            progress: (Double) -> Void = { _ in }) throws -> (notes: [TranscribedNote], timing: Timing) {
         var timing = Timing()
-        let padBegin = Self.segSeconds - Self.stepSeconds
+        let stepSec = min(max(stepSeconds, 4.0), Self.segSeconds - 2.0)
+        let padBegin = Self.segSeconds - stepSec
         let padN = Int((padBegin * Self.fs).rounded(.up))
         let nSample = n + 2 * padN
-        let stepSize = Int((Self.stepSeconds * Self.fs / Double(Self.hop)).rounded(.up)) * Self.hop
+        let stepSize = Int((stepSec * Self.fs / Double(Self.hop)).rounded(.up)) * Self.hop
         let segmentSize = Int((Self.segSeconds * Self.fs).rounded(.up))
         let lastFrameIdx = Int((Double(segmentSize) / Double(Self.hop)).rounded())
         var startPos = [Int](repeating: Int((padBegin * Self.fs / Double(Self.hop)).rounded(.down)), count: Self.pitches.count)
@@ -92,24 +98,29 @@ public final class Transkun {
         var byPitch: [Int: [TranscribedNote]] = [:]
         var pitchOrder: [Int] = []
         let starts = Array(stride(from: 0, to: nSample, by: stepSize))
-        for (si, i) in starts.enumerated() {
-            try Task.checkCancellation()  // Cancel in Songs
-            // slice [i, i+segmentSize) of the zero-padded signal
+        guard !starts.isEmpty else { return ([], timing) }
+
+        try withoutActuallyEscaping(waitFor) { escapingWaitFor in
+        func buildFrontEnd(for si: Int) throws -> (features: MLMultiArray, T: Int, beginTime: Double, sec: Double) {
+            let i = starts[si]
             var seg = [[Float]](repeating: [Float](repeating: 0, count: segmentSize), count: 2)
             let lo = max(i, padN), hi = min(i + segmentSize, padN + n)
             if hi > lo {
-                try waitFor(hi - padN)
+                try escapingWaitFor(hi - padN)
                 for (c, src) in [left, right].enumerated() {
                     seg[c].withUnsafeMutableBufferPointer { d in
                         (d.baseAddress! + (lo - i)).update(from: src + (lo - padN), count: hi - lo)
                     }
                 }
             }
-            let beginTime = Double(i) / Self.fs - padBegin
-            // drain Core ML's autoreleased outputs every segment (see DemucsSeparator)
-            let (events, lastP) = try autoreleasepool { try transcribeSegment(seg, forcedStart: startPos, lastFrameIdx: lastFrameIdx, timing: &timing) }
-            startPos = lastP.map { max($0 - stepSize / Self.hop, 0) }
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let (features, T) = try frontEnd(seg)
+            let sec = CFAbsoluteTimeGetCurrent() - t0
+            return (features, T, Double(i) / Self.fs - padBegin, sec)
+        }
 
+        func commitEvents(_ events: [TranscribedNote], beginTime: Double, lastP: [Int]) {
+            startPos = lastP.map { max($0 - stepSize / Self.hop, 0) }
             for var e in events {
                 e.start += beginTime; e.end += beginTime
                 e.start = max(e.start, 0); e.end = max(e.end, e.start)
@@ -130,9 +141,92 @@ public final class Transkun {
                     byPitch[e.pitch]!.append(e)
                 }
             }
+        }
+
+        struct RawSegment {
+            let ctx: MLMultiArray, q: MLMultiArray, k: MLMultiArray, diag: MLMultiArray
+            let T: Int, beginTime: Double
+        }
+
+        var cur = try buildFrontEnd(for: 0)
+        timing.frontEnd += cur.sec
+        var prevRaw: RawSegment?
+        let cpuQueue = DispatchQueue(label: "keys.transkun.cpu", qos: .userInitiated, attributes: .concurrent)
+
+        for si in starts.indices {
+            try Task.checkCancellation()  // Cancel in Songs
+            let group = DispatchGroup()
+            var decoded: (events: [TranscribedNote], lastP: [Int], beginTime: Double, sec: Double)?
+            var decodeErr: Error?
+            var nextFE: (features: MLMultiArray, T: Int, beginTime: Double, sec: Double)?
+            var nextErr: Error?
+
+            if let prev = prevRaw {
+                prevRaw = nil
+                let forced = startPos
+                group.enter()
+                cpuQueue.async {
+                    defer { group.leave() }
+                    do {
+                        let t0 = CFAbsoluteTimeGetCurrent()
+                        let (events, lastP) = try autoreleasepool {
+                            try self.decodeSegment(ctxA: prev.ctx, qA: prev.q, kA: prev.k, diagA: prev.diag,
+                                                   T: prev.T, forcedStart: forced, lastFrameIdx: lastFrameIdx)
+                        }
+                        decoded = (events, lastP, prev.beginTime, CFAbsoluteTimeGetCurrent() - t0)
+                    } catch {
+                        decodeErr = error
+                    }
+                }
+            }
+            if si + 1 < starts.count {
+                group.enter()
+                cpuQueue.async {
+                    defer { group.leave() }
+                    do {
+                        nextFE = try autoreleasepool { try buildFrontEnd(for: si + 1) }
+                    } catch {
+                        nextErr = error
+                    }
+                }
+            }
+
+            // Run GPU prediction for segment `si` on the current thread while CPU handles prev decode + next frontEnd.
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let raw: RawSegment = try autoreleasepool {
+                let (ctxA, qA, kA, diagA) = try predictSegment(cur.features)
+                return RawSegment(ctx: ctxA, q: qA, k: kA, diag: diagA, T: cur.T, beginTime: cur.beginTime)
+            }
+            timing.model += CFAbsoluteTimeGetCurrent() - t0
+
+            group.wait()
+            if let decodeErr { throw decodeErr }
+            if let nextErr { throw nextErr }
+            if let d = decoded {
+                timing.decode += d.sec
+                commitEvents(d.events, beginTime: d.beginTime, lastP: d.lastP)
+            }
+            if let nextFE {
+                timing.frontEnd += nextFE.sec
+                cur = nextFE
+            }
+            prevRaw = raw
             timing.segments += 1
             progress(Double(si + 1) / Double(starts.count))
         }
+
+        if let prev = prevRaw {
+            prevRaw = nil
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let (events, lastP) = try autoreleasepool {
+                try decodeSegment(ctxA: prev.ctx, qA: prev.q, kA: prev.k, diagA: prev.diag,
+                                  T: prev.T, forcedStart: startPos, lastFrameIdx: lastFrameIdx)
+            }
+            timing.decode += CFAbsoluteTimeGetCurrent() - t0
+            commitEvents(events, beginTime: prev.beginTime, lastP: lastP)
+        }
+        } // withoutActuallyEscaping
+
         for p in pitchOrder where !(byPitch[p]?.isEmpty ?? true) {
             byPitch[p]![byPitch[p]!.count - 1].hasOffset = true
         }
@@ -157,13 +251,7 @@ public final class Transkun {
 
     // MARK: - One 16 s segment
 
-    private func transcribeSegment(_ seg: [[Float]], forcedStart: [Int], lastFrameIdx: Int,
-                                   timing: inout Timing) throws -> ([TranscribedNote], [Int]) {
-        var t0 = CFAbsoluteTimeGetCurrent()
-        let (features, T) = try frontEnd(seg)
-        timing.frontEnd += CFAbsoluteTimeGetCurrent() - t0
-
-        t0 = CFAbsoluteTimeGetCurrent()
+    private func predictSegment(_ features: MLMultiArray) throws -> (MLMultiArray, MLMultiArray, MLMultiArray, MLMultiArray) {
         let input = try MLDictionaryFeatureProvider(dictionary: ["features": MLFeatureValue(multiArray: features)])
         let out = try model.prediction(from: input)
         func arr(_ name: String) throws -> MLMultiArray {
@@ -172,36 +260,54 @@ public final class Transkun {
             }
             return a
         }
-        let ctxA = try arr("ctx"), qA = try arr("q"), kA = try arr("k"), diagA = try arr("diag")
-        timing.model += CFAbsoluteTimeGetCurrent() - t0
+        return (try arr("ctx"), try arr("q"), try arr("k"), try arr("diag"))
+    }
 
-        t0 = CFAbsoluteTimeGetCurrent()
+    private func decodeSegment(ctxA: MLMultiArray, qA: MLMultiArray, kA: MLMultiArray, diagA: MLMultiArray,
+                               T: Int, forcedStart: [Int], lastFrameIdx: Int) throws -> ([TranscribedNote], [Int]) {
         let D = Self.dim, nSym = Self.pitches.count
-        var intervals: [[(Int, Int)]] = []
+        var intervals = [[(Int, Int)]](repeating: [], count: nSym)
         // |e - b| for row b of S is ramp[T - 1 - b ..< 2T - 1 - b]
         let ramp = (0..<(2 * T - 1)).map { Float(abs($0 - (T - 1))) }
-        var S = [Float](repeating: 0, count: T * T)
+        let workers = max(1, min(4, ProcessInfo.processInfo.activeProcessorCount))
         // Core ML's own buffers when they are dense fp32 (no ~190 MB of copies per segment)
         try DemucsSeparator.withFloats(qA) { q in
             try DemucsSeparator.withFloats(kA) { k in
                 try DemucsSeparator.withFloats(diagA) { diag in
-                    for s in 0..<nSym {
-                        try Task.checkCancellation()
-                        // S[b][e] = (k_b . q_e) * |e - b| + diag_e on the diagonal, in fp32 (begin-major, so the
-                        // decode below reads rows)
-                        S.withUnsafeMutableBufferPointer { sp in
-                            let sb = sp.baseAddress!
-                            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(T), Int32(T), Int32(D), 1,
-                                        k + s * T * D, Int32(D), q + s * T * D, Int32(D), 0, sb, Int32(T))
-                            ramp.withUnsafeBufferPointer { rp in
-                                for b in 0..<T {
-                                    vDSP_vmul(sb + b * T, 1, rp.baseAddress! + (T - 1 - b), 1, sb + b * T, 1, vDSP_Length(T))
-                                    sb[b * T + b] += diag[s * T + b]
+                    let errLock = NSLock()
+                    var cancelErr: Error?
+                    intervals.withUnsafeMutableBufferPointer { ivBuf in
+                        ramp.withUnsafeBufferPointer { rp in
+                            let rBase = rp.baseAddress!
+                            DispatchQueue.concurrentPerform(iterations: workers) { w in
+                                let lo = w * nSym / workers
+                                let hi = (w + 1) * nSym / workers
+                                guard lo < hi else { return }
+                                var S = [Float](repeating: 0, count: T * T)
+                                for s in lo..<hi {
+                                    if Task.isCancelled {
+                                        errLock.lock()
+                                        cancelErr = CancellationError()
+                                        errLock.unlock()
+                                        return
+                                    }
+                                    // S[b][e] = (k_b . q_e) * |e - b| + diag_e on the diagonal, in fp32 (begin-major, so the
+                                    // decode below reads rows)
+                                    S.withUnsafeMutableBufferPointer { sp in
+                                        let sb = sp.baseAddress!
+                                        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(T), Int32(T), Int32(D), 1,
+                                                    k + s * T * D, Int32(D), q + s * T * D, Int32(D), 0, sb, Int32(T))
+                                        for b in 0..<T {
+                                            vDSP_vmul(sb + b * T, 1, rBase + (T - 1 - b), 1, sb + b * T, 1, vDSP_Length(T))
+                                            sb[b * T + b] += diag[s * T + b]
+                                        }
+                                    }
+                                    ivBuf[s] = Self.viterbiBackward(S, T: T, forcedStart: forcedStart[s])
                                 }
                             }
                         }
-                        intervals.append(Self.viterbiBackward(S, T: T, forcedStart: forcedStart[s]))
                     }
+                    if let cancelErr { throw cancelErr }
                 }
             }
         }
@@ -246,7 +352,6 @@ public final class Transkun {
             }
             notes.sort(by: Self.sortKey)
         }
-        timing.decode += CFAbsoluteTimeGetCurrent() - t0
         return (notes, lastP)
     }
 

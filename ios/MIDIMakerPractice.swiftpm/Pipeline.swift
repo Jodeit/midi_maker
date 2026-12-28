@@ -28,6 +28,8 @@ enum Pipeline {
         var saveToSongs = true
         /// Who writes the notes down: Transkun (piano), or the guitar model when the guitar carries the song.
         var style = NoteStyle.auto
+        /// Step between 16 s Transkun windows (8.0 = 50% overlap, 12.0 = 25% overlap).
+        var transkunStep = Transkun.stepSeconds
 
         /// `fast` (the old "Faster, rougher" switch, now gone from the app) gets the same: with fp16 on the GPU
         /// for both models full quality became the fastest. Demucs on the Neural Engine took 2.5x as long.
@@ -106,8 +108,10 @@ enum Pipeline {
                     split = try await SplitParts.run(left: consume l, right: consume r, into: staged, engine: opt.demucs,
                                                      mix: stream) { steps.demucs($0) }
                     demucsSec = CFAbsoluteTimeGetCurrent() - t
-                    try writeMix(mixURL, stream)
-                    found = try writeNotes(stream, opt, parts: staged, progress: steps.transkun)
+                    // Write mix.f32 checkpoint asynchronously while Transkun loads its model and runs (both only read stream).
+                    let mixCheckpoint = Task.detached(priority: .utility) { try? writeMix(mixURL, stream) }
+                    found = try writeNotes(stream, opt, parts: staged, precomputedLevels: split.partLevels, progress: steps.transkun)
+                    _ = await mixCheckpoint.value
                 }
                 let tm = split.timing
                 lines.append("Demucs \(f(demucsSec)) s (network \(f(tm.modelSeconds)), STFT \(f(tm.dspSeconds)), \(tm.chunks) chunks, "
@@ -246,8 +250,10 @@ enum Pipeline {
     /// The guitar model when the guitar carries the song (or was asked for), Transkun otherwise. If the guitar model
     /// can't run or finds nothing, Transkun gets the song after all.
     private static func writeNotes(_ mix: MixStream, _ opt: Options, parts: Song,
+                                   precomputedLevels: [String: Double]? = nil,
                                    progress: @escaping (Double) -> Void) throws -> Transcribed {
-        let guitar = opt.style == .guitar || (opt.style == .auto && NoteStyle.guitarLeads(partLevels(parts)))
+        let levels = (precomputedLevels?.isEmpty == false) ? precomputedLevels! : partLevels(parts)
+        let guitar = opt.style == .guitar || (opt.style == .auto && NoteStyle.guitarLeads(levels))
         if guitar, let aux = Bundle.main.url(forResource: "Guitar_aux", withExtension: "f32", subdirectory: "Models") {
             let t = CFAbsoluteTimeGetCurrent()
             do {
@@ -284,6 +290,7 @@ enum Pipeline {
                 let model = try ModelStore.loadSync(engine.model, units: engine.units)
                 let (notes, timing) = try Transkun(model: model, auxURL: aux).transcribe(
                     count: mix.count, left: mix.left, right: mix.right,
+                    stepSeconds: opt.transkunStep,
                     waitFor: { try mix.wait(for: $0) }, progress: { p in
                         // the first stretch is through: the chip takes this model, and being closed later isn't its fault
                         if guarded { ModelTrial.end(trial) }

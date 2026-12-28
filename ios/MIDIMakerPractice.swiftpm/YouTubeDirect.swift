@@ -216,6 +216,138 @@ enum YouTubeDirect {
         return human.first { lang($0) == "en" } ?? (human.count == 1 ? human[0] : nil)
     }
 
+    // MARK: LRCLIB synced-lyrics fallback (for label / Topic audio with no YouTube captions)
+
+    /// Looks up line-timed LRC lyrics on lrclib.net and saves them in the same captions.json format as YouTube
+    /// captions (kind: "human", source: "lrclib") so the player's vocal-track alignment places every word.
+    @discardableResult
+    static func lrclibCaptions(title: String, author: String = "", seconds: Double? = nil, to dir: URL) async -> URL? {
+        let outURL = dir.appendingPathComponent(captionsFile)
+        guard let data = await fetchLRCLIB(title: title, author: author, seconds: seconds) else { return nil }
+        do {
+            try data.write(to: outURL, options: .atomic)
+            return outURL
+        } catch {
+            return nil
+        }
+    }
+
+    /// Fetches synced lyrics from lrclib.net and returns JSON bytes matching captions.json, or nil.
+    static func fetchLRCLIB(title: String, author: String = "", seconds: Double? = nil) async -> Data? {
+        let cleaned = songName(title: title, author: author)
+        let (track, artist): (String, String) = {
+            if let r = cleaned.range(of: " - ") {
+                return (String(cleaned[..<r.lowerBound]).trimmingCharacters(in: .whitespaces),
+                        String(cleaned[r.upperBound...]).trimmingCharacters(in: .whitespaces))
+            }
+            return (cleaned, cleanArtist(author))
+        }()
+        guard !track.isEmpty else { return nil }
+
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+
+        func query(_ items: [URLQueryItem]) async -> [[String: Any]] {
+            var comps = URLComponents(string: "https://lrclib.net/api/search")!
+            comps.queryItems = items
+            guard let url = comps.url else { return [] }
+            var req = URLRequest(url: url, timeoutInterval: 10)
+            req.setValue("Keys/1.0 (https://github.com/Jodeit/midi_maker)", forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await session.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+            return arr
+        }
+
+        var results: [[String: Any]] = []
+        if !artist.isEmpty {
+            results = await query([URLQueryItem(name: "track_name", value: track),
+                                   URLQueryItem(name: "artist_name", value: artist)])
+        }
+        if results.isEmpty {
+            let q = artist.isEmpty ? track : "\(track) \(artist)"
+            results = await query([URLQueryItem(name: "q", value: q)])
+        }
+
+        let normText: (String) -> String = { s in
+            s.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        let wantTrack = normText(track)
+        let wantArtist = normText(artist)
+
+        let candidates = results.filter { item in
+            guard (item["instrumental"] as? Bool) != true,
+                  let lrc = item["syncedLyrics"] as? String, !lrc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return false
+            }
+            if let sec = seconds, sec > 0, let dur = item["duration"] as? Double, dur > 0 {
+                if abs(dur - sec) > 25 { return false }
+            }
+            return true
+        }
+        guard !candidates.isEmpty else { return nil }
+
+        // Score candidates: prefer exact track/artist match and closest duration.
+        let picked = candidates.min { a, b in
+            func score(_ item: [String: Any]) -> Double {
+                var s = 0.0
+                let tn = normText(item["trackName"] as? String ?? "")
+                let an = normText(item["artistName"] as? String ?? "")
+                if tn == wantTrack { s -= 10 } else if tn.contains(wantTrack) || wantTrack.contains(tn) { s -= 4 }
+                if !wantArtist.isEmpty {
+                    if an == wantArtist || an.contains(wantArtist) || wantArtist.contains(an) { s -= 10 }
+                }
+                if let sec = seconds, sec > 0, let dur = item["duration"] as? Double, dur > 0 {
+                    s += abs(dur - sec) * 0.5
+                }
+                return s
+            }
+            return score(a) < score(b)
+        }
+        guard let picked, let lrc = picked["syncedLyrics"] as? String else { return nil }
+        let events = parseLRC(lrc)
+        guard events.count >= 4 else { return nil }
+        let out: [String: Any] = ["source": "lrclib", "kind": "human", "lang": "", "events": events]
+        return try? JSONSerialization.data(withJSONObject: out)
+    }
+
+    /// Parses "[mm:ss.xx] line" LRC text into YouTube json3-style caption events: [{tStartMs, dDurationMs, segs: [{utf8}]}].
+    static func parseLRC(_ text: String) -> [[String: Any]] {
+        let pattern = #"\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]"#
+        guard let rx = try? NSRegularExpression(pattern: pattern) else { return [] }
+        var timed: [(ms: Int, line: String)] = []
+        for rawLine in text.components(separatedBy: .newlines) {
+            let ns = rawLine as NSString
+            let matches = rx.matches(in: rawLine, range: NSRange(location: 0, length: ns.length))
+            guard !matches.isEmpty else { continue }
+            let lastEnd = matches.last!.range.location + matches.last!.range.length
+            let lyric = ns.substring(from: lastEnd).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !lyric.isEmpty else { continue }
+            for m in matches {
+                let mins = Int(ns.substring(with: m.range(at: 1))) ?? 0
+                let secs = Int(ns.substring(with: m.range(at: 2))) ?? 0
+                var ms = (mins * 60 + secs) * 1000
+                if m.range(at: 3).location != NSNotFound {
+                    let frac = ns.substring(with: m.range(at: 3))
+                    if frac.count == 1 { ms += (Int(frac) ?? 0) * 100 }
+                    else if frac.count == 2 { ms += (Int(frac) ?? 0) * 10 }
+                    else { ms += Int(frac.prefix(3)) ?? 0 }
+                }
+                timed.append((ms, lyric))
+            }
+        }
+        timed.sort { $0.ms < $1.ms }
+        var events: [[String: Any]] = []
+        events.reserveCapacity(timed.count)
+        for i in timed.indices {
+            let start = timed[i].ms
+            let dur = i + 1 < timed.count ? max(500, min(10_000, timed[i + 1].ms - start)) : 4_000
+            events.append(["tStartMs": start, "dDurationMs": dur, "segs": [["utf8": timed[i].line]]])
+        }
+        return events
+    }
+
     private static func fetchStream(_ a: Audio, to raw: URL, chunk: Int, session: URLSession,
                                     progress: @escaping (Double) -> Void) async throws {
         let fm = FileManager.default
@@ -301,6 +433,9 @@ enum YouTubeDirect {
             throw Failure(message: "YouTube didn't give the audio (" + problems.joined(separator: "; ") + ").")
         }
         await captions(id, config: c, to: dir)
+        if !fm.fileExists(atPath: dir.appendingPathComponent(captionsFile).path) {
+            await lrclibCaptions(title: a.title, author: a.author, seconds: a.seconds, to: dir)
+        }
         let name = songName(title: a.title, author: a.author)
         let dst = dir.appendingPathComponent(name + ".m4a")
         try? fm.removeItem(at: dst)

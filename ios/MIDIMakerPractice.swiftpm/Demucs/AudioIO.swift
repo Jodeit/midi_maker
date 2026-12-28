@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import CoreMedia
 import Foundation
@@ -172,16 +173,56 @@ enum AudioIO {
         let count = min(left.count, right.count)
         guard count > 0, let buf = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: AVAudioFrameCount(chunk)),
               let ch = buf.floatChannelData else { return }
+        var lo: Float = -1, hi: Float = 1
         var i = 0
-        while i < count {
-            let n = min(chunk, count - i)
-            buf.frameLength = AVAudioFrameCount(n)
-            for k in 0..<n {
-                ch[0][k] = max(-1, min(1, left[i + k]))
-                ch[1][k] = max(-1, min(1, right[i + k]))
+        try left.withUnsafeBufferPointer { lb in
+            try right.withUnsafeBufferPointer { rb in
+                guard let lBase = lb.baseAddress, let rBase = rb.baseAddress else { return }
+                while i < count {
+                    let n = min(chunk, count - i)
+                    buf.frameLength = AVAudioFrameCount(n)
+                    vDSP_vclip(lBase + i, 1, &lo, &hi, ch[0], 1, vDSP_Length(n))
+                    vDSP_vclip(rBase + i, 1, &lo, &hi, ch[1], 1, vDSP_Length(n))
+                    try file.write(from: buf)
+                    i += n
+                }
             }
-            try file.write(from: buf)
-            i += n
+        }
+    }
+
+    /// Incremental stereo AAC (.m4a) writer so Demucs can encode finalized chunks while the GPU runs the next chunk.
+    final class M4AStreamWriter {
+        private let file: AVAudioFile
+        private let buf: AVAudioPCMBuffer
+        private let chunkCap = 1 << 16
+
+        init(url: URL) throws {
+            try? FileManager.default.removeItem(at: url)
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: DemucsSeparator.sampleRate,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 128_000,
+            ]
+            file = try AVAudioFile(forWriting: url, settings: settings, commonFormat: .pcmFormatFloat32, interleaved: false)
+            guard let b = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(chunkCap)) else {
+                throw NSError(domain: "AudioIO", code: 8, userInfo: [NSLocalizedDescriptionKey: "Can't allocate AAC buffer"])
+            }
+            buf = b
+        }
+
+        func append(left: UnsafePointer<Float>, right: UnsafePointer<Float>, count: Int) throws {
+            guard count > 0, let ch = buf.floatChannelData else { return }
+            var lo: Float = -1, hi: Float = 1
+            var i = 0
+            while i < count {
+                let n = min(chunkCap, count - i)
+                buf.frameLength = AVAudioFrameCount(n)
+                vDSP_vclip(left + i, 1, &lo, &hi, ch[0], 1, vDSP_Length(n))
+                vDSP_vclip(right + i, 1, &lo, &hi, ch[1], 1, vDSP_Length(n))
+                try file.write(from: buf)
+                i += n
+            }
         }
     }
 }
