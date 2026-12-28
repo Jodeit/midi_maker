@@ -17,7 +17,7 @@ import { moveEdge, edgeAt, rangeX, rangeT } from './loop.js';
 import { makeDrill, DrillScore, LEVELS as DRILL_LEVELS } from './drill.js';
 import { chordNumber, chordSummary } from './numbers.js';
 import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, loadProgress, saveResult, passed as pathPassed, nextStep as pathNext, keyForSig } from './path.js';
-import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
+import { engrave, drawStaff, pressedStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, buildPhrases, phraseState, captionLines, placeCaptions, heardLines, heardWell } from './lyrics.js';
@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-11';
+export const PLAYER_VERSION = '2026.12.28-12';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -71,6 +71,7 @@ function sheetFor(score) {
   return sheetEng.eng;
 }
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
+const pressedHand = new Map(); // pitch -> 'R' | 'L': the staff a pressed key is drawn on
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
 
 // ---------- loading ----------
@@ -2385,6 +2386,7 @@ function keyDown(p, vel, fromKeyboard = false, ago = 0) {
   const r = engine ? engine.press(p, ago) : 'free';
   if (drill && engine.score.drill) drill.score.press(r);
   pressed.set(p, engine && (engine.hands.R === 'you' || engine.hands.L === 'you') ? r : 'free');
+  if (engine) pressedHand.set(p, r === 'hit' ? engine.lastHit.hand : pressedStaff(engine.score.notes, p, engine.time, engine.hands));
   // During Step 3 of the welcome tour, tapping the glowing waiting note smoothly graduates into live Learn 1!
   if (tourStep === 2 && r === 'hit') finishTour({ play: true, celebrated: true });
 }
@@ -3945,7 +3947,7 @@ function frame(now) {
       : null;
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
-      pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers: fingers || tourStep >= 0,
+      pressed, pressedHand, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers: fingers || tourStep >= 0,
       handGuide: showHands, handPostures, sources: !$('mixer').hidden, srcColors, waiting: engine.waiting, theme: THEMES[theme],
       waitAt, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,

@@ -1,6 +1,6 @@
 // Sheet music view: beat mapping, spelling, key choice and notation (staff.js).
 import assert from 'node:assert/strict';
-import { engrave, speller, beatPos, timeAtBeat, notationKey, keyAlters } from '../docs/player/staff.js';
+import { engrave, pressedStaff, speller, beatPos, timeAtBeat, notationKey, keyAlters } from '../docs/player/staff.js';
 import { buildScore } from '../docs/player/score.js';
 import { detectKey } from '../docs/player/learn.js';
 
@@ -102,4 +102,13 @@ const ce = engrave(buildScore([{ name: 'Right hand', notes: low }, { name: 'Left
 assert.deepEqual(ce.clefs.R.map((c) => [c.b, c.clef]), [[0, 'G'], [8, 'F'], [20, 'G']]);
 assert.equal(ce.staves.R.find((i) => i.kind === 'chord' && i.b === 8).clef, 'F');
 assert.deepEqual(ce.clefs.L.map((c) => c.clef), ['F']);
+// a pressed key goes on the staff of the note it belongs to, not simply treble from middle C up
+const pn = [{ t: 0, d: 1, p: 60, hand: 'L' }, { t: 0, d: 1, p: 72, hand: 'R' }, { t: 5, d: 1, p: 60, hand: 'R' }, { t: 5, d: 1, p: 48, hand: 'L' }];
+assert.equal(pressedStaff(pn, 60, 0.1), 'L', 'left-hand middle C');
+assert.equal(pressedStaff(pn, 62, 0.1), 'L', 'a slip next to it');
+assert.equal(pressedStaff(pn, 60, 5.1), 'R', 'right-hand middle C');
+assert.equal(pressedStaff(pn, 72, 0.1, { R: 'auto', L: 'you' }), 'R', 'far from the left hand');
+assert.equal(pressedStaff(pn, 60, 0.1, { R: 'you', L: 'auto' }), 'L', 'the left hand plays it by itself');
+assert.equal(pressedStaff(pn, 60, 3), 'R', 'nothing written nearby');
+assert.equal(pressedStaff(pn, 59, 3), 'L');
 console.log('player-staff ok');
