@@ -601,7 +601,14 @@ private struct AddSongSheet: View {
     @State private var made: Set<String> = []
     /// Results order: "views" (most watched first) or "newest". Remembered.
     @AppStorage("youTubeSort") private var sort = "views"
-    private var sortedResults: [YTResult] { sort == "newest" ? YouTubeFinder.byNewest(results) : YouTubeFinder.byViews(results) }
+    /// Mixes and playlists (over 12 minutes) stay hidden until asked for, unless they're all there is.
+    @State private var showLong = false
+    private var longCount: Int { results.filter(\.isLong).count }
+    private var hidesLong: Bool { !showLong && longCount > 0 && longCount < results.count }
+    private var sortedResults: [YTResult] {
+        let list = hidesLong ? results.filter { !$0.isLong } : results
+        return sort == "newest" ? YouTubeFinder.byNewest(list) : YouTubeFinder.byViews(list)
+    }
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
     @State private var resultsFor = ""
@@ -859,6 +866,11 @@ private struct AddSongSheet: View {
                         listPreview.stop(); preview = v
                     }
                 }
+                if hidesLong {
+                    Button { showLong = true } label: {
+                        Label(longCount == 1 ? "Show 1 video over 12 minutes" : "Show \(longCount) videos over 12 minutes", systemImage: "clock")
+                    }
+                }
                 if !searchingNow {
                     Button { listPreview.stop(); showPicker = true } label: { Label("See more on YouTube", systemImage: "play.rectangle.fill") }
                 }
@@ -947,7 +959,7 @@ private struct AddSongSheet: View {
         guard !q.isEmpty, !isLink, here || !backend.isEmpty else { return }
         listPreview.stop(); searching = false
         suggestTask?.cancel(); searchTask?.cancel()
-        suggestions = []; results = []; searchError = nil; resultsFor = q; searchingNow = true
+        suggestions = []; results = []; showLong = false; searchError = nil; resultsFor = q; searchingNow = true
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let base = backend, key = backendKey
         searchTask = Task {

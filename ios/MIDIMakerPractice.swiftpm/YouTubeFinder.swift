@@ -22,6 +22,9 @@ struct YTResult: Identifiable, Decodable, Hashable {
         return parts.joined(separator: " · ")
     }
 
+    /// Over 12 minutes: nearly always a mix, a playlist or a whole album rather than a song.
+    var isLong: Bool { (duration ?? 0) > 12 * 60 }
+
     var length: String? {
         guard let d = duration, d > 0 else { return nil }
         let t = Int(d)
