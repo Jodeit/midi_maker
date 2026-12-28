@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-10';
+export const PLAYER_VERSION = '2026.12.28-11';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -110,7 +110,9 @@ function show(score, opts = {}) {
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
   if (!score.demo) { tourStep = -1; $('welcome').hidden = true; }
-  if (onrampOpen) closeOnramp({ restore: true, silent: true });
+  // the next song opens in the normal player: a preview or a lesson on the last one gives your settings back
+  if (onrampOpen) closeOnramp();
+  if (coach) closeCoach(true);
   if (score.sheet || score.demo) {
     song = null; layer = null; audioChords = null; audioChordsFor = null; loadSimp(); loadShift(); partUI();
     const shown = present(score);
@@ -132,11 +134,9 @@ function show(score, opts = {}) {
   if (editing) { editing = null; editUI(); }
   partUI();
   const shown = present(compose());
-  const savedSpot = resume.load(localStorage, resumeKey(), engine.score.duration);
   if (opts.autoResume) {
+    const savedSpot = resume.load(localStorage, resumeKey(), engine.score.duration);
     if (savedSpot) applyResumeSpot(savedSpot, { announce: true });
-  } else if (!savedSpot && !localStorage['player.onboarded:' + song.title]) {
-    openOnramp({ auto: true });
   } else {
     offerResume();
   }
@@ -1716,8 +1716,10 @@ function applyControls() {
   document.body.classList.toggle('sheet', sheetView);
   mapShow();
   $('speedVal').textContent = $('speed').value + '%';
+  // a preview or a lesson changes hands, speed and mode for a while: what's kept for next time is what you had before
+  const own = previewPrev || coach?.prev, [ownR, ownL] = own ? rlFor(own.hands) : [$('rh').value, $('lh').value];
   storeSet('player.settings', JSON.stringify({
-    rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
+    rh: ownR, lh: ownL, speed: own?.speed ?? $('speed').value, wait: own?.wait ?? $('wait').checked, zoom: $('zoom').value, labels,
     fingers, handGuide, nowOn, mapOn, keyDots, chordNums, srcColors, lyricsOn: $('lyricsOn').checked, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
@@ -1729,6 +1731,12 @@ try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
   for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'srcColors', 'lyricsOn']) if (s[k] != null) $(k).checked = s[k];
+  // Dec 28: lessons and previews used to leave their slow speed / "Just listen" behind for every song; clear that once
+  if (!localStorage['player.lessonFix']) {
+    if (s.speed == 60 || s.speed == 70) $('speed').value = 100;
+    if (s.rh === 'auto' && s.lh === 'auto') $('rh').value = 'you';
+    localStorage['player.lessonFix'] = '1';
+  }
   if (s.backVol != null) $('backVol').value = s.backVol;
   // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
   if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
@@ -1762,10 +1770,12 @@ function handsFromRL() {
   const other = [r, l].find((v) => v !== 'you');
   $('other').value = other === 'hide' ? 'hide' : 'auto';
 }
+function rlFor(h) {
+  const other = $('other').value;
+  return ['right', 'left'].map((x) => (h === x || h === 'both' ? 'you' : h === 'listen' ? 'auto' : other));
+}
 function handsToRL() {
-  const h = $('hands').value, other = $('other').value;
-  $('rh').value = h === 'right' || h === 'both' ? 'you' : h === 'listen' ? 'auto' : other;
-  $('lh').value = h === 'left' || h === 'both' ? 'you' : h === 'listen' ? 'auto' : other;
+  [$('rh').value, $('lh').value] = rlFor($('hands').value);
   applyControls();
 }
 handsFromRL();
@@ -2035,7 +2045,8 @@ async function togglePlay() {
 $('play').onclick = togglePlay;
 
 // ---------- First-look song preview on-ramp ----------
-// Lets you hear a newly-opened song at 100% (Piano + Band / Piano only / Original), audition versions
+// Opened with ▶ Preview next to the song map (never by itself: songs open in the normal player).
+// Lets you hear a song at 100% (Piano + Band / Piano only / Original), audition versions
 // (Full song, Easier, Melody + bass, Chords + fills, Chords only), or grab a tab / rewrite notes before
 // launching into slower Wait-for-me learning.
 let onrampOpen = false, previewHear = null, previewPrev = null;
@@ -2100,20 +2111,19 @@ function onrampUI() {
   $('onrampTab').textContent = window.webkit?.messageHandlers?.midi ? 'Find chord tab (UG)' : 'Add chord sheet';
   for (const b of $('onrampSpeeds').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.s === onrampLearnSpeed);
 }
-function openOnramp({ auto = false } = {}) {
+function openOnramp() {
   if (!engine) return;
+  if (coach) closeCoach(true); // before noting your settings below: a lesson has its own hands and speed
   if (!onrampOpen) {
     previewPrev = {
       hands: $('hands').value,
       wait: $('wait').checked,
       speed: $('speed').value,
       loop: engine.loop ? { ...engine.loop } : null,
-      sel,
     };
   }
   onrampOpen = true;
   $('resume').hidden = true;
-  if (sel >= 0) closeCoach(false);
   $('coach').hidden = true;
   menu(null);
   pop('about', false); pop('mixer', false); pop('path', false);
@@ -2123,11 +2133,10 @@ function openOnramp({ auto = false } = {}) {
   setSpeed(100);
   handsToRL();
   setPreviewHear(Object.keys(backing.urls).length ? 'both' : 'piano');
-  if (auto) engine.seek(0);
   $('onramp').hidden = false;
   onrampUI();
 }
-function closeOnramp({ restore = true, silent = false } = {}) {
+function closeOnramp({ restore = true } = {}) {
   if (!onrampOpen) return;
   onrampOpen = false;
   $('onramp').hidden = true;
@@ -2135,18 +2144,17 @@ function closeOnramp({ restore = true, silent = false } = {}) {
   previewHear = null;
   backing.volume = +$('backVol').value / 100;
   if (wasOrig && backing.choice !== 'mix') backing.select('mix');
-  if (restore && previewPrev && !silent) {
+  if (restore && previewPrev) {
     $('hands').value = previewPrev.hands;
     $('wait').checked = previewPrev.wait;
     setSpeed(+previewPrev.speed);
     handsToRL();
     if (engine) engine.loop = previewPrev.loop;
   }
-  if (song && !silent) storeSet('player.onboarded:' + song.title, '1');
   previewPrev = null;
 }
 function startLearningFromOnramp() {
-  const prevHands = previewPrev?.hands;
+  const prev = previewPrev, prevHands = prev?.hands;
   const learnHands = prevHands && prevHands !== 'listen' ? prevHands : 'right';
   if (engine?.playing) { engine.playing = false; piano.stopAll(); }
   closeOnramp({ restore: false });
@@ -2155,6 +2163,7 @@ function startLearningFromOnramp() {
   handsToRL();
   if (engine && map.length) {
     if (sel !== 0) selectPart(0);
+    if (prev) coach.prev = { hands: prev.hands, speed: prev.speed, wait: prev.wait }; // back to these when the lesson closes
     $('coach').hidden = false;
     coachMini(true);
     setSpeed(onrampLearnSpeed);
@@ -2166,7 +2175,7 @@ function startLearningFromOnramp() {
   keepSpot(true);
   saveLastSession();
 }
-$('previewBtn').onclick = () => (onrampOpen ? closeOnramp({ restore: true }) : openOnramp({ auto: false }));
+$('previewBtn').onclick = () => (onrampOpen ? closeOnramp({ restore: true }) : openOnramp());
 $('onrampSkip').onclick = () => closeOnramp({ restore: true });
 $('onrampPlay').onclick = () => togglePlay();
 for (const b of $('onrampHear').children) b.onclick = () => setPreviewHear(b.dataset.h);
@@ -2763,7 +2772,7 @@ function applyStep() {
   coachUI();
 }
 function closeCoach(restore) {
-  if (coach?.prev && restore) { $('hands').value = coach.prev.hands; handsToRL(); setSpeed(+coach.prev.speed); }
+  if (coach?.prev && restore) { $('hands').value = coach.prev.hands; if (coach.prev.wait != null) $('wait').checked = coach.prev.wait; handsToRL(); setSpeed(+coach.prev.speed); }
   if (sel >= 0 && engine?.loop && engine.loop.a === coach?.a) engine.loop = null;
   coach = null; sel = -1;
   $('coach').hidden = true;
@@ -3690,7 +3699,7 @@ const drillBest = (lv) => +(localStorage['player.drillBest:' + lv] || 0);
 function startDrill(pathId = null) {
   const level = pathId ? 0 : +$('drillLevel').value;
   if (!pathId) storeSet('player.drillLevel', level);
-  const saved = drill?.saved || { view: $('view').value, hands: $('hands').value, other: $('other').value, wait: $('wait').checked, fingers: $('fingers').checked };
+  const saved = drill?.saved || { view: $('view').value, hands: coach?.prev?.hands ?? $('hands').value, other: $('other').value, wait: coach?.prev?.wait ?? $('wait').checked, fingers: $('fingers').checked };
   const sc = pathId ? makeStep(pathId) : makeDrill(level);
   show(sc);
   drill = { level, path: pathId, saved, score: new DrillScore(sc.notes.length) };
