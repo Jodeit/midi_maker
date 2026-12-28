@@ -244,6 +244,7 @@ struct SettingsView: View {
     var onReload: () -> Void
     @State private var draft = ""
     @AppStorage(MacLink.key) private var useMac = false
+    @AppStorage("lastReport") private var report = ""
 
     var body: some View {
         NavigationStack {
@@ -282,6 +283,12 @@ struct SettingsView: View {
                         Toggle("Use my Mac to make songs", isOn: $useMac)
                         Text("Off: everything is made on this \(thisDevice). On: brings back YouTube via Mac, Make it on My Mac and the Mac's lyric timing (the Mac server has to be running).")
                             .font(.footnote).foregroundStyle(.secondary)
+                        if !report.isEmpty {
+                            DisclosureGroup("Last song timings") {
+                                Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                Button("Copy details") { UIPasteboard.general.string = report }
+                            }
+                        }
                     }
                 }
             }
