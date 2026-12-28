@@ -1,6 +1,6 @@
 import Foundation
 
-/// A YouTube video found by YouTubeFinder (or the Mac's /api/search), best match for "the song itself" first.
+/// A YouTube video found by YouTubeFinder (or the Mac's /api/search).
 struct YTResult: Identifiable, Decodable, Hashable {
     let id: String
     let title: String
@@ -9,6 +9,8 @@ struct YTResult: Identifiable, Decodable, Hashable {
     let duration: Double?
     let thumb: String
     let official: Bool
+    /// How long ago it went up, as YouTube says it ("11 months ago").
+    var published: String? = nil
 
     var link: String { "https://www.youtube.com/watch?v=\(id)" }
 
@@ -18,6 +20,27 @@ struct YTResult: Identifiable, Decodable, Hashable {
         if let v = views { parts.append(Self.short(v) + " views") }
         if let d = duration, d > 0 { parts.append(String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)) }
         return parts.joined(separator: " · ")
+    }
+
+    var length: String? {
+        guard let d = duration, d > 0 else { return nil }
+        let t = Int(d)
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// "198M views · 11 months ago · Bruno Mars": what the list is sorted by first, so a narrow row doesn't cut it.
+    var listDetails: String {
+        [views.map { Self.short($0) + " views" }, published, channel.isEmpty ? nil : channel].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Roughly how many days ago it went up; nil when YouTube didn't say.
+    var ageInDays: Double? {
+        guard let words = published?.lowercased().split(separator: " "),
+              let i = words.firstIndex(where: { Double($0) != nil }), i + 1 < words.count, let n = Double(words[i]) else { return nil }
+        let unit = words[i + 1]
+        for (name, days) in [("second", 1 / 86400.0), ("minute", 1 / 1440.0), ("hour", 1 / 24.0), ("day", 1), ("week", 7), ("month", 30.4), ("year", 365)]
+        where unit.hasPrefix(name) { return n * days }
+        return nil
     }
 
     static func short(_ n: Int) -> String {
@@ -30,8 +53,7 @@ struct YTResult: Identifiable, Decodable, Hashable {
     }
 }
 
-/// Searches YouTube straight from this device (no Mac, no API key) and puts the song itself first, by the same rules
-/// as the Mac server's search.py. Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
+/// Searches YouTube straight from this device (no Mac, no API key). Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
 enum YouTubeFinder {
     struct Failure: LocalizedError { var errorDescription: String? }
 
@@ -48,7 +70,7 @@ enum YouTubeFinder {
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure(errorDescription: "YouTube didn't answer the search (\(code)).") }
-        return rank(parse(d), for: q)
+        return parse(d)
     }
 
     static func parse(_ d: Data) -> [YTResult] {
@@ -79,7 +101,8 @@ enum YouTubeFinder {
         let official = title.lowercased().contains("official") || low.hasSuffix("vevo") || low.hasSuffix(" - topic")
             || styles.contains { $0.contains("VERIFIED") }
         return YTResult(id: id, title: title, channel: channel, views: Int(text(v["viewCountText"]).filter(\.isNumber)),
-                        duration: length, thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: official)
+                        duration: length, thumb: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg", official: official,
+                        published: text(v["publishedTimeText"]).isEmpty ? nil : text(v["publishedTimeText"]))
     }
 
     private static func text(_ t: Any?) -> String {
@@ -94,31 +117,19 @@ enum YouTubeFinder {
         return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
     }
 
-    // MARK: ranking (search.py's _score)
+    /// Newest first. YouTube only says "2 years ago", so videos of the same age go by views; unknown ages go last.
+    static func byNewest(_ list: [YTResult]) -> [YTResult] {
+        byViews(list).enumerated().sorted { a, b in
+            let x = a.element.ageInDays ?? .infinity, y = b.element.ageInDays ?? .infinity
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
+    }
 
-    private static let good: [(String, Double)] = [
-        (#"official (music )?video"#, 3), (#"official audio"#, 2), (#"\(audio\)|\[audio\]"#, 1),
-        (#"official lyric video|lyric video"#, 0.8), (#"official visuali[sz]er"#, 1.2), (#"\bofficial\b"#, 0.8)]
-    private static let bad: [(String, Double)] = [
-        (#"\bcover\b|covered by"#, -3), (#"karaoke|instrumental|backing track"#, -3),
-        (#"tutorial|lesson|how to play|chords"#, -3.5), (#"piano (version|cover|tutorial)|synthesia"#, -3.5),
-        (#"reaction|reacts?\b|review"#, -4), (#"\blive\b|concert|acoustic session|tour"#, -1.5),
-        (#"\b(sped up|slowed|reverb|nightcore|8d|remix|mashup|bass boosted)\b"#, -2.5),
-        (#"\b1 hour\b|\bloop\b|\bmix 20\d\d\b|playlist|full album|best of|greatest hits|top \d+"#, -3),
-        (#"#shorts|\bshorts\b"#, -4)]
-
-    static func rank(_ list: [YTResult], for q: String) -> [YTResult] {
-        let q = q.lowercased()
-        func has(_ s: String, _ p: String) -> Bool { s.range(of: p, options: .regularExpression) != nil }
-        func score(_ v: YTResult, _ place: Int) -> Double {
-            let title = v.title.lowercased(), channel = v.channel.lowercased()
-            var s = -0.15 * Double(place) + 0.6 * log10(Double(v.views ?? 0) + 1)
-            // asked for "live" or "cover"? then don't punish it
-            for (p, w) in good + bad where has(title, p) && !has(q, p) { s += w }
-            if channel.hasSuffix("vevo") || channel.hasSuffix(" - topic") || (v.official && !title.contains("official")) { s += 2 }
-            if let d = v.duration, d < 90 || d > 12 * 60 { s -= 3 }
-            return s
-        }
-        return list.enumerated().map { ($0.element, score($0.element, $0.offset)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    /// Most watched first (Tom's choice). Videos without a count go last, in YouTube's order.
+    static func byViews(_ list: [YTResult]) -> [YTResult] {
+        list.enumerated().sorted { a, b in
+            let x = a.element.views ?? -1, y = b.element.views ?? -1
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
     }
 }

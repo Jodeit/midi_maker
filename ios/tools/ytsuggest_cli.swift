@@ -15,7 +15,10 @@ import Foundation
             do {
                 let found = try await YouTubeFinder.search(q)
                 print("   search: \(found.count) videos in \(String(format: "%.2f", Date().timeIntervalSince(t2))) s")
-                for v in found.prefix(10) { print("    \(v.official ? "✓" : " ") \(v.id) \(v.title) — \(v.details)") }
+                for (name, list) in [("most viewed", YouTubeFinder.byViews(found)), ("newest", YouTubeFinder.byNewest(found))] {
+                    print("   \(name):")
+                    for v in list.prefix(10) { print("    \(v.official ? "✓" : " ") \(v.id) \(v.title) — \(v.listDetails) (\(v.length ?? "?"))") }
+                }
             } catch { print("   search FAILED: \(error.localizedDescription)") }
         }
     }
