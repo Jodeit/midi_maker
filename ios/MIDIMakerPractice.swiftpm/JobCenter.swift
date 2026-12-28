@@ -789,8 +789,8 @@ struct JobsSection: View {
                 }
             } header: { Text("Making now") } footer: {
                 Text(MacLink.on
-                     ? "Keep practising or start more songs while these are made. Songs from your Mac carry on even if you close the app; you get a notice when one is ready. Songs made on this \(thisDevice) pause if you leave the app and carry on when you come back."
-                     : "Keep practising or start more songs while these are made. They pause if you leave the app and carry on when you come back.")
+                     ? "Keep practicing while these finish — Mac songs continue in the background."
+                     : "Keep practicing while these finish.")
             }
         }
     }
