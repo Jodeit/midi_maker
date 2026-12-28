@@ -1,0 +1,4 @@
+module CKeysCore {
+    header "keys_core.h"
+    export *
+}

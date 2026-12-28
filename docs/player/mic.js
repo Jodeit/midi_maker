@@ -1,7 +1,7 @@
 // "Listen with mic": the microphone's sound goes to NoteListener (hear.js), which turns an acoustic piano's
 // notes into key presses. Inside the iPad app the page may use the mic without asking each time (the app
 // grants it); in a browser the browser asks.
-import { NoteListener } from './hear.js';
+import { NoteListener, bloodCoreReady } from './hear.js';
 
 // copies the mic's samples out of the audio thread in blocks (an AudioWorklet; ScriptProcessor where there is none)
 const TAP = `class KeysMicTap extends AudioWorkletProcessor {
@@ -69,6 +69,13 @@ export class Mic {
       if (ownedCtx) ctx.close?.().catch?.(() => {});
       return;
     }
+    await bloodCoreReady();
+    if (gen !== this.gen) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (node) { try { node.disconnect(); } catch {} if (node.port) node.port.onmessage = null; }
+      if (ownedCtx) ctx.close?.().catch?.(() => {});
+      return;
+    }
     this.ctx = ctx;
     this.stream = stream;
     this.listener = new NoteListener(ctx.sampleRate, { ...this.handlers, sensitivity });
@@ -91,6 +98,7 @@ export class Mic {
   stop() {
     this.gen++;
     this.listener?.reset();
+    this.listener?.dispose?.();
     try { this.src?.disconnect(); this.node?.disconnect(); this.mute?.disconnect(); } catch {}
     if (this.node) { this.node.onaudioprocess = null; if (this.node.port) this.node.port.onmessage = null; }
     this.stream?.getTracks().forEach((t) => t.stop());

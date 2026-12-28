@@ -10,7 +10,7 @@ import AppleProductTypes
 let package = Package(
     name: "Keys",
     platforms: [
-        .iOS("17.0")
+        .iOS("17.4")
     ],
     products: [
         .iOSApplication(
@@ -39,10 +39,15 @@ let package = Package(
         )
     ],
     targets: [
+        .binaryTarget(
+            name: "CKeysCore",
+            path: "CKeysCore.xcframework"
+        ),
         .executableTarget(
             name: "AppModule",
+            dependencies: ["CKeysCore"],
             path: ".",
-            exclude: ["BackgroundTasks.plist", "Keys.entitlements"],
+            exclude: ["BackgroundTasks.plist", "Keys.entitlements", "CKeysCore.xcframework"],
             // Core ML models for the on-device stem split test (not in git: see Models/README.md).
             // Piano/: the Salamander Grand samples Free play sounds with (NativePiano.swift)
             // Demos/: built-in starter MIDI demos seeded into the Song Library (SongLibrary.swift)

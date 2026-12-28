@@ -1,0 +1,110 @@
+namespace keys_core
+
+@export("keys_core_version")
+pub fn version() -> i32 {
+    1
+}
+
+@export("keys_split_hands")
+pub fn split_hands_c(starts: [f64], pitches: [i32], mut out_hands: [u8]) -> i32 {
+    keys_core.hands.split_hands(starts, pitches, mut out_hands)
+}
+
+@export("keys_hear_new")
+pub fn hear_new(sr: f64, sensitivity: f64) -> u64 {
+    let eng = keys_core.hear.HearEngine.new(sr, sensitivity)
+    match std.hot.try_box_new(move eng) {
+        .Ok(h) => h
+        .Err(_) => 0
+    }
+}
+
+@export("keys_hear_free")
+pub fn hear_free(handle: u64) {
+    if handle == 0 { return }
+    let _ = std.hot.try_box_drop<keys_core.hear.HearEngine>(handle)
+}
+
+@export("keys_hear_set_sensitivity")
+pub fn hear_set_sensitivity(handle: u64, sensitivity: f64) {
+    let _ = std.hot.try_with_box_mut<keys_core.hear.HearEngine, ()>(handle) { mut e =>
+        e.sensitivity = sensitivity
+    }
+}
+
+@export("keys_hear_set_expected")
+pub fn hear_set_expected(handle: u64, pitches: [i32]) {
+    let _ = std.hot.try_with_box_mut<keys_core.hear.HearEngine, ()>(handle) { mut e =>
+        e.set_expected(pitches)
+    }
+}
+
+@export("keys_hear_reset")
+pub fn hear_reset(handle: u64, mut out_ups: [i32]) -> i32 {
+    let .Some(eng) = std.hot.try_box_take<keys_core.hear.HearEngine>(handle) else { return 0 }
+    let rc = eng.reset(mut out_ups)
+    let _ = std.hot.try_box_put<keys_core.hear.HearEngine>(handle, move eng)
+    rc
+}
+
+@export("keys_hear_push")
+pub fn hear_push(handle: u64, samples: [f32], use_ignore: i32, mut out_events: [f64], mut out_cands: [f64]) -> i32 {
+    let .Some(eng) = std.hot.try_box_take<keys_core.hear.HearEngine>(handle) else { return 0 }
+    let rc = eng.push_samples(samples, use_ignore != 0, mut out_events, mut out_cands)
+    let _ = std.hot.try_box_put<keys_core.hear.HearEngine>(handle, move eng)
+    rc
+}
+
+@export("keys_hear_resume")
+pub fn hear_resume(handle: u64, ignore_mask: u32, mut out_events: [f64], mut out_cands: [f64]) -> i32 {
+    let .Some(eng) = std.hot.try_box_take<keys_core.hear.HearEngine>(handle) else { return 0 }
+    let rc = eng.resume(ignore_mask, mut out_events, mut out_cands)
+    let _ = std.hot.try_box_put<keys_core.hear.HearEngine>(handle, move eng)
+    rc
+}
+
+@export("keys_hear_ring_pos")
+pub fn hear_ring_pos(handle: u64) -> i64 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i64>(handle) { e => e.ring_pos }
+    res ?? 0
+}
+
+@export("keys_hear_level")
+pub fn hear_level(handle: u64) -> f64 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, f64>(handle) { e => e.level }
+    res ?? 0.0
+}
+
+@export("keys_hear_last_onset")
+pub fn hear_last_onset(handle: u64) -> i64 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i64>(handle) { e => e.last_onset }
+    res ?? -1000000000
+}
+
+@export("keys_hear_has_floor")
+pub fn hear_has_floor(handle: u64) -> i32 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i32>(handle) { e => if e.has_floor { 1 } else { 0 } }
+    res ?? 0
+}
+
+@export("keys_hear_has_floor_mag")
+pub fn hear_has_floor_mag(handle: u64) -> i32 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i32>(handle) { e => if e.has_floor_mag { 1 } else { 0 } }
+    res ?? 0
+}
+
+@export("keys_hear_held_count")
+pub fn hear_held_count(handle: u64) -> i32 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i32>(handle) { e => e.held_count }
+    res ?? 0
+}
+
+@export("keys_hear_recent_count")
+pub fn hear_recent_count(handle: u64) -> i32 {
+    let res = std.hot.try_with_box<keys_core.hear.HearEngine, i32>(handle) { e => e.recent_count }
+    res ?? 0
+}
+
+test "version_returns_1" {
+    assert version() == 1
+}

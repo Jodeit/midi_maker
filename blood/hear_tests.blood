@@ -1,0 +1,41 @@
+namespace keys_core.hear
+
+test "hear_detects_synthetic_c4_note" {
+    let sr = 48000.0
+    let eng = HearEngine.new(sr, 1.0)
+    let dur_samples: u64 = 48000 // 1.0 s
+    let pcm = Vec.filled<f32>(dur_samples, 0.0)
+    // Strike C4 (MIDI 60, ~261.63 Hz) at t = 0.25 s with realistic harmonics
+    let f0 = 440.0 * std.f64.pow(2.0, -9.0 / 12.0)
+    let onset_i: u64 = 12000
+    for h in 1..=10 {
+        let hf = h.to_f64()
+        let f = hf * f0 * std.f64.sqrt(1.0 + 0.0004 * hf * hf)
+        let a = 0.15 / std.f64.pow(hf, 0.9)
+        let tau = 1.2 / (1.0 + 0.25 * hf)
+        for i in 0..24000 {
+            let s = i.to_f64() / sr
+            let env = std.f64.exp(-s / tau) * std.f64.min(1.0, s / 0.003)
+            let v = a * env * std.f64.sin(std.f64.TAU * f * s)
+            pcm[onset_i + i] = (pcm[onset_i + i].to_f64() + v).to_f32()
+        }
+    }
+    let out_events = Vec.filled<f64>(64 * 6, 0.0)
+    let out_cands = Vec.filled<f64>(16 * 3, 0.0)
+    let heard_pitches: Vec<i32> = []
+    let pos: u64 = 0
+    while pos < dur_samples {
+        let end = std.num.min(pos + 512, dur_samples)
+        let cnt = eng.push_samples(pcm[pos..end], false, mut out_events, mut out_cands)
+        if cnt > 0 {
+            for e in 0..cnt.to_u64() {
+                let kind = out_events[e * 6].to_i32()
+                let pitch = out_events[e * 6 + 1].to_i32()
+                if kind == 1 { heard_pitches.push(pitch) }
+            }
+        }
+        pos = end
+    }
+    assert heard_pitches.len() == 1
+    assert heard_pitches[0] == 60
+}

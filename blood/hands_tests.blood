@@ -1,0 +1,40 @@
+namespace keys_core.hands
+
+test "split_hands_basic_two_hand_chord" {
+    let starts: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 0.5, 0.5]
+    let pitches: Vec<i32> = [36, 48, 64, 67, 43, 72]
+    let out = Vec.filled<u8>(6, 0)
+    let rc = split_hands(starts, pitches, mut out)
+    assert rc == 0
+    // Low notes (36, 48) -> LH (0); high notes (64, 67) -> RH (1); next chord 43 -> LH (0), 72 -> RH (1)
+    assert out[0] == 0
+    assert out[1] == 0
+    assert out[2] == 1
+    assert out[3] == 1
+    assert out[4] == 0
+    assert out[5] == 1
+}
+
+test "split_hands_unsorted_input_preserves_original_indices" {
+    let starts: Vec<f64> = [0.5, 0.0, 0.01, 0.51]
+    let pitches: Vec<i32> = [74, 72, 48, 45]
+    let out = Vec.filled<u8>(4, 9)
+    let rc = split_hands(starts, pitches, mut out)
+    assert rc == 0
+    assert out[0] == 1
+    assert out[1] == 1
+    assert out[2] == 0
+    assert out[3] == 0
+}
+
+test "split_hands_empty_and_mismatch" {
+    let empty_s: Vec<f64> = []
+    let empty_p: Vec<i32> = []
+    let empty_o: Vec<u8> = []
+    assert split_hands(empty_s, empty_p, mut empty_o) == 0
+
+    let s: Vec<f64> = [0.0, 1.0]
+    let p: Vec<i32> = [60]
+    let o = Vec.filled<u8>(2, 0)
+    assert split_hands(s, p, mut o) == -1
+}

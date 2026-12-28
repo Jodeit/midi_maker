@@ -1,0 +1,118 @@
+namespace keys_core.fft
+
+/// Pre-allocated Hann-windowed, zero-padded radix-2 magnitude spectrum (zero allocations per call).
+pub struct Spectrum {
+    pub win_n: u64
+    pub fft_n: u64
+    pub half_n: u64
+    rev: Vec<u64>
+    cos_tab: Vec<f64>
+    sin_tab: Vec<f64>
+    win: Vec<f64>
+    re: Vec<f64>
+    im: Vec<f64>
+    pub mag: Vec<f32>
+}
+
+pub fn Spectrum.new(win_n: u64, fft_n: u64) -> Spectrum {
+    let half_n = fft_n / 2
+    let bits: u64 = 0
+    let tmp = fft_n
+    while tmp > 1 {
+        tmp /= 2
+        bits += 1
+    }
+    let rev = Vec.filled<u64>(fft_n, 0)
+    for i in 0..fft_n {
+        let r: u64 = 0
+        for b in 0..bits {
+            r |= ((i >> b) & 1) << (bits - 1 - b)
+        }
+        rev[i] = r
+    }
+    let cos_tab = Vec.filled<f64>(half_n, 0.0)
+    let sin_tab = Vec.filled<f64>(half_n, 0.0)
+    let two_pi_over_n = std.f64.TAU / fft_n.to_f64()
+    for i in 0..half_n {
+        let ang = two_pi_over_n * i.to_f64()
+        cos_tab[i] = std.f64.cos(ang)
+        sin_tab[i] = -std.f64.sin(ang)
+    }
+    let win = Vec.filled<f64>(win_n, 0.0)
+    let win_step = std.f64.TAU / win_n.to_f64()
+    for i in 0..win_n {
+        win[i] = 0.5 - 0.5 * std.f64.cos(win_step * i.to_f64())
+    }
+    Spectrum {
+        win_n,
+        fft_n,
+        half_n,
+        rev: move rev,
+        cos_tab: move cos_tab,
+        sin_tab: move sin_tab,
+        win: move win,
+        re: Vec.filled<f64>(fft_n, 0.0),
+        im: Vec.filled<f64>(fft_n, 0.0),
+        mag: Vec.filled<f32>(half_n, 0.0),
+    }
+}
+
+/// Computes the magnitude spectrum of `win_n` Hann-windowed samples from circular buffer `ring` ending just before `end`.
+pub fn Spectrum.of_ring(mut sp: Spectrum, ring: [f32], end: i64) {
+    let n = sp.win_n
+    let fft_n = sp.fft_n
+    let l = ring.len().to_i64()
+    let base = end - n.to_i64()
+    for i in 0..n {
+        let idx = ((base + i.to_i64()) % l + l) % l
+        sp.re[i] = ring[idx.to_u64()].to_f64() * sp.win[i]
+        sp.im[i] = 0.0
+    }
+    for i in n..fft_n {
+        sp.re[i] = 0.0
+        sp.im[i] = 0.0
+    }
+    // Bit-reversal permutation
+    for i in 0..fft_n {
+        let j = sp.rev[i]
+        if j > i {
+            let tr = sp.re[i]
+            sp.re[i] = sp.re[j]
+            sp.re[j] = tr
+            let ti = sp.im[i]
+            sp.im[i] = sp.im[j]
+            sp.im[j] = ti
+        }
+    }
+    // Iterative radix-2 Cooley-Tukey butterflies
+    let size: u64 = 2
+    while size <= fft_n {
+        let half = size / 2
+        let step = fft_n / size
+        let i: u64 = 0
+        while i < fft_n {
+            let k: u64 = 0
+            for j in 0..half {
+                let a = i + j
+                let b = a + half
+                let ck = sp.cos_tab[k]
+                let sk = sp.sin_tab[k]
+                let rb = sp.re[b]
+                let ib = sp.im[b]
+                let tr = rb * ck - ib * sk
+                let ti = rb * sk + ib * ck
+                sp.re[b] = sp.re[a] - tr
+                sp.im[b] = sp.im[a] - ti
+                sp.re[a] += tr
+                sp.im[a] += ti
+                k += step
+            }
+            i += size
+        }
+        size *= 2
+    }
+    let half_n = sp.half_n
+    for k in 0..half_n {
+        sp.mag[k] = std.f64.hypot(sp.re[k], sp.im[k]).to_f32()
+    }
+}

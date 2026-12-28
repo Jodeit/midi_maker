@@ -1,0 +1,188 @@
+namespace keys_core.hands
+
+const GROUP_WINDOW: f64 = 0.06
+const LH_HOME: f64 = 48.0
+const RH_HOME: f64 = 70.0
+const BEAM_WIDTH: u64 = 16
+const FORGET: f64 = 2.5
+
+@derive(Copy)
+pub struct NoteRef {
+    pub idx: u64
+    pub start: f64
+    pub pitch: i32
+}
+
+priv struct BeamState {
+    cost: f64
+    lp: Option<f64>
+    rp: Option<f64>
+    lt: f64
+    assign: Vec<u64>
+    order: u64
+}
+
+priv fn cmp_f64(a: f64, b: f64) -> Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}
+
+priv fn cmp_u64(a: u64, b: u64) -> Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}
+
+priv fn cmp_i32(a: i32, b: i32) -> Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}
+
+priv fn span_cost(ps: [i32]) -> f64 {
+    let n = ps.len()
+    if n < 2 { return 0.0 }
+    let lo = ps[0]
+    let hi = ps[0]
+    for i in 1..n {
+        if ps[i] < lo { lo = ps[i] }
+        if ps[i] > hi { hi = ps[i] }
+    }
+    let s = (hi - lo).to_f64()
+    let c1 = std.f64.max(0.0, s - 9.0)
+    let c2 = std.f64.max(0.0, s - 14.0) * 5.0
+    let extra = if n > 5 { (n - 5).to_f64() * 10.0 } else { 0.0 }
+    c1 + c2 + extra
+}
+
+priv fn hand_cost(ps: [i32], home: f64, prev: Option<f64>, prev_other: Option<f64>, other_is_higher: bool) -> f64 {
+    let n = ps.len()
+    if n == 0 { return 0.0 }
+    let sum: i64 = 0
+    for i in 0..n { sum += ps[i].to_i64() }
+    let mean = sum.to_f64() / n.to_f64()
+    let c = span_cost(ps) + 0.08 * (mean - home).abs()
+    if prev is .Some(p) {
+        c += 0.15 * std.f64.min((mean - p).abs(), 24.0)
+    }
+    if prev_other is .Some(po) {
+        if other_is_higher && mean > po + 2.0 { c += 3.0 }
+        if !other_is_higher && mean < po - 2.0 { c += 3.0 }
+    }
+    c
+}
+
+priv fn mean_pitch(ps: [i32]) -> f64 {
+    let sum: i64 = 0
+    for i in 0..ps.len() { sum += ps[i].to_i64() }
+    sum.to_f64() / ps.len().to_f64()
+}
+
+/// Assigns each note to Left Hand (0) or Right Hand (1), writing into `out_hands` at each note's original index.
+/// Exact port of server/hands.py and Transkun/HandsAndMIDI.swift.
+pub fn split_hands(starts: [f64], pitches: [i32], mut out_hands: [u8]) -> i32 {
+    let n = starts.len()
+    if pitches.len() != n || out_hands.len() != n {
+        return -1
+    }
+    if n == 0 {
+        return 0
+    }
+
+    let notes = Vec.with_capacity<NoteRef>(n)
+    for i in 0..n {
+        notes.push(NoteRef { idx: i, start: starts[i], pitch: pitches[i] })
+    }
+    notes.sort_by { a, b =>
+        let c = cmp_f64(a.start, b.start)
+        if c != .Equal { return c }
+        let cp = cmp_i32(a.pitch, b.pitch)
+        if cp != .Equal { return cp }
+        cmp_u64(a.idx, b.idx)
+    }
+
+    let groups: Vec<Vec<NoteRef>> = []
+    let cur: Vec<NoteRef> = []
+    for i in 0..n {
+        let nr = notes[i]
+        if !cur.is_empty() && nr.start - cur[0].start > GROUP_WINDOW {
+            cur.sort_by { a, b =>
+                let cp = cmp_i32(a.pitch, b.pitch)
+                if cp != .Equal { return cp }
+                cmp_u64(a.idx, b.idx)
+            }
+            groups.push(move cur)
+            cur = []
+        }
+        cur.push(nr)
+    }
+    if !cur.is_empty() {
+        cur.sort_by { a, b =>
+            let cp = cmp_i32(a.pitch, b.pitch)
+            if cp != .Equal { return cp }
+            cmp_u64(a.idx, b.idx)
+        }
+        groups.push(move cur)
+    }
+    let ng = groups.len()
+
+    let beam: Vec<BeamState> = [BeamState { cost: 0.0, lp: .None, rp: .None, lt: -1000000000.0, assign: [], order: 0 }]
+    for gi in 0..ng {
+        let m = groups[gi].len()
+        let ps = Vec.with_capacity<i32>(m)
+        for j in 0..m { ps.push(groups[gi][j].pitch) }
+        let t = groups[gi][0].start
+        let nxt: Vec<BeamState> = []
+        let ord: u64 = 0
+        for bi in 0..beam.len() {
+            let lp = beam[bi].lp
+            let rp = beam[bi].rp
+            if t - beam[bi].lt > FORGET {
+                lp = .None
+                rp = .None
+            }
+            for k in 0..=m {
+                let left = ps[0..k]
+                let right = ps[k..m]
+                let c = beam[bi].cost
+                    + hand_cost(left, LH_HOME, lp, rp, true)
+                    + hand_cost(right, RH_HOME, rp, lp, false)
+                let nlp: Option<f64> = if k == 0 { lp } else { .Some(mean_pitch(left)) }
+                let nrp: Option<f64> = if k == m { rp } else { .Some(mean_pitch(right)) }
+                let a = beam[bi].assign.clone()
+                a.push(k)
+                nxt.push(BeamState { cost: c, lp: nlp, rp: nrp, lt: t, assign: move a, order: ord })
+                ord += 1
+            }
+        }
+        nxt.sort_by { a, b =>
+            let c = cmp_f64(a.cost, b.cost)
+            if c != .Equal { return c }
+            cmp_u64(a.order, b.order)
+        }
+        let keep = std.num.min(BEAM_WIDTH, nxt.len())
+        let trimmed = Vec.with_capacity<BeamState>(keep)
+        for j in 0..keep {
+            trimmed.push(BeamState {
+                cost: nxt[j].cost,
+                lp: nxt[j].lp,
+                rp: nxt[j].rp,
+                lt: nxt[j].lt,
+                assign: nxt[j].assign.clone(),
+                order: j,
+            })
+        }
+        beam = move trimmed
+    }
+
+    for gi in 0..ng {
+        let k = beam[0].assign[gi]
+        let m = groups[gi].len()
+        for j in 0..m {
+            let orig = groups[gi][j].idx
+            out_hands[orig] = if j < k { 0 } else { 1 }
+        }
+    }
+    0
+}

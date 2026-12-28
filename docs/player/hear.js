@@ -13,6 +13,10 @@
 //       - Tuning consistency across harmonics & harmonic-ghost veto (accepts ±25 cent flat uprights while rejecting
 //         octave/12th/subharmonic/bass-smudge ghosts).
 
+import { BloodNoteListener, bloodCoreLoaded, bloodCoreReady } from './blood-core.js';
+
+export { bloodCoreReady, bloodCoreLoaded };
+
 const LO = 21, HI = 108; // A0 .. C8
 const hz = (p) => 440 * 2 ** ((p - 69) / 12);
 const centsDiff = (f1, f2) => (f1 > 0 && f2 > 0 ? 1200 * Math.log2(f1 / f2) : 999);
@@ -61,7 +65,11 @@ export class NoteListener {
    * expected(): Set of keys the song wants next (or null). ignore(p, expected, rise): true for keys the iPad itself
    * just sounded (they come out of its speaker into the mic).
    */
-  constructor(sr, { onDown = () => {}, onUp = () => {}, expected = () => null, ignore = () => false, sensitivity = 1 } = {}) {
+  constructor(sr, opts = {}) {
+    const { onDown = () => {}, onUp = () => {}, expected = () => null, ignore = () => false, sensitivity = 1, engine = 'auto' } = opts;
+    if (engine !== 'js' && bloodCoreLoaded()) {
+      return new BloodNoteListener(sr, { onDown, onUp, expected, ignore: opts.ignore || null, sensitivity });
+    }
     Object.assign(this, { sr, onDown, onUp, expected, ignore, sensitivity });
     this.hop = Math.round(sr * 0.0053);                  // ~5.3 ms
     const pow2 = (s) => 2 ** Math.round(Math.log2(s * sr));

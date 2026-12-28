@@ -1,6 +1,11 @@
 import Foundation
+#if canImport(CKeysCore) && arch(arm64)
+import CKeysCore
+#endif
 
-/// Port of server/hands.py: assign notes to left/right hand with a small beam search over chords.
+/// Assign notes to left/right hand with a small beam search over chords.
+/// Uses the shared Blood native core (blood/hands.blood -> CKeysCore.xcframework) on iOS,
+/// with a pure-Swift fallback for standalone host tools.
 enum Hands {
     static let groupWindow = 0.06, lhHome = 48.0, rhHome = 70.0, beamWidth = 16, forget = 2.5
 
@@ -24,6 +29,41 @@ enum Hands {
 
     /// Returns (right, left).
     static func split(_ input: [TranscribedNote]) -> ([TranscribedNote], [TranscribedNote]) {
+        #if canImport(CKeysCore) && arch(arm64)
+        if let res = splitWithBlood(input) { return res }
+        #endif
+        return splitSwift(input)
+    }
+
+    #if canImport(CKeysCore) && arch(arm64)
+    private static func splitWithBlood(_ input: [TranscribedNote]) -> ([TranscribedNote], [TranscribedNote])? {
+        guard !input.isEmpty else { return ([], []) }
+        let starts = input.map(\.start)
+        let pitches = input.map { Int32($0.pitch) }
+        var outHands = [UInt8](repeating: 0, count: input.count)
+        let rc: Int32 = {
+            _ = keys_blood_thread_enter()
+            defer { keys_blood_thread_leave() }
+            return starts.withUnsafeBufferPointer { sb in
+                pitches.withUnsafeBufferPointer { pb in
+                    outHands.withUnsafeMutableBufferPointer { ob in
+                        keys_split_hands(sb.baseAddress, sb.count, pb.baseAddress, pb.count, ob.baseAddress, ob.count)
+                    }
+                }
+            }
+        }()
+        guard rc == 0 else { return nil }
+        var rh: [TranscribedNote] = [], lh: [TranscribedNote] = []
+        rh.reserveCapacity(input.count / 2)
+        lh.reserveCapacity(input.count / 2)
+        for (i, n) in input.enumerated() {
+            if outHands[i] == 0 { lh.append(n) } else { rh.append(n) }
+        }
+        return (rh.sorted { $0.start < $1.start }, lh.sorted { $0.start < $1.start })
+    }
+    #endif
+
+    private static func splitSwift(_ input: [TranscribedNote]) -> ([TranscribedNote], [TranscribedNote]) {
         let notes = input.sorted { ($0.start, $0.pitch) < ($1.start, $1.pitch) }
         var groups: [[TranscribedNote]] = [], cur: [TranscribedNote] = []
         for n in notes {

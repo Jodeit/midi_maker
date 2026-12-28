@@ -75,11 +75,12 @@ def player_page():
 
 @app.route("/player/<name>")
 def player_asset(name):
-    # flat folder of ES modules; refuse anything that isn't a plain file name in it
+    # flat folder of ES modules (+ optional Wasm core); refuse anything that isn't a plain file name in it
     path = DOCS / "player" / name
-    if not re.fullmatch(r"[a-z0-9-]+\.js", name) or not path.is_file():
+    if not re.fullmatch(r"[a-z0-9-]+\.(js|wasm)", name) or not path.is_file():
         return jsonify(error="not found"), 404
-    return send_file(path, mimetype="text/javascript")
+    mime = "application/wasm" if name.endswith(".wasm") else "text/javascript"
+    return send_file(path, mimetype=mime)
 
 
 @app.route("/player/fonts/<name>")

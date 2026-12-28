@@ -1,0 +1,7 @@
+Package {
+    name: "keys_core"
+    caps: []
+    ffi: Ffi {
+        symbols: ["keys_*"]
+    }
+}

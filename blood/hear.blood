@@ -1,0 +1,1089 @@
+namespace keys_core.hear
+
+const LO: i32 = 21
+const HI: i32 = 108
+const NUM_KEYS: u64 = 88
+
+@derive(Copy)
+priv struct Harmonic {
+    h: i32
+    f: f64
+    tol: f64
+    w: f64
+}
+
+@derive(Copy)
+priv struct Peak {
+    f: f64
+    a: f64
+    k: u64
+}
+
+@derive(Copy)
+priv struct NearPeak {
+    f: f64
+    a: f64
+    k: i64
+}
+
+@derive(Copy)
+priv struct PairDrift {
+    f: f64
+    prod: f64
+    drift: f64
+}
+
+@derive(Copy)
+priv struct QueueItem {
+    at: i64
+    from: i64
+    onset: i64
+    strength: f64
+    follow_up: bool
+}
+
+@derive(Copy)
+priv struct FoundKey {
+    p: i32
+    bs: f64
+    tallest: f64
+    amp0: f64
+    is_exp: bool
+    snr: f64
+}
+
+@derive(Copy)
+priv struct PreCand {
+    p: i32
+    bs: f64
+    tallest: f64
+    amp0: f64
+    is_exp: bool
+    after_lvl: f64
+    rise: f64
+}
+
+@derive(Copy)
+priv struct HeldNote {
+    active: bool
+    at: i64
+    peak: f64
+}
+
+@derive(Copy)
+pub struct HearEvent {
+    pub kind: i32   // 1 = onDown, 2 = onUp
+    pub pitch: i32
+    pub vel: f64
+    pub at: i64
+    pub is_exp: bool
+    pub ago: f64
+}
+
+@derive(Copy)
+priv struct ScoreOut {
+    s: f64
+    max_a: f64
+}
+
+@derive(Copy)
+priv struct SnrOut {
+    snr: f64
+    sharp: f64
+}
+
+priv fn hz(p: i32) -> f64 {
+    440.0 * std.f64.pow(2.0, (p - 69).to_f64() / 12.0)
+}
+
+priv fn cents_diff(f1: f64, f2: f64) -> f64 {
+    if f1 > 0.0 && f2 > 0.0 {
+        1200.0 * std.f64.log2(f1 / f2)
+    } else {
+        999.0
+    }
+}
+
+priv fn pow2_nearest(secs: f64, sr: f64) -> u64 {
+    let e = std.f64.round(std.f64.log2(secs * sr)).to_u64()
+    1 << e
+}
+
+priv fn cmp_f64_asc(a: f64, b: f64) -> Ordering {
+    if a < b { return .Less }
+    if a > b { return .Greater }
+    .Equal
+}
+
+priv fn cmp_peak_desc(a: Peak, b: Peak) -> Ordering {
+    if a.a > b.a { return .Less }
+    if a.a < b.a { return .Greater }
+    .Equal
+}
+
+priv fn cmp_pair_desc(a: PairDrift, b: PairDrift) -> Ordering {
+    if a.prod > b.prod { return .Less }
+    if a.prod < b.prod { return .Greater }
+    .Equal
+}
+
+priv fn peak_near(s: [f32], bin_hz: f64, f: f64, tol: f64) -> NearPeak {
+    let n = s.len().to_i64()
+    let lo_i = std.f64.floor((f - tol) / bin_hz).to_i64()
+    let lo = if lo_i < 2 { 2 } else { lo_i }
+    let hi_i = std.f64.ceil((f + tol) / bin_hz).to_i64()
+    let hi = if hi_i > n - 2 { n - 2 } else { hi_i }
+    let bk: i64 = -1
+    let ba: f64 = 0.0
+    let k = lo
+    while k <= hi {
+        let v = s[k.to_u64()].to_f64()
+        if v > ba {
+            ba = v
+            bk = k
+        }
+        k += 1
+    }
+    if bk < 0 || ba <= 0.0 {
+        return NearPeak { f: 0.0, a: 0.0, k: -1 }
+    }
+    let y0 = s[(bk - 1).to_u64()].to_f64()
+    let y1 = s[bk.to_u64()].to_f64()
+    let y2 = s[(bk + 1).to_u64()].to_f64()
+    let d = if y1 >= y0 && y1 >= y2 {
+        let denom = 2.0 * (y0 - 2.0 * y1 + y2)
+        if denom == 0.0 { 0.0 } else { (y0 - y2) / denom }
+    } else {
+        0.0
+    }
+    let dc = std.f64.clamp(d, -0.5, 0.5)
+    NearPeak { f: (bk.to_f64() + dc) * bin_hz, a: ba, k: bk }
+}
+
+pub struct HearEngine {
+    pub sr: f64
+    pub sensitivity: f64
+    hop: i64
+    wait: i64
+    short_spec: keys_core.fft.Spectrum
+    long_spec: keys_core.fft.Spectrum
+    stab_spec: keys_core.fft.Spectrum
+    ring: Vec<f32>
+    pub ring_pos: i64
+    pending: i64
+    prev_log: Vec<f32>
+    prev_log2: Vec<f32>
+    has_prev_log: bool
+    has_prev_log2: bool
+    flux: Vec<f64>
+    pub last_onset: i64
+    queue: Vec<QueueItem>
+    held: Vec<HeldNote>
+    pub held_count: i32
+    recent: Vec<i64>
+    pub recent_count: i32
+    pub level: f64
+    pub has_floor: bool
+    floor: f64
+    pub has_floor_mag: bool
+    floor_mag: f64
+    bin_hz: f64
+    stab_bin_hz: f64
+    short_bins: u64
+    harm: Vec<Vec<Harmonic>>
+    exp_mask: Vec<bool>
+    exp_count: i32
+    // Reusable buffers to keep hot loop allocation-light
+    after_buf: Vec<f32>
+    before_buf: Vec<f32>
+    early_buf: Vec<f32>
+    mid_buf: Vec<f32>
+    late_buf: Vec<f32>
+    cur_lg: Vec<f32>
+    events: Vec<HearEvent>
+    // Suspended state when awaiting host ignore(p, isExp, rise) callback
+    paused: bool
+    paused_at: i64
+    paused_item: QueueItem
+    paused_cands: Vec<PreCand>
+    use_ignore: bool
+}
+
+pub fn HearEngine.new(sr: f64, sensitivity: f64) -> HearEngine {
+    let hop = std.f64.round(sr * 0.0053).to_i64()
+    let short_n = pow2_nearest(0.023, sr)
+    let long_win = pow2_nearest(0.093, sr)
+    let stab_win = pow2_nearest(0.045, sr)
+    let short_spec = keys_core.fft.Spectrum.new(short_n, short_n)
+    let long_spec = keys_core.fft.Spectrum.new(long_win, long_win * 2)
+    let stab_spec = keys_core.fft.Spectrum.new(stab_win, stab_win * 2)
+    let wait = std.f64.round(sr * 0.082).to_i64()
+    let bin_hz = sr / long_spec.fft_n.to_f64()
+    let stab_bin_hz = sr / stab_spec.fft_n.to_f64()
+    let short_bin_hz = sr / short_spec.fft_n.to_f64()
+    let short_bins = std.num.min(short_spec.half_n, std.f64.ceil(6000.0 / short_bin_hz).to_u64())
+
+    let harm: Vec<Vec<Harmonic>> = []
+    let max_f = std.f64.min(sr / 2.0 - 200.0, 6800.0)
+    for k in 0..NUM_KEYS {
+        let p = LO + k.to_i32()
+        let f0 = hz(p)
+        let b_inh = 0.00025 * std.f64.pow(2.0, (p - 60).to_f64() / 24.0)
+        let hs: Vec<Harmonic> = []
+        for h in 1..=16 {
+            let hf = h.to_f64()
+            let f = hf * f0 * std.f64.sqrt(1.0 + b_inh * hf * hf)
+            if f > max_f { break }
+            let tol = std.f64.max(bin_hz * 1.15, f * 0.020)
+            let w = 1.0 / std.f64.sqrt(hf)
+            hs.push(Harmonic { h: h.to_i32(), f, tol, w })
+        }
+        harm.push(move hs)
+    }
+
+    let long_half = long_spec.half_n
+    let stab_half = stab_spec.half_n
+
+    HearEngine {
+        sr,
+        sensitivity,
+        hop,
+        wait,
+        short_spec: move short_spec,
+        long_spec: move long_spec,
+        stab_spec: move stab_spec,
+        ring: Vec.filled<f32>(long_win * 4, 0.0),
+        ring_pos: 0,
+        pending: 0,
+        prev_log: Vec.filled<f32>(short_bins, 0.0),
+        prev_log2: Vec.filled<f32>(short_bins, 0.0),
+        has_prev_log: false,
+        has_prev_log2: false,
+        flux: [],
+        last_onset: -1000000000,
+        queue: [],
+        held: Vec.filled<HeldNote>(NUM_KEYS, HeldNote { active: false, at: 0, peak: 0.0 }),
+        held_count: 0,
+        recent: Vec.filled<i64>(NUM_KEYS, -1000000000),
+        recent_count: 0,
+        level: 0.0,
+        has_floor: false,
+        floor: 0.0,
+        has_floor_mag: false,
+        floor_mag: 0.0,
+        bin_hz,
+        stab_bin_hz,
+        short_bins,
+        harm: move harm,
+        exp_mask: Vec.filled<bool>(NUM_KEYS, false),
+        exp_count: 0,
+        after_buf: Vec.filled<f32>(long_half, 0.0),
+        before_buf: Vec.filled<f32>(long_half, 0.0),
+        early_buf: Vec.filled<f32>(stab_half, 0.0),
+        mid_buf: Vec.filled<f32>(stab_half, 0.0),
+        late_buf: Vec.filled<f32>(stab_half, 0.0),
+        cur_lg: Vec.filled<f32>(short_bins, 0.0),
+        events: [],
+        paused: false,
+        paused_at: 0,
+        paused_item: QueueItem { at: 0, from: 0, onset: 0, strength: 0.0, follow_up: false },
+        paused_cands: [],
+        use_ignore: false,
+    }
+}
+
+pub fn HearEngine.set_expected(mut eng: HearEngine, pitches: [i32]) {
+    for i in 0..NUM_KEYS { eng.exp_mask[i] = false }
+    let cnt: i32 = 0
+    for i in 0..pitches.len() {
+        let p = pitches[i]
+        if p >= LO && p <= HI {
+            let idx = (p - LO).to_u64()
+            if !eng.exp_mask[idx] {
+                eng.exp_mask[idx] = true
+                cnt += 1
+            }
+        }
+    }
+    eng.exp_count = cnt
+}
+
+priv fn HearEngine.is_expected(eng: HearEngine, p: i32) -> bool {
+    if p < LO || p > HI { return false }
+    eng.exp_mask[(p - LO).to_u64()]
+}
+
+pub fn HearEngine.reset(mut eng: HearEngine, mut out_ups: [i32]) -> i32 {
+    let written: i32 = 0
+    for i in 0..NUM_KEYS {
+        if eng.held[i].active {
+            eng.held[i] = HeldNote { active: false, at: 0, peak: 0.0 }
+            if written.to_u64() < out_ups.len() {
+                out_ups[written.to_u64()] = LO + i.to_i32()
+            }
+            written += 1
+        }
+        eng.recent[i] = -1000000000
+    }
+    eng.held_count = 0
+    eng.recent_count = 0
+    eng.queue.clear()
+    eng.flux.clear()
+    eng.has_prev_log = false
+    eng.has_prev_log2 = false
+    eng.last_onset = -1000000000
+    eng.level = 0.0
+    eng.has_floor = false
+    eng.floor = 0.0
+    eng.has_floor_mag = false
+    eng.floor_mag = 0.0
+    eng.paused = false
+    eng.paused_cands.clear()
+    eng.events.clear()
+    written
+}
+
+priv fn HearEngine.rms_range(eng: HearEngine, a: i64, b: i64) -> f64 {
+    let l = eng.ring.len().to_i64()
+    let diff = b - a
+    let n = if diff > 1 { diff } else { 1 }
+    let e: f64 = 0.0
+    let i = a
+    while i < b {
+        let idx = ((i % l) + l) % l
+        let x = eng.ring[idx.to_u64()].to_f64()
+        e += x * x
+        i += 1
+    }
+    std.f64.sqrt(e / n.to_f64())
+}
+
+priv fn HearEngine.peaks(eng: HearEngine, s: [f32], min_val: f64) -> Vec<Peak> {
+    let out: Vec<Peak> = []
+    let bz = eng.bin_hz
+    let n = s.len()
+    if n < 4 { return out }
+    for k in 2..(n - 1) {
+        let y = s[k].to_f64()
+        let y_prev = s[k - 1].to_f64()
+        let y_next = s[k + 1].to_f64()
+        if y <= min_val || y < y_prev || y < y_next { continue }
+        let denom = 2.0 * (y_prev - 2.0 * y + y_next)
+        let d = if denom == 0.0 { 0.0 } else { (y_prev - y_next) / denom }
+        let dc = std.f64.clamp(d, -0.5, 0.5)
+        out.push(Peak { f: (k.to_f64() + dc) * bz, a: y, k })
+    }
+    out.sort_by { a, b => cmp_peak_desc(a, b) }
+    out
+}
+
+priv fn HearEngine.match_peaks(eng: HearEngine, pk: [Peak], p: i32, mut out_idx: [i64]) {
+    let ki = (p - LO).to_u64()
+    let hlen = eng.harm[ki].len()
+    let plen = pk.len()
+    for hi in 0..hlen {
+        let hf = eng.harm[ki][hi].f
+        let htol = eng.harm[ki][hi].tol
+        let best: i64 = -1
+        let best_a: f64 = 0.0
+        for i in 0..plen {
+            let qa = pk[i].a
+            if qa > 0.0 && (pk[i].f - hf).abs() <= htol && (best < 0 || qa > best_a) {
+                best = i.to_i64()
+                best_a = qa
+            }
+        }
+        out_idx[hi] = best
+    }
+}
+
+priv fn HearEngine.harmonic_snr(eng: HearEngine, s: [f32], pk: [Peak], idx: [i64], p: i32) -> SnrOut {
+    let ki = (p - LO).to_u64()
+    let hlen = eng.harm[ki].len()
+    let lim = std.num.min(6, hlen)
+    let slen = s.len()
+    let sig: f64 = 0.0
+    let bg: f64 = 0.0
+    let sharp_sig: f64 = 0.0
+    let sharp_rim: f64 = 0.0
+    for h in 0..lim {
+        let pi = idx[h]
+        if pi < 0 { continue }
+        let k = pk[pi.to_u64()].k
+        let a = s[k].to_f64()
+        if a <= 0.0 || k < 6 || k >= slen - 6 { continue }
+        let w = eng.harm[ki][h].w
+        let l_sum = s[k - 3].to_f64() + s[k - 4].to_f64() + s[k - 5].to_f64()
+        let r_sum = s[k + 3].to_f64() + s[k + 4].to_f64() + s[k + 5].to_f64()
+        sig += w * a
+        bg += w * (std.f64.min(l_sum, r_sum) / 3.0)
+        sharp_sig += w * a
+        sharp_rim += w * std.f64.min(s[k - 2].to_f64(), s[k + 2].to_f64())
+    }
+    let snr = if bg > 0.0 { sig / bg } else if sig > 0.0 { 99.0 } else { 0.0 }
+    let sharp = if sharp_rim > 0.0 { sharp_sig / sharp_rim } else { 0.0 }
+    SnrOut { snr, sharp }
+}
+
+priv fn min_strong_drift(pairs: [PairDrift]) -> f64 {
+    let hi_pairs: Vec<PairDrift> = []
+    for i in 0..pairs.len() {
+        if pairs[i].f >= 320.0 { hi_pairs.push(pairs[i]) }
+    }
+    let pool: Vec<PairDrift> = if !hi_pairs.is_empty() {
+        move hi_pairs
+    } else {
+        let cp = Vec.with_capacity<PairDrift>(pairs.len())
+        for i in 0..pairs.len() { cp.push(pairs[i]) }
+        move cp
+    }
+    pool.sort_by { a, b => cmp_pair_desc(a, b) }
+    let max_prod = pool[0].prod
+    let best_drift: f64 = 1000000.0
+    let taken: u64 = 0
+    for i in 0..pool.len() {
+        if pool[i].prod >= max_prod * 0.25 && taken < 3 {
+            if pool[i].drift < best_drift { best_drift = pool[i].drift }
+            taken += 1
+        }
+    }
+    best_drift
+}
+
+priv fn HearEngine.is_steady_string(eng: HearEngine, p: i32, snr: f64) -> bool {
+    let ki = (p - LO).to_u64()
+    let lim = std.num.min(6, eng.harm[ki].len())
+    let bz = eng.stab_bin_hz
+    let e_pow: f64 = 0.0
+    let l_pow: f64 = 0.0
+    let pairs: Vec<PairDrift> = []
+    for hi in 0..lim {
+        let hf = eng.harm[ki][hi].f
+        let tol = std.f64.max(bz * 1.15, hf * 0.024)
+        let ep = peak_near(eng.early_buf, bz, hf, tol)
+        let lp = peak_near(eng.late_buf, bz, hf, tol)
+        e_pow += ep.a * ep.a
+        l_pow += lp.a * lp.a
+        let prod = std.f64.min(ep.a, lp.a)
+        if prod > 0.0 {
+            pairs.push(PairDrift { f: hf, prod, drift: cents_diff(ep.f, lp.f).abs() })
+        }
+    }
+    let e_lvl = std.f64.sqrt(e_pow)
+    let l_lvl = std.f64.sqrt(l_pow)
+    if l_lvl <= 0.0 || (e_lvl > 0.0 && l_lvl < e_lvl * 0.24) { return false }
+    if l_lvl > e_lvl * 1.7 {
+        let m_pairs: Vec<PairDrift> = []
+        for hi in 0..lim {
+            let hf = eng.harm[ki][hi].f
+            let tol = std.f64.max(bz * 1.15, hf * 0.024)
+            let mp = peak_near(eng.mid_buf, bz, hf, tol)
+            let lp = peak_near(eng.late_buf, bz, hf, tol)
+            let prod = std.f64.min(mp.a, lp.a)
+            if prod > 0.0 {
+                m_pairs.push(PairDrift { f: hf, prod, drift: cents_diff(mp.f, lp.f).abs() })
+            }
+        }
+        if m_pairs.is_empty() { return snr >= 10.0 }
+        let lim_drift = if p >= 84 { 10.0 } else { 16.0 }
+        return min_strong_drift(m_pairs) <= lim_drift
+    }
+    if pairs.is_empty() { return false }
+    let max_drift = if p >= 84 { 10.0 } else { 15.0 }
+    min_strong_drift(pairs) <= max_drift
+}
+
+priv fn HearEngine.score_key(eng: HearEngine, pk: [Peak], p: i32, mut idx_buf: [i64], mut amp_buf: [f64]) -> ScoreOut {
+    let ki = (p - LO).to_u64()
+    let hlen = eng.harm[ki].len()
+    eng.match_peaks(pk, p, mut idx_buf)
+    let m = std.num.min(8, hlen)
+    let s: f64 = 0.0
+    let max_a: f64 = 0.0
+    for i in 0..hlen {
+        let pi = idx_buf[i]
+        let v = if pi < 0 { 0.0 } else { pk[pi.to_u64()].a }
+        amp_buf[i] = v
+        s += eng.harm[ki][i].w * v
+        if i < m && v > max_a { max_a = v }
+    }
+    if max_a <= 0.0 { return ScoreOut { s: 0.0, max_a: 0.0 } }
+    let have: u64 = 0
+    for i in 0..m {
+        if amp_buf[i] > 0.06 * max_a { have += 1 }
+    }
+    let ratio = have.to_f64() / m.to_f64()
+    s *= ratio * ratio
+
+    if p < 36 {
+        let on: f64 = 0.0
+        let off: f64 = 0.0
+        for i in 0..m {
+            let f = eng.harm[ki][i].f
+            let next_f = if i + 1 < hlen { eng.harm[ki][i + 1].f } else { f + eng.harm[ki][0].f }
+            let g = next_f - f
+            let mid_lo = f + 0.3 * g
+            let mid_hi = f + 0.7 * g
+            let mid: f64 = 0.0
+            for j in 0..pk.len() {
+                if pk[j].f > mid_lo && pk[j].f < mid_hi && pk[j].a > mid {
+                    mid = pk[j].a
+                }
+            }
+            on += amp_buf[i]
+            off += mid
+        }
+        s *= on / (on + off + 0.000000000001)
+    }
+    let a0 = if hlen > 0 { amp_buf[0] } else { 0.0 }
+    let a1 = if hlen > 1 { amp_buf[1] } else { 0.0 }
+    if p >= 45 && a0 < 0.1 * max_a { s *= 0.25 }
+    if p < 45 && std.f64.max(a0, a1) < 0.12 * max_a { s *= 0.2 }
+
+    if m >= 6 {
+        let odd: f64 = 0.0
+        let even: f64 = 0.0
+        for i in 0..m {
+            if i % 2 == 0 { odd += amp_buf[i] } else { even += amp_buf[i] }
+        }
+        let r = odd / (even + 0.000000000001)
+        if r < 0.55 {
+            let q = r / 0.55
+            s *= q * q
+        }
+    }
+
+    let offsets: Vec<f64> = []
+    let lim5 = std.num.min(5, hlen)
+    for i in 0..lim5 {
+        if idx_buf[i] >= 0 && amp_buf[i] > 0.15 * max_a {
+            offsets.push(cents_diff(pk[idx_buf[i].to_u64()].f, eng.harm[ki][i].f))
+        }
+    }
+    if offsets.len() >= 2 {
+        offsets.sort_by { a, b => cmp_f64_asc(a, b) }
+        let spread = offsets[offsets.len() - 1] - offsets[0]
+        if spread > 34.0 {
+            let q = 34.0 / spread
+            s *= std.f64.max(0.15, q * q)
+        }
+    }
+    ScoreOut { s, max_a }
+}
+
+priv fn HearEngine.level1(eng: HearEngine, s: [f32], p: i32) -> f64 {
+    let ki = (p - LO).to_u64()
+    let lim = std.num.min(4, eng.harm[ki].len())
+    let slen = s.len().to_i64()
+    let sum_sq: f64 = 0.0
+    for i in 0..lim {
+        let f = eng.harm[ki][i].f
+        let tol = eng.harm[ki][i].tol
+        let lo_i = std.f64.floor((f - tol) / eng.bin_hz).to_i64()
+        let lo = if lo_i < 1 { 1 } else { lo_i }
+        let hi_i = std.f64.ceil((f + tol) / eng.bin_hz).to_i64()
+        let hi = if hi_i > slen - 1 { slen - 1 } else { hi_i }
+        let m: f64 = 0.0
+        let k = lo
+        while k <= hi {
+            let v = s[k.to_u64()].to_f64()
+            if v > m { m = v }
+            k += 1
+        }
+        sum_sq += m * m
+    }
+    std.f64.sqrt(sum_sq)
+}
+
+priv fn HearEngine.fade(mut eng: HearEngine, at: i64) {
+    eng.long_spec.of_ring(eng.ring, at)
+    for i in 0..NUM_KEYS {
+        if !eng.held[i].active { continue }
+        let p = LO + i.to_i32()
+        let s = eng.level1(eng.long_spec.mag, p)
+        let peak = if s > eng.held[i].peak { s } else { eng.held[i].peak }
+        eng.held[i].peak = peak
+        if s < peak * 0.12 || (at - eng.held[i].at).to_f64() > eng.sr * 4.0 {
+            eng.held[i] = HeldNote { active: false, at: 0, peak: 0.0 }
+            eng.held_count -= 1
+            eng.events.push(HearEvent { kind: 2, pitch: p, vel: 0.0, at, is_exp: false, ago: 0.0 })
+        }
+    }
+}
+
+/// Runs the spectral analysis stage of `keys(item)` and populates `paused_cands`.
+/// Returns true if candidates are ready and need host `ignore` evaluation.
+priv fn HearEngine.keys_prepare(mut eng: HearEngine, item: QueueItem) -> bool {
+    let at = item.at
+    let from = item.from
+    let onset = item.onset
+    let follow_up = item.follow_up
+
+    let mid = std.f64.round((onset + at).to_f64() / 2.0).to_i64()
+    let early_rms = eng.rms_range(onset, mid)
+    let tail_rms = eng.rms_range(mid, at)
+    let min_tail = std.f64.max(eng.floor * 1.8, 0.00045) / eng.sensitivity
+    if tail_rms < min_tail { return false }
+    if !follow_up && early_rms > 0.0 && tail_rms < early_rms * 0.26 { return false }
+    let swell_ratio = if early_rms > 0.0 { tail_rms / early_rms } else { 1.0 }
+
+    eng.long_spec.of_ring(eng.ring, at)
+    let half_n = eng.long_spec.half_n
+    for k in 0..half_n { eng.after_buf[k] = eng.long_spec.mag[k] }
+    eng.long_spec.of_ring(eng.ring, from)
+    for k in 0..half_n { eng.before_buf[k] = eng.long_spec.mag[k] }
+
+    let top: f64 = 0.0
+    for k in 2..half_n {
+        let v = eng.after_buf[k].to_f64()
+        if v > top { top = v }
+    }
+    let noise = std.f64.max(eng.floor, 0.00025) * std.f64.sqrt(0.375 * eng.long_spec.win_n.to_f64()) * 3.0
+    if top < noise / eng.sensitivity { return false }
+
+    // 2. Global spectral tonality
+    let lo_b = std.f64.floor(80.0 / eng.bin_hz).to_i64()
+    let lo_bin: u64 = if lo_b < 2 { 2 } else { lo_b.to_u64() }
+    let hi_b = std.f64.ceil(4500.0 / eng.bin_hz).to_i64()
+    let hi_bin: u64 = if hi_b.to_u64() > half_n - 1 { half_n - 1 } else { hi_b.to_u64() }
+    let stride = if hi_bin > lo_bin { std.num.max(1, (hi_bin - lo_bin) / 160) } else { 1 }
+    let sample: Vec<f64> = []
+    let k = lo_bin
+    while k < hi_bin {
+        sample.push(eng.after_buf[k].to_f64())
+        k += stride
+    }
+    sample.sort_by { a, b => cmp_f64_asc(a, b) }
+    let med_bin = if sample.is_empty() { 0.000000001 } else {
+        let mv = sample[sample.len() / 2]
+        if mv == 0.0 { 0.000000001 } else { mv }
+    }
+    if top < med_bin * (10.0 / eng.sensitivity) { return false }
+
+    let pk = eng.peaks(eng.after_buf, std.f64.max(top * 0.006, noise))
+    if pk.is_empty() { return false }
+    let pk0 = Vec.with_capacity<f64>(pk.len())
+    for i in 0..pk.len() { pk0.push(pk[i].a) }
+
+    // Early, mid, late sub-windows for two-frame pitch stability
+    let early_end = std.num.min(at, onset + eng.stab_spec.win_n.to_i64())
+    let stab_half = eng.stab_spec.half_n
+    eng.stab_spec.of_ring(eng.ring, early_end)
+    for i in 0..stab_half { eng.early_buf[i] = eng.stab_spec.mag[i] }
+    eng.stab_spec.of_ring(eng.ring, std.f64.round((early_end + at).to_f64() / 2.0).to_i64())
+    for i in 0..stab_half { eng.mid_buf[i] = eng.stab_spec.mag[i] }
+    eng.stab_spec.of_ring(eng.ring, at)
+    for i in 0..stab_half { eng.late_buf[i] = eng.stab_spec.mag[i] }
+
+    let found: Vec<FoundKey> = []
+    let first: f64 = 0.0
+    let idx_buf = Vec.filled<i64>(16, -1)
+    let amp_buf = Vec.filled<f64>(16, 0.0)
+    let best_idx = Vec.filled<i64>(16, -1)
+    let best_amp = Vec.filled<f64>(16, 0.0)
+    let cand_mask = Vec.filled<bool>(NUM_KEYS, false)
+    let found_mask = Vec.filled<bool>(NUM_KEYS, false)
+
+    for round in 0..7 {
+        for i in 0..NUM_KEYS { cand_mask[i] = eng.exp_mask[i] }
+        let pk_lim = std.num.min(18, pk.len())
+        for qi in 0..pk_lim {
+            if pk[qi].a > 0.0 {
+                for h in 1..=3 {
+                    let p = std.f64.round(69.0 + 12.0 * std.f64.log2(pk[qi].f / h.to_f64() / 440.0)).to_i32()
+                    if p >= LO && p <= HI {
+                        cand_mask[(p - LO).to_u64()] = true
+                        if p - 1 >= LO { cand_mask[(p - 1 - LO).to_u64()] = true }
+                        if p + 1 <= HI { cand_mask[(p + 1 - LO).to_u64()] = true }
+                    }
+                }
+            }
+        }
+        let best: i32 = -1
+        let bs: f64 = 0.0
+        for ki in 0..NUM_KEYS {
+            if !cand_mask[ki] || found_mask[ki] { continue }
+            let p = LO + ki.to_i32()
+            let sc = eng.score_key(pk, p, mut idx_buf, mut amp_buf)
+            let s = if eng.exp_mask[ki] { sc.s * 1.35 } else { sc.s }
+            if s > bs {
+                bs = s
+                best = p
+                let hlen = eng.harm[ki].len()
+                for hi in 0..hlen {
+                    best_idx[hi] = idx_buf[hi]
+                    best_amp[hi] = amp_buf[hi]
+                }
+            }
+        }
+        if best < 0 { break }
+        let bki = (best - LO).to_u64()
+        let is_exp = eng.exp_mask[bki]
+        let need = if round == 0 { 0.0 } else { first * (if is_exp { 0.055 } else { 0.14 }) }
+        let hlen = eng.harm[bki].len()
+        let tallest: f64 = 0.0
+        for hi in 0..hlen {
+            let pi = best_idx[hi]
+            if pi >= 0 && pk0[pi.to_u64()] > tallest { tallest = pk0[pi.to_u64()] }
+        }
+        if bs < need || tallest < noise / eng.sensitivity { break }
+        if tallest < top * (if is_exp { 0.04 } else { 0.065 }) { break }
+
+        // Subtract harmonic peaks (snapshot current amps first, matching hear.js)
+        let cur_amp = Vec.filled<f64>(hlen, 0.0)
+        for hi in 0..hlen {
+            let pi = best_idx[hi]
+            cur_amp[hi] = if pi < 0 { 0.0 } else { pk[pi.to_u64()].a }
+        }
+        for hi in 0..hlen {
+            let pi = best_idx[hi]
+            if pi < 0 { continue }
+            let nb_max: f64 = 0.0
+            let has_nb = false
+            if hi > 0 && cur_amp[hi - 1] > 0.0 {
+                nb_max = cur_amp[hi - 1]
+                has_nb = true
+            }
+            if hi + 1 < hlen && cur_amp[hi + 1] > 0.0 {
+                if !has_nb || cur_amp[hi + 1] > nb_max { nb_max = cur_amp[hi + 1] }
+                has_nb = true
+            }
+            let cut = if has_nb { std.f64.min(cur_amp[hi], 1.3 * nb_max) } else { cur_amp[hi] }
+            let piu = pi.to_u64()
+            pk[piu].a = std.f64.max(0.0, pk[piu].a - cut)
+            let hf = eng.harm[bki][hi].f
+            let htol = eng.harm[bki][hi].tol * 1.15
+            for j in 0..pk.len() {
+                if j != piu && pk[j].a > 0.0 && (pk[j].f - hf).abs() <= htol {
+                    pk[j].a = std.f64.max(0.0, pk[j].a - cut * 0.85)
+                }
+            }
+        }
+
+        let snr_out = eng.harmonic_snr(eng.after_buf, pk, best_idx, best)
+        let high_note = best >= 84
+        let very_high = best >= 88
+        let min_snr = (if very_high {
+            if is_exp { 7.5 } else { 11.5 }
+        } else if high_note {
+            if is_exp { 6.5 } else { 9.0 }
+        } else {
+            if is_exp { 4.0 } else { 4.8 }
+        }) / eng.sensitivity
+        let min_sharp = if very_high { 1.80 } else if high_note { 1.60 } else if is_exp { 1.15 } else { 1.26 }
+        if snr_out.snr < min_snr || snr_out.sharp < min_sharp { continue }
+        if !eng.is_steady_string(best, snr_out.snr) { continue }
+
+        if found.is_empty() { first = bs }
+        found_mask[bki] = true
+        let amp0 = if hlen > 0 { best_amp[0] } else { 0.0 }
+        found.push(FoundKey { p: best, bs, tallest, amp0, is_exp, snr: snr_out.snr })
+    }
+
+    if found.is_empty() { return false }
+
+    // Reject slow-swelling vocal/speech syllables
+    let has_exp = false
+    let all_high_or_single = true
+    for i in 0..found.len() {
+        if found[i].is_exp { has_exp = true }
+        if found[i].p < 84 && found.len() > 1 { all_high_or_single = false }
+    }
+    if !follow_up && swell_ratio > 1.32 && !has_exp && all_high_or_single { return false }
+    if !follow_up && swell_ratio > 1.55 && found.len() == 1 { return false }
+
+    let lowest: i32 = 999
+    if eng.exp_count > 0 {
+        for ki in 0..NUM_KEYS {
+            if eng.exp_mask[ki] {
+                lowest = LO + ki.to_i32()
+                break
+            }
+        }
+    }
+
+    eng.paused_cands.clear()
+    for i in 0..found.len() {
+        let f = found[i]
+        let before_lvl = eng.level1(eng.before_buf, f.p)
+        let after_lvl = eng.level1(eng.after_buf, f.p)
+        let rise = after_lvl / (before_lvl + noise * 0.85)
+        if !f.is_exp && eng.exp_count > 0 && f.p < lowest - 12 { continue }
+        if rise < (if f.is_exp { 1.16 } else { 1.70 }) { continue }
+        eng.paused_cands.push(PreCand {
+            p: f.p,
+            bs: f.bs,
+            tallest: f.tallest,
+            amp0: f.amp0,
+            is_exp: f.is_exp,
+            after_lvl,
+            rise,
+        })
+    }
+    if eng.paused_cands.is_empty() { return false }
+    eng.paused_item = item
+    true
+}
+
+/// Finishes `keys(item)` after host `ignore` bitmask is supplied (bit j = 1 means paused_cands[j] is ignored).
+priv fn HearEngine.keys_finish(mut eng: HearEngine, ignore_mask: u32) {
+    let item = eng.paused_item
+    let at = item.at
+    let from = item.from
+    let onset = item.onset
+    let strength = item.strength
+    let follow_up = item.follow_up
+
+    let pre: Vec<PreCand> = []
+    for i in 0..eng.paused_cands.len() {
+        if i < 32 && ((ignore_mask >> i.to_u32()) & 1) != 0 { continue }
+        pre.push(eng.paused_cands[i])
+    }
+    eng.paused_cands.clear()
+
+    let accepted: Vec<PreCand> = []
+    for i in 0..pre.len() {
+        let c = pre[i]
+        if !c.is_exp && pre.len() > 1 {
+            let ghost = for j in 0..pre.len() {
+                if j == i { continue }
+                let a = pre[j]
+                let diff = c.p - a.p
+                let abs_diff = if diff < 0 { -diff } else { diff }
+                if c.p < 50 && abs_diff <= 2 && c.bs < a.bs * 0.65 { break true }
+                if (diff == 12 || diff == 19 || diff == 24 || diff == 28) && (c.tallest < a.tallest * 0.9 || c.rise < 2.8) { break true }
+                if (diff == -12 || diff == -19 || diff == -24 || diff == -28) && (c.amp0 < c.tallest * 0.35 || c.bs < a.bs * 0.85) { break true }
+            } else { false }
+            if ghost { continue }
+        }
+        if !c.is_exp && c.rise < 3.8 {
+            let bloom = for hi in 0..NUM_KEYS {
+                if !eng.held[hi].active { continue }
+                if (at - eng.held[hi].at).to_f64() > eng.sr * 0.28 { continue }
+                let hp = LO + hi.to_i32()
+                let diff = c.p - hp
+                if (diff == 12 || diff == 19 || diff == 24) && c.after_lvl < eng.held[hi].peak * 0.65 { break true }
+            } else { false }
+            if bloom { continue }
+        }
+
+        let ki = (c.p - LO).to_u64()
+        let last = eng.recent[ki]
+        let dedup_win = if follow_up { 0.25 } else { 0.09 }
+        if last > -900000000 && (at - last).to_f64() < eng.sr * dedup_win { continue }
+        if last <= -900000000 { eng.recent_count += 1 }
+        eng.recent[ki] = at
+        if eng.held[ki].active {
+            eng.events.push(HearEvent { kind: 2, pitch: c.p, vel: 0.0, at, is_exp: false, ago: 0.0 })
+            eng.held_count -= 1
+        }
+        eng.held[ki] = HeldNote { active: true, at, peak: c.after_lvl }
+        eng.held_count += 1
+        accepted.push(c)
+        let vel = std.f64.clamp(0.35 + 0.15 * std.f64.log2(std.f64.max(0.25, strength)), 0.15, 1.0)
+        let ago = (eng.ring_pos.to_f64() - (onset.to_f64() - eng.short_spec.win_n.to_f64() / 2.0)) / eng.sr
+        eng.events.push(HearEvent { kind: 1, pitch: c.p, vel, at, is_exp: c.is_exp, ago })
+    }
+
+    if !follow_up && eng.exp_count >= 2 {
+        let any_exp = for i in 0..accepted.len() {
+            if accepted[i].is_exp { break true }
+        } else { false }
+        if any_exp {
+            let missing = for ki in 0..NUM_KEYS {
+                if !eng.exp_mask[ki] { continue }
+                let ep = LO + ki.to_i32()
+                let got = for i in 0..accepted.len() {
+                    if accepted[i].p == ep { break true }
+                } else { false }
+                if !got { break true }
+            } else { false }
+            if missing {
+                eng.queue.push(QueueItem {
+                    at: at + std.f64.round(eng.sr * 0.065).to_i64(),
+                    from,
+                    onset,
+                    strength,
+                    follow_up: true,
+                })
+            }
+        }
+    }
+}
+
+priv fn HearEngine.drain_queue_and_fade(mut eng: HearEngine, at: i64) -> bool {
+    while !eng.queue.is_empty() && eng.queue[0].at <= at {
+        let item = eng.queue[0]
+        // Shift queue left (queue length is tiny, typically 0..3)
+        let qn = eng.queue.len()
+        for i in 1..qn { eng.queue[i - 1] = eng.queue[i] }
+        let _ = eng.queue.pop() catch { NotFound { .. } => item }
+        if eng.keys_prepare(item) {
+            if eng.use_ignore {
+                eng.paused = true
+                eng.paused_at = at
+                return true
+            } else {
+                eng.keys_finish(0)
+            }
+        }
+    }
+    if eng.held_count > 0 {
+        let q = at.to_f64() / eng.hop.to_f64()
+        let rem = std.f64.rem_euclid(q, 4.0)
+        if rem < 1.0 { eng.fade(at) }
+    }
+    false
+}
+
+priv fn HearEngine.step_one(mut eng: HearEngine, at: i64) -> bool {
+    if at < eng.long_spec.win_n.to_i64() { return false }
+    eng.short_spec.of_ring(eng.ring, at)
+    let k_bins = eng.short_bins
+    let sum: f64 = 0.0
+    for k in 1..k_bins { sum += eng.short_spec.mag[k].to_f64() }
+    let mean = sum / k_bins.to_f64()
+    if !eng.has_floor_mag {
+        eng.floor_mag = mean
+        eng.has_floor_mag = true
+    } else if mean < eng.floor_mag {
+        eng.floor_mag = eng.floor_mag * 0.8 + mean * 0.2
+    } else {
+        eng.floor_mag = eng.floor_mag * 0.99995 + mean * 0.00005
+    }
+    let min_mag = 0.00004 * std.f64.sqrt(eng.short_spec.win_n.to_f64()) / eng.sensitivity
+    let eps = std.f64.max(eng.floor_mag * 4.2, min_mag) + 0.000000001
+    for k in 1..k_bins {
+        eng.cur_lg[k] = std.f64.ln(eng.short_spec.mag[k].to_f64() + eps).to_f32()
+    }
+    let flux_val: f64 = 0.0
+    if eng.has_prev_log2 {
+        for k in 1..k_bins {
+            let p1 = eng.prev_log[k].to_f64()
+            let p2 = eng.prev_log2[k].to_f64()
+            let pl = if k > 1 { eng.prev_log[k - 1].to_f64() } else { 0.0 }
+            let pr = if k + 1 < k_bins { eng.prev_log[k + 1].to_f64() } else { 0.0 }
+            let before = std.f64.max(std.f64.max(p1, p2), std.f64.max(pl, pr))
+            let d = eng.cur_lg[k].to_f64() - before
+            if d > 0.0 { flux_val += d }
+        }
+    }
+    if eng.has_prev_log {
+        for k in 1..k_bins { eng.prev_log2[k] = eng.prev_log[k] }
+        eng.has_prev_log2 = true
+    }
+    for k in 1..k_bins { eng.prev_log[k] = eng.cur_lg[k] }
+    eng.has_prev_log = true
+
+    let rms = eng.rms_range(at - eng.hop, at) + 0.0000001
+    if !eng.has_floor {
+        eng.floor = rms
+        eng.has_floor = true
+    } else if rms < eng.floor {
+        eng.floor = eng.floor * 0.7 + rms * 0.3
+    } else {
+        eng.floor = eng.floor * 0.99998 + rms * 0.00002
+    }
+
+    eng.flux.push(flux_val)
+    if eng.flux.len() > 120 {
+        let fn_len = eng.flux.len()
+        for i in 1..fn_len { eng.flux[i - 1] = eng.flux[i] }
+        let _ = eng.flux.pop() catch { NotFound { .. } => 0.0 }
+    }
+    let fl = eng.flux.len()
+    if fl >= 3 {
+        let a = eng.flux[fl - 3]
+        let b = eng.flux[fl - 2]
+        let c = eng.flux[fl - 1]
+        let sorted = eng.flux.clone()
+        sorted.sort_by { x, y => cmp_f64_asc(x, y) }
+        let med = sorted[fl / 2]
+        let thr = std.f64.max(med * 2.1, 2.2) / eng.sensitivity
+        if b > thr && b >= a && b >= c && (at - eng.last_onset).to_f64() > eng.sr * 0.035 {
+            eng.last_onset = at - eng.hop
+            eng.queue.push(QueueItem {
+                at: eng.last_onset + eng.wait,
+                from: eng.last_onset - eng.short_spec.win_n.to_i64(),
+                onset: eng.last_onset,
+                strength: b / thr,
+                follow_up: false,
+            })
+        }
+    }
+    eng.drain_queue_and_fade(at)
+}
+
+priv fn HearEngine.drive(mut eng: HearEngine, mut out_events: [f64], mut out_cands: [f64]) -> i32 {
+    while eng.pending >= eng.hop {
+        eng.pending -= eng.hop
+        let at = eng.ring_pos - eng.pending
+        if eng.step_one(at) {
+            return eng.write_cands(mut out_cands)
+        }
+    }
+    eng.write_events(mut out_events)
+}
+
+priv fn HearEngine.write_cands(eng: HearEngine, mut out_cands: [f64]) -> i32 {
+    let n = eng.paused_cands.len()
+    let cap = out_cands.len() / 3
+    let cnt = std.num.min(n, cap)
+    for i in 0..cnt {
+        let c = eng.paused_cands[i]
+        out_cands[i * 3] = c.p.to_f64()
+        out_cands[i * 3 + 1] = if c.is_exp { 1.0 } else { 0.0 }
+        out_cands[i * 3 + 2] = c.rise
+    }
+    -(cnt.to_i32())
+}
+
+priv fn HearEngine.write_events(mut eng: HearEngine, mut out_events: [f64]) -> i32 {
+    let n = eng.events.len()
+    let cap = out_events.len() / 6
+    let cnt = std.num.min(n, cap)
+    for i in 0..cnt {
+        let ev = eng.events[i]
+        out_events[i * 6] = ev.kind.to_f64()
+        out_events[i * 6 + 1] = ev.pitch.to_f64()
+        out_events[i * 6 + 2] = ev.vel
+        out_events[i * 6 + 3] = ev.at.to_f64()
+        out_events[i * 6 + 4] = if ev.is_exp { 1.0 } else { 0.0 }
+        out_events[i * 6 + 5] = ev.ago
+    }
+    eng.events.clear()
+    cnt.to_i32()
+}
+
+pub fn HearEngine.push_samples(mut eng: HearEngine, samples: [f32], use_ignore: bool, mut out_events: [f64], mut out_cands: [f64]) -> i32 {
+    eng.events.clear()
+    eng.use_ignore = use_ignore
+    let n = samples.len()
+    let l = eng.ring.len()
+    let e: f64 = 0.0
+    for i in 0..n {
+        let s = samples[i]
+        let pos = ((eng.ring_pos + i.to_i64()) % l.to_i64() + l.to_i64()) % l.to_i64()
+        eng.ring[pos.to_u64()] = s
+        let sf = s.to_f64()
+        e += sf * sf
+    }
+    eng.ring_pos += n.to_i64()
+    let denom = if n > 1 { n.to_f64() } else { 1.0 }
+    let rms = std.f64.sqrt(e / denom)
+    eng.level = std.f64.max(rms, eng.level * 0.95)
+    eng.pending += n.to_i64()
+    eng.drive(mut out_events, mut out_cands)
+}
+
+pub fn HearEngine.resume(mut eng: HearEngine, ignore_mask: u32, mut out_events: [f64], mut out_cands: [f64]) -> i32 {
+    if !eng.paused {
+        return eng.write_events(mut out_events)
+    }
+    eng.paused = false
+    eng.keys_finish(ignore_mask)
+    if eng.drain_queue_and_fade(eng.paused_at) {
+        return eng.write_cands(mut out_cands)
+    }
+    eng.drive(mut out_events, mut out_cands)
+}
