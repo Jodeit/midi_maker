@@ -1,5 +1,5 @@
-// Checks the app's YouTube type-ahead on a Mac:
-//   swiftc -parse-as-library -o /tmp/ytsuggest ios/tools/ytsuggest_cli.swift ios/MIDIMakerPractice.swiftpm/YouTubeSuggest.swift
+// Checks the app's YouTube type-ahead and search on a Mac:
+//   swiftc -parse-as-library -o /tmp/ytsuggest ios/tools/ytsuggest_cli.swift ios/MIDIMakerPractice.swiftpm/YouTubeSuggest.swift ios/MIDIMakerPractice.swiftpm/YouTubeFinder.swift
 //   /tmp/ytsuggest "norah jo" "clair de"
 import Foundation
 
@@ -11,6 +11,12 @@ import Foundation
             print("== \(q): \(music.count) from YouTube Music in \(String(format: "%.2f", Date().timeIntervalSince(t))) s")
             for s in music { print("  [\(s.kind.rawValue)] \(s.title)\(s.artist.isEmpty ? "" : " - " + s.artist)\(s.thumb == nil ? "" : " (picture)")") }
             print("   backup:", await YouTubeSuggest.plain(q).map(\.title).joined(separator: " | "))
+            let t2 = Date()
+            do {
+                let found = try await YouTubeFinder.search(q)
+                print("   search: \(found.count) videos in \(String(format: "%.2f", Date().timeIntervalSince(t2))) s")
+                for v in found.prefix(10) { print("    \(v.official ? "✓" : " ") \(v.id) \(v.title) — \(v.details)") }
+            } catch { print("   search FAILED: \(error.localizedDescription)") }
         }
     }
 }

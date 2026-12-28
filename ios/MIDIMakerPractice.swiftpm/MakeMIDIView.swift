@@ -596,8 +596,9 @@ private struct AddSongSheet: View {
     @State private var added: String?
     @State private var macStatus: Bool?
     @State private var suggestions: [YTSuggestion] = []
-    /// The search a tapped suggestion filled in, so filling it in doesn't count as typing.
-    @State private var tapped = ""
+    /// Plays results in the list, and the ones already added from it.
+    @StateObject private var listPreview = ListPreview()
+    @State private var made: Set<String> = []
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
     @State private var resultsFor = ""
@@ -633,41 +634,7 @@ private struct AddSongSheet: View {
                         Text("Runs on this \(thisDevice) in about half the song's length.")
                     }
                 } else if source == "ipad" {
-                    if !short {
-                        Section {
-                            searchBox
-                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                        } footer: {
-                            Text("Type a song or artist, or paste a YouTube or Spotify link.")
-                        }
-                    }
-                    Section {
-                        if isSpotify {
-                            Button { findSpotify() } label: {
-                                HStack {
-                                    Label("Find this Spotify song on YouTube", systemImage: "music.note")
-                                    if readingSpotify { Spacer(); ProgressView() }
-                                }
-                            }
-                            .disabled(readingSpotify)
-                        } else if isLink {
-                            Button { makeHere() } label: { Label("Make this song", systemImage: "pianokeys") }
-                        } else {
-                            // on a short screen the suggestions need the room; the keyboard's search key does the same
-                            if !short || suggestions.isEmpty {
-                                Button { showPicker = true } label: {
-                                    Label(typedText.isEmpty ? "Browse YouTube" : "Search YouTube for \u{201C}\(typedText)\u{201D}",
-                                          systemImage: "play.rectangle.fill").lineLimit(1)
-                                }
-                            }
-                            ForEach(suggestions) { s in
-                                Button { tapped = s.query; link = s.query; suggestions = []; showPicker = true } label: { YTSuggestionRow(suggestion: s) }
-                                    .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                    youTubeSections
                 } else if source == "timings" {
                     Section {
                         Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
@@ -776,7 +743,7 @@ private struct AddSongSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if source == "ipad" {
-                        Button("Close") { dismiss() }
+                        Button(made.isEmpty ? "Close" : "Done") { dismiss() }
                     } else {
                         Button { go("ipad") } label: { Label("YouTube", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon)
                     }
@@ -807,7 +774,8 @@ private struct AddSongSheet: View {
                 // ready to type; the sheet has to be up before it can take the keyboard
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { if source == "ipad" && !showPicker { searching = true } }
             }
-            .sheet(isPresented: $showPicker, onDismiss: { spotify = nil }) {
+            .onDisappear { listPreview.stop() }
+            .sheet(isPresented: $showPicker) {
                 if let sp = spotify {
                     YouTubePicker(query: sp.query, title: "Tap \u{201C}\(sp.title)\u{201D}" + (sp.length.map { " (\($0))" } ?? "")) { picked in
                         center.makeOnDevice(youtube: picked, fast: fastModels, title: SongLibrary.safeName(sp.songName), keepName: true)
@@ -822,7 +790,9 @@ private struct AddSongSheet: View {
                 }
             }
             .sheet(item: $preview) { v in
-                YTPreviewSheet(video: v) { link = v.link; results = []; startLink() }
+                YTPreviewSheet(video: v) {
+                    if source == "link" { link = v.link; results = []; startLink() } else { makeFromList(v) }
+                }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.audio]) { r in
                 guard case .success(let url) = r else { return }
@@ -833,6 +803,62 @@ private struct AddSongSheet: View {
                 do { try FileManager.default.copyItem(at: url, to: dst); song = dst; error = nil; added = nil }
                 catch { self.error = "Couldn't open that file: \(error.localizedDescription)" }
             }
+        }
+    }
+
+    /// The search box, then what goes with what's in it: suggestions, results to hear and make, or a link's button.
+    @ViewBuilder private var youTubeSections: some View {
+        if !short {
+            Section {
+                searchBox
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            } footer: {
+                Text("Type a song or artist, or paste a YouTube or Spotify link.")
+            }
+        }
+        Section {
+            if isSpotify {
+                Button { findSpotify() } label: {
+                    HStack {
+                        Label("Find this Spotify song on YouTube", systemImage: "music.note")
+                        if readingSpotify { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(readingSpotify)
+            } else if isLink {
+                Button { makeHere() } label: { Label("Make this song", systemImage: "pianokeys") }
+            } else if resultsFor.isEmpty {
+                // on a short screen the suggestions need the room; the keyboard's search key does the same
+                if !short || suggestions.isEmpty {
+                    Button { typedText.isEmpty ? (showPicker = true) : runSearch() } label: {
+                        Label(typedText.isEmpty ? "Browse YouTube" : "Search YouTube for \u{201C}\(typedText)\u{201D}",
+                              systemImage: typedText.isEmpty ? "play.rectangle.fill" : "magnifyingglass").lineLimit(1)
+                    }
+                }
+                ForEach(suggestions) { s in
+                    Button { link = s.query; runSearch() } label: { YTSuggestionRow(suggestion: s) }
+                        .buttonStyle(.plain)
+                }
+            } else {
+                if searchingNow { HStack(spacing: 10) { ProgressView(); Text("Searching YouTube…") } }
+                if let searchError { Text(searchError).foregroundStyle(.orange) }
+                ForEach(results) { v in
+                    YTSongRow(video: v, preview: listPreview, made: made.contains(v.id)) { makeFromList(v) } onWatch: {
+                        listPreview.stop(); preview = v
+                    }
+                }
+                if !searchingNow {
+                    Button { listPreview.stop(); showPicker = true } label: { Label("See more on YouTube", systemImage: "play.rectangle.fill") }
+                }
+            }
+        } header: {
+            if let sp = spotify, !resultsFor.isEmpty {
+                Text("\u{201C}\(sp.title)\u{201D} from Spotify" + (sp.length.map { ", \($0)" } ?? "")).textCase(nil)
+            }
+        } footer: {
+            if !results.isEmpty { Text("Tap a song to hear it. Make as many as you like: they're made one after another, and show up in Songs.") }
         }
     }
 
@@ -852,7 +878,8 @@ private struct AddSongSheet: View {
     private func go(_ to: String) {
         suggestTask?.cancel(); searchTask?.cancel()
         suggestions = []; results = []; searchError = nil; resultsFor = ""; searchingNow = false
-        error = nil; added = nil; searching = false
+        error = nil; added = nil; searching = false; spotify = nil
+        listPreview.stop()
         source = to
     }
 
@@ -865,7 +892,7 @@ private struct AddSongSheet: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .submitLabel(isLink ? .go : .search)
                 .focused($searching)
-                .onSubmit { isSpotify ? findSpotify() : isLink ? makeHere() : (showPicker = true) }
+                .onSubmit { isSpotify ? findSpotify() : isLink ? makeHere() : typedText.isEmpty ? (showPicker = true) : runSearch() }
             if link.isEmpty {
                 Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
                     .buttonStyle(.borderless)
@@ -888,9 +915,13 @@ private struct AddSongSheet: View {
     private func typed() {
         suggestTask?.cancel()
         let q = link.trimmingCharacters(in: .whitespaces)
-        if q != tapped { tapped = "" }
         guard source == "ipad" || source == "link" else { return }
-        if isLink || q.isEmpty || q == tapped || (source == "link" && q == resultsFor) { suggestions = []; return }
+        if source == "ipad" && q != resultsFor && !resultsFor.isEmpty {
+            // new words: back to suggestions
+            searchTask?.cancel(); listPreview.stop()
+            results = []; searchError = nil; resultsFor = ""; searchingNow = false; spotify = nil
+        }
+        if isLink || q.isEmpty || q == resultsFor { suggestions = []; return }
         suggestTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
@@ -902,22 +933,24 @@ private struct AddSongSheet: View {
 
     private func runSearch() {
         let q = link.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty, !isLink, !backend.isEmpty else { return }
+        let here = source == "ipad"
+        guard !q.isEmpty, !isLink, here || !backend.isEmpty else { return }
+        listPreview.stop(); searching = false
         suggestTask?.cancel(); searchTask?.cancel()
         suggestions = []; results = []; searchError = nil; resultsFor = q; searchingNow = true
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         let base = backend, key = backendKey
         searchTask = Task {
             do {
-                let r = try await YouTubeSearchAPI.search(q, backend: base, key: key)
+                let r = here ? try await YouTubeFinder.search(q) : try await YouTubeSearchAPI.search(q, backend: base, key: key)
                 await MainActor.run {
-                    guard resultsFor == q else { return }
+                    guard resultsFor == q, !Task.isCancelled else { return }
                     results = r; searchingNow = false
                     if r.isEmpty { searchError = "No videos found." }
                 }
             } catch {
                 await MainActor.run {
-                    guard resultsFor == q, !(error is CancellationError) else { return }
+                    guard resultsFor == q, !Task.isCancelled, !(error is CancellationError) else { return }
                     searchingNow = false; searchError = error.localizedDescription
                 }
             }
@@ -981,12 +1014,20 @@ private struct AddSongSheet: View {
                 let t = try await SpotifyLink.lookup(text)
                 await MainActor.run {
                     readingSpotify = false
-                    if onMac { link = t.query; runSearch() } else { spotify = t; showPicker = true }
+                    link = t.query; runSearch()
+                    if !onMac { spotify = t }
                 }
             } catch {
                 await MainActor.run { readingSpotify = false; self.error = error.localizedDescription }
             }
         }
+    }
+
+    /// Adds a song from the results and stays on the list, so more can be added.
+    private func makeFromList(_ v: YTResult) {
+        guard made.insert(v.id).inserted else { return }
+        let name = spotify?.songName ?? YouTubeDirect.songName(title: v.title, author: v.channel)
+        center.makeOnDevice(youtube: v.link, fast: fastModels, title: SongLibrary.safeName(name), keepName: spotify != nil)
     }
 
     private func makeHere() {
