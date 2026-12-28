@@ -1,6 +1,7 @@
-// Chords heard in a song's transcription, for songs with no chord sheet: so "Part" (Chords / + fills / Full)
-// works for every song. One chord per beat at most, from major, minor, 7 and m7 chords on all 12 roots, chosen
-// by a Viterbi pass that only changes chord when the notes clearly ask for it.
+// Chords heard in a song's transcription or separated audio stems, for songs with no chord sheet: so "Part"
+// (Chords / + fills / Full) works for every song — including organ, synth, brass and guitar tracks that a
+// piano-only transcriber misses. One chord per beat at most, from major, minor, 7 and m7 chords on all 12
+// roots, chosen by a Viterbi pass that only changes chord when the harmony clearly asks for it.
 import { chroma, template, fit, HOP } from './align.js';
 
 const QUAL = [['', 0], ['m', 0], ['7', 0.03], ['m7', 0.03]]; // name, small handicap so plain triads win ties
@@ -9,9 +10,153 @@ const FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
 // Krumhansl-Kessler major profile, for a rough key (only used to spell chord names with sharps or flats)
 const MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
 
+// Precomputed Hann window + bit-reversal + twiddle tables for N=4096 radix-2 FFT.
+const FFT_N = 4096;
+let fftTables = null;
+function getFftTables() {
+  if (fftTables) return fftTables;
+  const N = FFT_N, win = new Float32Array(N), rev = new Uint16Array(N);
+  const cos = new Float32Array(N >> 1), sin = new Float32Array(N >> 1);
+  const bits = Math.log2(N);
+  for (let i = 0; i < N; i++) {
+    win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N);
+    let x = i, r = 0;
+    for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+    rev[i] = r;
+  }
+  for (let i = 0; i < (N >> 1); i++) {
+    const a = (-2 * Math.PI * i) / N;
+    cos[i] = Math.cos(a); sin[i] = Math.sin(a);
+  }
+  fftTables = { win, rev, cos, sin };
+  return fftTables;
+}
+
+function fftInPlace(re, im, { rev, cos, sin }) {
+  const N = re.length;
+  for (let i = 0; i < N; i++) {
+    const j = rev[i];
+    if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; }
+  }
+  for (let size = 2; size <= N; size <<= 1) {
+    const half = size >> 1, step = N / size;
+    for (let i = 0; i < N; i += size) {
+      for (let j = 0, tw = 0; j < half; j++, tw += step) {
+        const k = i + j, l = k + half;
+        const wr = cos[tw], wi = sin[tw];
+        const tr = wr * re[l] - wi * im[l], ti = wr * im[l] + wi * re[l];
+        re[l] = re[k] - tr; im[l] = im[k] - ti;
+        re[k] += tr; im[k] += ti;
+      }
+    }
+  }
+}
+
+/**
+ * Audio chroma from separated Demucs parts ({ piano, other, guitar, bass } or fallback band/song),
+ * returning the same { n, C, B, E } shape as align.js chroma(notes, duration) at HOP = 0.1 s.
+ * Catches sustained organ, synth, brass and guitar chords that a piano-only transcriber skips.
+ */
+export async function audioChromaAsync(parts, rate, duration = 0, gone = () => false) {
+  if (!parts || !rate) return null;
+  const harmonic = ['piano', 'other', 'guitar'].map((k) => parts[k]).filter((x) => x && x.length);
+  const bassStem = parts.bass && parts.bass.length ? parts.bass : null;
+  const fallback = !harmonic.length ? (parts.band || parts.song || null) : null;
+  const srcs = harmonic.length ? harmonic : (fallback ? [fallback] : []);
+  if (!srcs.length && !bassStem) return null;
+
+  const sampleLen = Math.max(
+    duration > 0 ? Math.ceil(duration * rate) : 0,
+    ...srcs.map((x) => x.length),
+    bassStem ? bassStem.length : 0,
+  );
+  if (sampleLen < FFT_N) return null;
+
+  const hopS = Math.round(rate * HOP);
+  const n = Math.max(1, Math.ceil(sampleLen / hopS));
+  const C = new Float32Array(n * 12), B = new Float32Array(n * 12), E = new Float32Array(n);
+  const tbl = getFftTables();
+  const re = new Float32Array(FFT_N), im = new Float32Array(FFT_N);
+  const bRe = bassStem ? new Float32Array(FFT_N) : null, bIm = bassStem ? new Float32Array(FFT_N) : null;
+
+  // Map FFT bins [45 Hz .. 2100 Hz] to pitch classes with gentle tuning tolerance (handles Leslie organ vibrato).
+  const minK = Math.max(1, Math.floor((45 * FFT_N) / rate));
+  const maxK = Math.min((FFT_N >> 1) - 1, Math.ceil((2100 * FFT_N) / rate));
+  const bassMaxK = Math.min(maxK, Math.ceil((230 * FFT_N) / rate));
+  const binPc = new Int8Array(maxK + 1).fill(-1);
+  const binW = new Float32Array(maxK + 1);
+  for (let k = minK; k <= maxK; k++) {
+    const f = (k * rate) / FFT_N;
+    const midi = 69 + 12 * Math.log2(f / 440);
+    const nearest = Math.round(midi);
+    const cents = (midi - nearest) * 100;
+    if (Math.abs(cents) > 45) continue;
+    binPc[k] = ((nearest % 12) + 12) % 12;
+    binW[k] = Math.exp(-0.5 * (cents / 32) ** 2);
+  }
+
+  let t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const invScale = 1 / 32768;
+  for (let f = 0; f < n; f++) {
+    const center = f * hopS, start = center - (FFT_N >> 1);
+    let sq = 0;
+    for (let i = 0; i < FFT_N; i++) {
+      const idx = start + i;
+      let v = 0;
+      if (idx >= 0) {
+        for (let s = 0; s < srcs.length; s++) { const a = srcs[s]; if (idx < a.length) v += a[idx]; }
+        if (bassStem && idx < bassStem.length) v += bassStem[idx] * 0.55;
+      }
+      v *= invScale;
+      sq += v * v;
+      re[i] = v * tbl.win[i];
+      im[i] = 0;
+      if (bRe) {
+        const bv = idx >= 0 && idx < bassStem.length ? bassStem[idx] * invScale : 0;
+        bRe[i] = bv * tbl.win[i];
+        bIm[i] = 0;
+      }
+    }
+    E[f] = Math.sqrt(sq / FFT_N);
+    fftInPlace(re, im, tbl);
+    const off = f * 12;
+    for (let k = minK; k <= maxK; k++) {
+      const pc = binPc[k];
+      if (pc < 0) continue;
+      // Compressed magnitude (log1p) keeps chord tones audible alongside strong fundamentals / overtones.
+      const mag = Math.log1p(Math.hypot(re[k], im[k]) * 0.4) * binW[k];
+      C[off + pc] += mag;
+      if (!bRe && k <= bassMaxK) B[off + pc] += mag;
+    }
+    if (bRe) {
+      fftInPlace(bRe, bIm, tbl);
+      for (let k = minK; k <= bassMaxK; k++) {
+        const pc = binPc[k];
+        if (pc < 0) continue;
+        B[off + pc] += Math.log1p(Math.hypot(bRe[k], bIm[k]) * 0.6) * binW[k];
+      }
+    }
+    if ((f & 31) === 31) {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - t0 > 14) {
+        await new Promise((r) => setTimeout(r, 0));
+        if (gone()) return null;
+        t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      }
+    }
+  }
+  // Normalize frame energy relative to the song's 90th-percentile RMS so silence (< 0.05) matches align.js.
+  const sorted = Float32Array.from(E).sort();
+  const ref = sorted[Math.floor(sorted.length * 0.9)] || 1;
+  const invRef = ref > 1e-6 ? 1 / ref : 0;
+  for (let f = 0; f < n; f++) E[f] *= invRef;
+  return { n, C, B, E };
+}
+
 /**
  * notes: [{t,d,p,v}], beats: [{t}] (the song's beat grid). Returns [{ name, t, d }] (seconds), merged runs.
  * opts.change: cost of changing chord (default 0.35); higher = fewer changes.
+ * opts.chroma: optional precomputed { n, C, B, E } (e.g. from audioChromaAsync).
  */
 export function detectChords(notes, beats, opts = {}) {
   // first pass: any beat may change chord; then find where bars start (most changes) and run again
@@ -25,12 +170,14 @@ export function detectChords(notes, beats, opts = {}) {
 }
 
 function detectPass(notes, beats, opts, phase) {
-  if (!notes.length) return { chords: [], bt: [] };
-  const duration = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
+  const pre = opts.chroma || null;
+  if (!pre && !notes.length) return { chords: [], bt: [] };
+  const noteDur = notes.reduce((m, n) => Math.max(m, n.t + n.d), 0);
+  const duration = Math.max(noteDur, pre ? (pre.n - 1) * HOP : 0, opts.duration || 0);
   let bt = (beats || []).map((b) => b.t).filter((t) => t >= 0 && t <= duration + 0.01);
   if (bt.length < 4) { bt = []; for (let t = 0; t <= duration; t += 0.5) bt.push(t); }
   if (bt[0] > 0.05) bt.unshift(0);
-  const ch = chroma(notes, duration);
+  const ch = pre || chroma(notes, duration);
   const key = guessKey(ch);
   const names = key.flats ? FLAT : SHARP;
   const states = [];

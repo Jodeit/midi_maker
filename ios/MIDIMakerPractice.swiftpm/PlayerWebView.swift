@@ -4,7 +4,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.28-2"
+let appBuild = "2026.12.28-3"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -27,11 +27,13 @@ struct PlayerWebView: UIViewRepresentable {
     var onPageUI: (Bool) -> Void = { _ in }
     /// The player page couldn't load (no internet, …): the reason, or nil once it has loaded.
     var onLoadFailed: (String?) -> Void = { _ in }
+    /// The First-Look preview asked to search Ultimate Guitar for a chord tab for the open song.
+    var onFindTab: (String) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onBluetoothRequest: onBluetoothRequest, onMakeMIDI: onMakeMIDI, onSettings: onSettings, onPageUI: onPageUI,
                     onLoadFailed: onLoadFailed, onAppAction: onAppAction,
-                    onSongsButton: onSongsButton)
+                    onSongsButton: onSongsButton, onFindTab: onFindTab)
     }
 
     /// Allows only http(s) URLs with a non-empty host (rejects javascript:, file:, data:, etc.).
@@ -159,15 +161,17 @@ struct PlayerWebView: UIViewRepresentable {
         let onLoadFailed: (String?) -> Void
         let onAppAction: (String) -> Void
         let onSongsButton: (CGRect) -> Void
+        let onFindTab: (String) -> Void
         var pageHasUI = false
         private var wakeObserver: NSObjectProtocol?
         private var pianoObserver: UUID?
 
         init(onBluetoothRequest: @escaping () -> Void, onMakeMIDI: @escaping () -> Void, onSettings: @escaping () -> Void,
              onPageUI: @escaping (Bool) -> Void, onLoadFailed: @escaping (String?) -> Void, onAppAction: @escaping (String) -> Void,
-             onSongsButton: @escaping (CGRect) -> Void) {
+             onSongsButton: @escaping (CGRect) -> Void, onFindTab: @escaping (String) -> Void) {
             self.onAppAction = onAppAction
             self.onSongsButton = onSongsButton
+            self.onFindTab = onFindTab
             self.onPageUI = onPageUI
             self.onLoadFailed = onLoadFailed
             self.onBluetoothRequest = onBluetoothRequest
@@ -343,15 +347,17 @@ struct PlayerWebView: UIViewRepresentable {
         }
 
         private func send(_ song: Song, midi: Data, tracks: [String: String], tab: String, captions: String, autoResume: Bool) {
+            let canRewrite = Pipeline.canRewrite(song)
             let js = """
             for (let i = 0; !window.__player && i < 100; i++) await new Promise((ok) => setTimeout(ok, 100)); // page still starting
+            window.__appCanRewrite = !!canRewrite;
             const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
             await window.__player.show(await window.__player.openFile(name, bytes), { autoResume });
             if (captions && window.__player.setCaptions) window.__player.setCaptions(captions);
             if (window.__player.setBacking) await window.__player.setBacking(tracks);
             if (tab && window.__player.setSheet) window.__player.setSheet(tab, { keep: true });
             """
-            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab, "captions": captions, "autoResume": autoResume],
+            webView?.callAsyncJavaScript(js, arguments: ["b64": midi.base64EncodedString(), "name": song.name, "tracks": tracks, "tab": tab, "captions": captions, "autoResume": autoResume, "canRewrite": canRewrite],
                                          in: nil, in: .page) { result in
                 if case .failure(let e) = result { print("player open failed:", e) }
             }
@@ -442,6 +448,17 @@ struct PlayerWebView: UIViewRepresentable {
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "theme" {
                 UserDefaults.standard.set((m["light"] as? Bool) ?? false, forKey: KeysTheme.lightKey)
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "findTab" {
+                let q = (m["title"] as? String) ?? current?.title ?? ""
+                DispatchQueue.main.async { self.onFindTab(q) }
+                return
+            }
+            if let m = message.body as? [String: Any], m["type"] as? String == "rewrite" {
+                guard let song = current, Pipeline.canRewrite(song) else { return }
+                let style: NoteStyle = (m["style"] as? String) == "guitar" ? .guitar : .piano
+                Task { @MainActor in JobCenter.shared.rewriteNotes(of: song, style: style) }
                 return
             }
             if let m = message.body as? [String: Any], m["type"] as? String == "songs" {

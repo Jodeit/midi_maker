@@ -71,7 +71,7 @@ assert.equal(isFill({ t: 5.2, d: 0.2, p: 61 }, [{ t: 5, d: 2, pcs: new Set([0, 4
 console.log('player-ug tests passed');
 
 // chords heard in a song (no sheet): a pop progression with a tune on top comes back chord for chord
-import { detectChords, rephase } from '../docs/player/detect.js';
+import { detectChords, audioChromaAsync, rephase } from '../docs/player/detect.js';
 {
   const seq = ['C', 'Am', 'F', 'G', 'C', 'Am', 'F', 'G', 'Dm', 'G', 'C'];
   const timed = seq.map((name, i) => ({ name, t: 1 + i * 2, d: 2 }));
@@ -84,6 +84,32 @@ import { detectChords, rephase } from '../docs/player/detect.js';
   // bars re-phased so bar lines fall where the chords change (every 4th beat from 1.0 s)
   const g = rephase(beats, heard, 4);
   assert.ok(g.bars.every((b) => Math.abs(((b.t - 1) / 2) - Math.round((b.t - 1) / 2)) < 1e-9), 'bars on chord changes');
+}
+// audio-chroma chord detection: sustained organ-like chords with zero MIDI notes come back accurately
+{
+  const RATE = 32000, DUR = 8, N = RATE * DUR;
+  const organ = new Int16Array(N), bass = new Int16Array(N);
+  const chordsDef = [
+    { name: 'G', t0: 0, t1: 2, notes: [55, 59, 62, 67], b: 43 },
+    { name: 'Em', t0: 2, t1: 4, notes: [52, 55, 59, 64], b: 40 },
+    { name: 'C', t0: 4, t1: 6, notes: [48, 52, 55, 60], b: 36 },
+    { name: 'D', t0: 6, t1: 8, notes: [50, 54, 57, 62], b: 38 },
+  ];
+  const hz = (m) => 440 * 2 ** ((m - 69) / 12);
+  for (const c of chordsDef) {
+    for (let i = c.t0 * RATE; i < c.t1 * RATE; i++) {
+      const t = i / RATE;
+      let v = 0;
+      for (const m of c.notes) v += Math.sin(2 * Math.PI * hz(m) * t) + 0.35 * Math.sin(4 * Math.PI * hz(m) * t);
+      organ[i] = Math.round(v * 3500);
+      bass[i] = Math.round(Math.sin(2 * Math.PI * hz(c.b) * t) * 14000);
+    }
+  }
+  const ch = await audioChromaAsync({ other: organ, bass }, RATE, DUR);
+  assert.ok(ch && ch.n >= 75);
+  const beats = []; for (let t = 0; t <= DUR; t += 0.5) beats.push({ t });
+  const heardAudio = detectChords([], beats, { chroma: ch, duration: DUR, change: 0.28 });
+  assert.deepEqual(heardAudio.map((c) => c.name), ['G', 'Em', 'C', 'D'], 'audio chords: ' + heardAudio.map((c) => c.name).join(' '));
 }
 console.log('detect tests passed');
 

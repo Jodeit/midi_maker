@@ -33,6 +33,7 @@ struct ContentView: View {
     @State private var song: (id: UUID, song: Song, autoResume: Bool)?
     @State private var restoredLastSong = false
     @State private var ugTab: (id: UUID, data: String)?
+    @State private var findTabURL: URL?
     @State private var reloadToken = UUID()
     @State private var pageHasUI = true
     @State private var loadError: String?
@@ -56,7 +57,13 @@ struct ContentView: View {
                           #endif
                       },
                       onPageUI: { pageHasUI = $0 },
-                      onLoadFailed: { loadError = $0 })
+                      onLoadFailed: { loadError = $0 },
+                      onFindTab: { title in
+                          var comps = URLComponents(string: "https://www.ultimate-guitar.com/search.php")!
+                          comps.queryItems = [URLQueryItem(name: "search_type", value: "title"),
+                                              URLQueryItem(name: "value", value: title)]
+                          findTabURL = comps.url ?? ugHome
+                      })
             // Songs: tap the song title (top left). Settings: the gear (top right). The keyboard stays clear.
             .ignoresSafeArea(edges: .bottom)
             .overlay(alignment: .topTrailing) {
@@ -133,6 +140,16 @@ struct ContentView: View {
             }
             .sheet(isPresented: $showBluetooth) {
                 BluetoothMIDIView()
+            }
+            .sheet(isPresented: Binding(get: { findTabURL != nil }, set: { if !$0 { findTabURL = nil } })) {
+                if let url = findTabURL {
+                    NavigationStack {
+                        UltimateGuitarView(start: url,
+                                           onUseTab: { data in ugTab = (UUID(), data); findTabURL = nil },
+                                           onOpenSong: { picked in song = (UUID(), picked, false); findTabURL = nil })
+                    }
+                    .bigSheet()
+                }
             }
             // Songs: a drawer from the left (Settings comes from the right) (the title or the Songs button opens it)
             .overlay {

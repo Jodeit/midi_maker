@@ -5,7 +5,7 @@ import { importChords, looksLikeChords, parseSheet, parseChord, transposeName, a
 import { ugSheet } from './import-ug.js';
 import { alignChords, bestOffset } from './align.js';
 import { layerNotes, MODES } from './layers.js';
-import { detectChords, rephase } from './detect.js';
+import { detectChords, audioChromaAsync, rephase } from './detect.js';
 import { analyzeGroove, onsetEnvelopeAsync } from './comp.js';
 import { buildScore, barAt, gridFromTempo, noteName } from './score.js';
 import { Engine } from './engine.js';
@@ -45,7 +45,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-2';
+export const PLAYER_VERSION = '2026.12.28-3';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -109,8 +109,9 @@ function show(score, opts = {}) {
   flushPractice(); // time on the song before this one
   if (!score.drill) endDrill();
   if (!score.demo) { tourStep = -1; $('welcome').hidden = true; }
+  if (onrampOpen) closeOnramp({ restore: true, silent: true });
   if (score.sheet || score.demo) {
-    song = null; layer = null; loadSimp(); loadShift(); partUI();
+    song = null; layer = null; audioChords = null; audioChordsFor = null; loadSimp(); loadShift(); partUI();
     const shown = present(score);
     if (opts.autoResume) {
       const s = resume.load(localStorage, resumeKey(), engine.score.duration);
@@ -120,6 +121,7 @@ function show(score, opts = {}) {
   }
   {
     song = score; layer = null; heard = loadHeard(); songOnsets = null;
+    audioChords = loadAudioChords(); audioChordsFor = null;
     srcOff = loadSrcOff(); srcFor = null;
     restoreLayer();
     part = localStorage[partKey()] || (song.notes.length || !layer ? 'full' : 'chords');
@@ -129,10 +131,14 @@ function show(score, opts = {}) {
   if (editing) { editing = null; editUI(); }
   partUI();
   const shown = present(compose());
+  const savedSpot = resume.load(localStorage, resumeKey(), engine.score.duration);
   if (opts.autoResume) {
-    const s = resume.load(localStorage, resumeKey(), engine.score.duration);
-    if (s) applyResumeSpot(s, { announce: true });
-  } else offerResume();
+    if (savedSpot) applyResumeSpot(savedSpot, { announce: true });
+  } else if (!savedSpot && !localStorage['player.onboarded:' + song.title]) {
+    openOnramp({ auto: true });
+  } else {
+    offerResume();
+  }
   saveLastSession();
   return shown;
 }
@@ -166,7 +172,42 @@ async function useParts() {
   const bass = parts.bass ? await onsetEnvelopeAsync(parts.bass, RATE, gone) : null;
   if (!comp || gone() || !song) return;
   songOnsets = { comp, bass };
-  if (layer && chordOpts().style === 'song') { restoreLayer(); refresh(compose()); }
+  if (layer && chordOpts().style === 'song') { restoreLayer(); refresh(compose()); onrampUI(); }
+}
+// Audio-chroma chord detection from separated Demucs stems (piano + other + guitar + bass): catches sustained
+// Hammond organ, synth, brass and guitar chords that a piano-only transcriber misses. Cached per song.
+let audioChords = null, audioChordsFor = null, audioChordsBusy = false;
+function loadAudioChords() {
+  if (!song) return null;
+  try {
+    const o = JSON.parse(localStorage['player.audioChords:' + song.title] || 'null');
+    if (o && Math.abs((o.dur || 0) - song.duration) < 1.5 && Array.isArray(o.chords) && o.chords.length >= 2) return o.chords;
+  } catch {}
+  return null;
+}
+async function useAudioChords() {
+  const parts = backing.parts, s = song;
+  if (!parts || !s || audioChordsFor === parts) return;
+  audioChordsFor = parts;
+  if (localStorage['player.sheetFor:' + s.title]) { onrampUI(); return; }
+  if (audioChords?.length) { onrampUI(); return; }
+  audioChordsBusy = true;
+  onrampUI();
+  const gone = () => backing.parts !== parts || song !== s;
+  const ch = await audioChromaAsync(parts, RATE, s.duration, gone);
+  audioChordsBusy = false;
+  if (!ch || gone()) { onrampUI(); return; }
+  const detected = detectChords(s.notes, s.beats, { chroma: ch, duration: s.duration, change: 0.28 });
+  if (detected.length >= 2) {
+    audioChords = detected;
+    storeSet('player.audioChords:' + s.title, JSON.stringify({ dur: +s.duration.toFixed(2), chords: detected }));
+    if (!localStorage['player.sheetFor:' + s.title]) {
+      restoreLayer();
+      partUI();
+      refresh(compose());
+    }
+  }
+  onrampUI();
 }
 // Which instrument each of the song's notes came from (sources.js), once the mixer has decoded the parts.
 // The ♪ on a part's row in Mix leaves that instrument's notes out (kept per song).
@@ -723,6 +764,7 @@ function setVersion(k) {
   storeSet(simpKey(), String(v.simp));
   verUI();
   if (engine && original) refresh(song ? compose() : original);
+  onrampUI();
   return true;
 }
 // for the Songs drawer (later): the versions of the open song, and a way to pick one
@@ -1166,16 +1208,17 @@ function snapToBeats(timed, beats) {
   }
   return out;
 }
-/** The chords heard in the song itself (detect.js), voiced in the chosen style. */
+/** The chords heard in the song itself (detect.js: audio chroma when decoded, else MIDI), voiced in the chosen style. */
 function heardLayer(opts) {
   const beats = song.beats || [];
-  const timed = applyChordEdits(snapToBeats(detectChords(song.notes, song.beats), beats), 0);
+  const raw = audioChords?.length ? audioChords : detectChords(song.notes, song.beats);
+  const timed = applyChordEdits(snapToBeats(raw, beats), 0);
   if (timed.length < 2) return null;
   const beat0 = beats.length > 2 ? median(beats.slice(1).map((b, i) => b.t - beats[i].t)) : 0.5;
   const arr = arrangeTimed(timed, { style: opts.style, beatLen: () => beat0, fitBeats: true, groove: grooveFor(timed, opts.style) });
   const notes = [];
   for (const tr of arr.tracks) for (const n of tr.notes) notes.push({ ...n, hand: /left/i.test(tr.name) ? 'L' : 'R' });
-  return { notes, chords: arr.chords, lyrics: null, heard: true };
+  return { notes, chords: arr.chords, lyrics: null, heard: true, fromAudio: !!audioChords?.length };
 }
 // ---------- chord edits (Edit mode: tap a chord name on the right to change or remove it, or add one) ----------
 // Kept per song in localStorage player.chordEdits:<title> as { "<start time>": "G" | "" (removed) }. A time that
@@ -1332,6 +1375,7 @@ $('chGo').onclick = () => {
       if (part === 'full') { part = 'chords'; storeSet(partKey(), part); } // you pasted chords: show them
       partUI();
       refresh(compose());
+      onrampUI();
       $('chordDlg').close();
       say(`${layer.chords.length} chords lined up with the song. Use Part to add the fills.`);
       setTimeout(() => say(''), 4000);
@@ -1740,11 +1784,13 @@ backing.onshift = () => { if (!$('verMenu').hidden) keyUI(); };
 backing.onchange = () => {
   useVocals();
   useParts();
+  useAudioChords();
   useSources();
   $('mixBtn').classList.toggle('busy', backing.status === 'decoding');
   $('mixTxt').textContent = backing.status === 'decoding' ? 'Mix…' : 'Mix';
-  if (backing.choice !== 'mix') backing.select('mix');
+  if (previewHear !== 'orig' && backing.choice !== 'mix') backing.select('mix');
   mixerUI();
+  onrampUI();
 };
 
 // the mixer: a level, mute and solo for each separated part, plus the app's own piano part as two channels,
@@ -1761,6 +1807,7 @@ try {
 const saveMix = () => { storeSet('player.mix', JSON.stringify({ levels: backing.levels, muted: backing.muted, hands: hmix })); };
 /** The app playing a note of the song: through that hand's channel. */
 function handPlay(p, d, v, hand) {
+  if (previewHear === 'orig') return;
   const lvl = hmix.muted[hand] ? 0 : hmix.levels[hand] ?? 1;
   if (lvl > 0) piano.play(p, d, v * lvl);
 }
@@ -1895,8 +1942,173 @@ async function togglePlay() {
   if (engine.time >= engine.score.duration) engine.seek(engine.loop ? engine.loop.a : engine.start);
   engine.playing = !engine.playing;
   if (!engine.playing) { piano.stopAll(); keepSpot(true); }
+  onrampPlayUI();
 }
 $('play').onclick = togglePlay;
+
+// ---------- First-look song preview on-ramp ----------
+// Lets you hear a newly-opened song at 100% (Piano + Band / Piano only / Original), audition versions
+// (Full song, Easier, Melody + bass, Chords + fills, Chords only), or grab a tab / rewrite notes before
+// launching into slower Wait-for-me learning.
+let onrampOpen = false, previewHear = null, previewPrev = null;
+let onrampLearnSpeed = +(localStorage['player.learnSpeed'] || 70);
+if (![60, 70, 80, 100].includes(onrampLearnSpeed)) onrampLearnSpeed = 70;
+
+function onrampPlayUI() {
+  if (!$('onrampPlay')) return;
+  $('onrampPlay').textContent = engine?.playing ? '⏸ Pause' : '▶ Play preview';
+}
+function setPreviewHear(mode) {
+  previewHear = mode;
+  if (mode === 'piano') {
+    backing.volume = 0;
+    if (backing.choice !== 'mix') backing.select('mix');
+  } else if (mode === 'orig') {
+    backing.volume = +$('backVol').value / 100;
+    if (backing.urls.song) backing.select('song');
+    piano.stopAll();
+  } else {
+    backing.volume = +$('backVol').value / 100;
+    if (backing.choice !== 'mix') backing.select('mix');
+  }
+  for (const b of $('onrampHear').children) b.classList.toggle('on', b.dataset.h === mode);
+}
+function onrampUI() {
+  if (!onrampOpen || $('onramp').hidden) return;
+  $('onrampTitle').textContent = song?.title || engine?.score?.title || 'Song preview';
+  onrampPlayUI();
+  const hasBack = Object.keys(backing.urls).length > 0;
+  $('onrampHear').hidden = !hasBack;
+  const origBtn = $('onrampHear').querySelector('[data-h="orig"]');
+  if (origBtn) origBtn.hidden = !backing.urls.song;
+  if (!hasBack) previewHear = 'piano';
+  for (const b of $('onrampHear').children) b.classList.toggle('on', b.dataset.h === (previewHear || 'both'));
+
+  // Status note on chord source
+  let note = '';
+  if (localStorage['player.sheetFor:' + (song?.title || '')]) note = 'Tab chords lined up';
+  else if (audioChordsBusy || (backing.status === 'decoding' && !audioChords)) note = 'Listening to recording for chords…';
+  else if (layer?.fromAudio) note = `${layer.chords.length} chords heard from recording`;
+  else if (layer?.heard) note = `${layer.chords.length} chords from notes`;
+  $('onrampNote').textContent = note;
+
+  // Version cards
+  const cur = curVersion(), list = $('onrampVers');
+  list.textContent = '';
+  const vs = versionsHere().map((v) => ({ v, n: noteCount(v) }));
+  vs.sort((x, y) => (x.v.k === 'full') - (y.v.k === 'full') || x.n - y.n);
+  for (const { v, n } of vs) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = v === cur ? 'on' : '';
+    b.innerHTML = '<b></b><i></i>';
+    b.querySelector('b').textContent = v.label;
+    b.querySelector('i').textContent = n + ' notes';
+    b.onclick = () => { setVersion(v.k); };
+    list.append(b);
+  }
+  const canRewrite = !!window.__appCanRewrite && !!window.webkit?.messageHandlers?.midi;
+  $('onrampRewritePiano').hidden = !canRewrite;
+  $('onrampRewriteGuitar').hidden = !canRewrite;
+  $('onrampTab').textContent = window.webkit?.messageHandlers?.midi ? 'Find chord tab (UG)' : 'Add chord sheet';
+  for (const b of $('onrampSpeeds').querySelectorAll('button')) b.classList.toggle('on', +b.dataset.s === onrampLearnSpeed);
+}
+function openOnramp({ auto = false } = {}) {
+  if (!engine) return;
+  if (!onrampOpen) {
+    previewPrev = {
+      hands: $('hands').value,
+      wait: $('wait').checked,
+      speed: $('speed').value,
+      loop: engine.loop ? { ...engine.loop } : null,
+      sel,
+    };
+  }
+  onrampOpen = true;
+  $('resume').hidden = true;
+  if (sel >= 0) closeCoach(false);
+  $('coach').hidden = true;
+  menu(null);
+  pop('about', false); pop('mixer', false); pop('path', false);
+  // Enter 100% full-song preview ("Just listen")
+  engine.loop = null;
+  $('hands').value = 'listen';
+  setSpeed(100);
+  handsToRL();
+  setPreviewHear(Object.keys(backing.urls).length ? 'both' : 'piano');
+  if (auto) engine.seek(0);
+  $('onramp').hidden = false;
+  onrampUI();
+}
+function closeOnramp({ restore = true, silent = false } = {}) {
+  if (!onrampOpen) return;
+  onrampOpen = false;
+  $('onramp').hidden = true;
+  const wasOrig = previewHear === 'orig';
+  previewHear = null;
+  backing.volume = +$('backVol').value / 100;
+  if (wasOrig && backing.choice !== 'mix') backing.select('mix');
+  if (restore && previewPrev && !silent) {
+    $('hands').value = previewPrev.hands;
+    $('wait').checked = previewPrev.wait;
+    setSpeed(+previewPrev.speed);
+    handsToRL();
+    if (engine) engine.loop = previewPrev.loop;
+  }
+  if (song && !silent) storeSet('player.onboarded:' + song.title, '1');
+  previewPrev = null;
+}
+function startLearningFromOnramp() {
+  const prevHands = previewPrev?.hands;
+  const learnHands = prevHands && prevHands !== 'listen' ? prevHands : 'right';
+  if (engine?.playing) { engine.playing = false; piano.stopAll(); }
+  closeOnramp({ restore: false });
+  $('hands').value = learnHands;
+  $('wait').checked = true;
+  handsToRL();
+  if (engine && map.length) {
+    if (sel !== 0) selectPart(0);
+    $('coach').hidden = false;
+    coachMini(true);
+    setSpeed(onrampLearnSpeed);
+    engine.seek(engine.loop ? engine.loop.a : 0);
+  } else if (engine) {
+    setSpeed(onrampLearnSpeed);
+    engine.seek(0);
+  }
+  keepSpot(true);
+  saveLastSession();
+}
+$('previewBtn').onclick = () => (onrampOpen ? closeOnramp({ restore: true }) : openOnramp({ auto: false }));
+$('onrampSkip').onclick = () => closeOnramp({ restore: true });
+$('onrampPlay').onclick = () => togglePlay();
+for (const b of $('onrampHear').children) b.onclick = () => setPreviewHear(b.dataset.h);
+for (const b of $('onrampSpeeds').querySelectorAll('button')) b.onclick = () => {
+  onrampLearnSpeed = +b.dataset.s;
+  storeSet('player.learnSpeed', String(onrampLearnSpeed));
+  onrampUI();
+};
+$('onrampStart').onclick = startLearningFromOnramp;
+$('onrampTab').onclick = () => {
+  if (engine?.playing) togglePlay();
+  if (window.webkit?.messageHandlers?.midi && song) {
+    window.webkit.messageHandlers.midi.postMessage({ type: 'findTab', title: song.title });
+  } else {
+    closeOnramp({ restore: true });
+    $('chordsBtn').click();
+  }
+};
+$('onrampRewritePiano').onclick = () => {
+  if (engine?.playing) togglePlay();
+  window.webkit?.messageHandlers?.midi?.postMessage({ type: 'rewrite', style: 'piano' });
+  closeOnramp({ restore: true });
+  toast('Rewriting notes with the piano model…');
+};
+$('onrampRewriteGuitar').onclick = () => {
+  if (engine?.playing) togglePlay();
+  window.webkit?.messageHandlers?.midi?.postMessage({ type: 'rewrite', style: 'guitar' });
+  closeOnramp({ restore: true });
+  toast('Rewriting notes with the guitar model…');
+};
 
 // ---------- continue where you left off ----------
 // Every few seconds while a song plays (and on pause / chunk change / hide), where you are (including loop, speed,
