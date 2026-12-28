@@ -34,6 +34,8 @@ enum SongIdeas {
                     do {
                         var id = s.videoID
                         if id == nil { id = try await find(s)?.id }
+                        // an old video's name can be the other way round, "Artist - Song"
+                        if id == nil, !s.artist.isEmpty { id = try await find(IdeaSeed(title: s.artist, artist: ""))?.id }
                         guard let id else { return (i, .success([])) }
                         return (i, .success(try await radio(id)))
                     } catch { return (i, .failure(error)) }
@@ -60,17 +62,19 @@ enum SongIdeas {
             for part in [name] + name.components(separatedBy: " - ") { have.insert(plain(part)) }
         }
         have.remove("")
+        let haveOpus = Set(owned.compactMap(opus))
         var score: [String: Double] = [:], first: [String: YTResult] = [:], because: [String: [String]] = [:], order: [String] = []
         for (seed, list) in radios {
             var seen = Set<String>()
             for (rank, v) in list.prefix(30).enumerated() where !v.isLong {
                 let key = plain(v.title)
-                guard !key.isEmpty, !have.contains(key), !isOther(v.title) else { continue }
+                guard !key.isEmpty, !have.contains(key), !isOther(v.title),
+                      opus(v.title).map({ !haveOpus.contains($0) }) ?? true else { continue }
                 let full = key + "|" + plain(v.channel.components(separatedBy: CharacterSet(charactersIn: ",&")).first ?? "")
                 guard seen.insert(full).inserted else { continue }
                 if first[full] == nil { first[full] = v; order.append(full) }
                 score[full, default: 0] += 1 / Double(10 + rank)
-                because[full, default: []].append(seed.title)
+                because[full, default: []].append(short(seed.title))
             }
         }
         let ranked = order.enumerated().sorted { a, b in
@@ -106,6 +110,21 @@ enum SongIdeas {
         return t.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
     }
 
+    /// The title without what's in brackets: "Your Song (Top Of The Pops 1971)" -> "Your Song".
+    static func short(_ title: String) -> String {
+        let t = title.replacingOccurrences(of: #"\s*(\([^)]*\)|\[[^\]]*\])"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return t.isEmpty ? title : t
+    }
+
+    /// "op 9 no 2" from a classical title, however it's written: those pieces go by many names.
+    static func opus(_ title: String) -> String? {
+        let t = title.lowercased()
+        guard let r = t.range(of: #"\bop(us|\.)?\s*\d+\W+(no\.?|number|n°)\s*\d+"#, options: .regularExpression) else { return nil }
+        let n = t[r].components(separatedBy: CharacterSet.decimalDigits.inverted).filter { !$0.isEmpty }
+        return n.count == 2 ? "op \(n[0]) no \(n[1])" : nil
+    }
+
     // MARK: YouTube Music
 
     private static func post(_ path: String, _ body: [String: Any]) async throws -> Any {
@@ -126,9 +145,9 @@ enum SongIdeas {
     /// The song on YouTube Music, or nil if what it finds has another name.
     static func find(_ s: IdeaSeed) async throws -> YTResult? {
         // params: songs only
-        let root = try await post("search", ["query": "\(s.title) \(s.artist)".trimmingCharacters(in: .whitespaces),
+        let root = try await post("search", ["query": "\(short(s.title)) \(s.artist)".trimmingCharacters(in: .whitespaces),
                                              "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA=="])
-        let want = Set(plain(s.title).split(separator: " "))
+        let want = Set(plain(s.title).split(separator: " ")), by = Set(plain(s.artist).split(separator: " "))
         for m in all("musicResponsiveListItemRenderer", in: root).prefix(5) {
             guard let id = (m["playlistItemData"] as? [String: Any])?["videoId"] as? String else { continue }
             let columns = (m["flexColumns"] as? [[String: Any]] ?? []).map {
@@ -138,6 +157,9 @@ enum SongIdeas {
             let got = Set(plain(title).split(separator: " "))
             guard want.isEmpty || Double(want.intersection(got).count) >= Double(min(want.count, got.count)) * 0.6, !got.isEmpty else { continue }
             let artist = columns.count > 1 ? columns[1].components(separatedBy: " • ").first ?? "" : ""
+            // same name by someone else is another song. A composer can be in the title instead.
+            guard by.isEmpty || !by.isDisjoint(with: plain(artist + " " + title.replacingOccurrences(of: #"[()\[\]]"#, with: " ", options: .regularExpression))
+                .split(separator: " ")) else { continue }
             return YTResult(id: id, title: title, channel: artist, views: nil, duration: nil, thumb: "", official: false)
         }
         return nil
