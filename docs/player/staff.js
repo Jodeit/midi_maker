@@ -782,21 +782,29 @@ function stemUp(it, mid) {
   return (top - mid) + (bot - mid) < 0; // farther below the middle -> stems up
 }
 
-/** Colour of a note head: what happened to it (played, missed, waited for), or ink. */
-/** The hand of a head's note that is sounding right now, else null. */
-function soundingHand(h, v) {
+/** Colour of a note head: what happened to it (played, missed, waited for), instrument colour, or ink. */
+/** A note on this head that is sounding right now, else null. */
+function soundingNote(h, v) {
   if (v.time == null) return null;
-  for (const n of h.notes) if (n.t <= v.time + 0.02 && v.time < n.t + Math.max(n.d || 0, 0.12)) return n.hand || 'R';
+  for (const n of h.notes) if (n.t <= v.time + 0.02 && v.time < n.t + Math.max(n.d || 0, 0.12)) return n;
   return null;
 }
 
 function headColor(h, v, mode, T) {
   const ns = h.notes;
   if (ns.some((n) => n.miss)) return T.sheetMiss;
-  const sh = soundingHand(h, v);
-  if (sh && T.hand?.[sh]) return T.hand[sh];
+  const sn = soundingNote(h, v);
+  if (sn) {
+    if (v.srcColors && sn.src && T.src?.[sn.src]) return T.src[sn.src];
+    const sh = sn.hand || 'R';
+    if (T.hand?.[sh]) return T.hand[sh];
+  }
   if (ns.length && ns.every((n) => n.hit)) return T.hit;
   if (v.waitAt != null && mode === 'you' && ns.some((n) => !n.hit && Math.abs(n.t - v.waitAt) < 0.03)) return T.wait;
+  if (v.srcColors && T.src) {
+    const src = ns.find((n) => n.src)?.src;
+    if (src && T.src[src]) return mode === 'auto' ? (T.srcDim?.[src] || T.auto) : T.src[src];
+  }
   return mode === 'auto' ? T.auto : T.ink;
 }
 
@@ -827,7 +835,7 @@ function drawChord(g, st, staff, v, L, s, mf, yOf, lo, hi, mode, T, own) {
     const y = yOf(staff, h.step);
     const hx = x + side[i] * headW;
     g.fillStyle = headColor(h, v, mode, T);
-    const lit = soundingHand(h, v) && !h.notes.some((n) => n.miss);
+    const lit = soundingNote(h, v) && !h.notes.some((n) => n.miss);
     if (lit) { g.shadowColor = g.fillStyle; g.shadowBlur = s * 1.6; }
     g.fillText(glyph, hx, y);
     if (lit) g.shadowBlur = 0;

@@ -1,6 +1,6 @@
 // Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
 import { isBlack, noteName } from './score.js';
-import { SOURCE_LETTER as SRC_LETTER } from './sources.js';
+import { SOURCE_LETTER as SRC_LETTER, SOURCE_COLORS } from './sources.js';
 
 // Notes that have reached the keys fade to OLD_ALPHA over FADE_SEC; a held key settles to KEY_HELD of its colour.
 const FADE_SEC = 0.45, OLD_ALPHA = 0.28, KEY_HELD = 0.35;
@@ -19,12 +19,12 @@ export const WAIT_COLOR = '#ffc94d';
 export const THEMES = {
   dark: { bg: '#0b1020', lane: '#0f1629', octave: '#1b2544', bar: '#2c3a60', beat: '#141d36', num: '#6c7aa0',
     hitLine: '#2ee6c5', white: '#f4f6fb', black: '#0d1324', label: '#06141a', keyName: '#7f8aa8',
-    hand: HAND_COLOR, dim: { R: '#1f9988', L: '#b8583f' }, miss: '#5a2a3a', chord: '#b7c4ff',
+    hand: HAND_COLOR, dim: { R: '#1f9988', L: '#b8583f' }, src: SOURCE_COLORS.dark, srcDim: SOURCE_COLORS.darkDim, miss: '#5a2a3a', chord: '#b7c4ff',
     // sheet music (staff.js)
     ink: '#eef1f8', staff: '#56627f', auto: '#6f7c9c', hit: '#2ee6c5', sheetMiss: '#ff6b78', wait: '#ffc94d', past: 'rgba(11,16,32,0.62)', pastEdge: 'rgba(11,16,32,0.18)' },
   light: { bg: '#f5f7fb', lane: '#edf0f6', octave: '#dde3ee', bar: '#c9d1e0', beat: '#e7ebf3', num: '#8a94ab',
     hitLine: '#10b394', white: '#ffffff', keyBed: '#b9c2d4', black: '#1a2238', label: '#ffffff', keyName: '#9aa3b8',
-    hand: { R: '#10b394', L: '#f0643c' }, dim: { R: '#a5e2d6', L: '#f7c3b3' }, miss: '#f0c2c8', chord: '#4b5bd6',
+    hand: { R: '#10b394', L: '#f0643c' }, dim: { R: '#a5e2d6', L: '#f7c3b3' }, src: SOURCE_COLORS.light, srcDim: SOURCE_COLORS.lightDim, miss: '#f0c2c8', chord: '#4b5bd6',
     ink: '#141a2c', staff: '#8b94aa', auto: '#9aa3b8', hit: '#0e9e83', sheetMiss: '#e0434f', wait: '#e0a000', past: 'rgba(245,247,251,0.66)', pastEdge: 'rgba(245,247,251,0.2)' },
 };
 
@@ -256,7 +256,8 @@ export function draw(g, W, H, v) {
       const top = Math.max(-4, y0), bot = Math.min(rollH, y1);
       if (bot <= top) continue;
       const pad = k.black ? 1 : 2;
-      const col = n.miss ? T.miss : mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand];
+      const srcCol = v.srcColors && n.src && T.src?.[n.src] ? (mode === 'auto' ? (T.srcDim?.[n.src] || T.src[n.src]) : T.src[n.src]) : null;
+      const col = n.miss ? T.miss : srcCol || (mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand]);
       const held = v.waitAt != null && mode === 'you' && !n.hit && Math.abs(n.t - v.waitAt) < 0.03;
       // once a note reaches the keys it fades, so the ones still coming (the new ones) stand out;
       // a note you played dims right away, one the song is waiting for stays bright

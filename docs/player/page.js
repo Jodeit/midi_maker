@@ -243,7 +243,7 @@ export function drawPage(g, W, H, scroll, P, v) {
     }
 
     // the notes
-    drawItems(g, { theme: T, hands: { R: 'you', L: 'you' }, time: v.time, labels: v.labels, fingers: v.fingers, exact: true },
+    drawItems(g, { theme: T, hands: { R: 'you', L: 'you' }, time: v.time, labels: v.labels, fingers: v.fingers, srcColors: v.srcColors, exact: true },
       eng, L, s, mf, xOf, yIn, sys.bA, sys.bB);
 
     // lyrics between the treble and bass staves (drawn after notes with a subtle backing so words stay crisp)

@@ -1,6 +1,6 @@
 // Which instrument each note came from (sources.js): each note goes to the separated part loudest at its pitch.
 import assert from 'node:assert/strict';
-import { attributeSources, sourceCounts } from '../docs/player/sources.js';
+import { attributeSources, sourceCounts, SOURCES, SOURCE_COLORS, SOURCE_NAME } from '../docs/player/sources.js';
 
 const RATE = 32000, LEN = 6 * RATE;
 const freq = (p) => 440 * 2 ** ((p - 69) / 12);
@@ -32,4 +32,10 @@ assert.deepEqual(sourceCounts(notes), { vocals: 3, guitar: 2, bass: 1 });
 const plain = [{ t: 0, d: 1, p: 60 }];
 assert.equal(await attributeSources(plain, {}, RATE), false);
 assert.equal(plain[0].src, undefined);
+
+// Every instrument source has a label and dark/light/dim colors
+for (const s of SOURCES) {
+  assert.ok(SOURCE_NAME[s], 'name for ' + s);
+  for (const k of ['dark', 'darkDim', 'light', 'lightDim']) assert.match(SOURCE_COLORS[k][s], /^#[0-9a-f]{6}$/i, `${k}.${s}`);
+}
 console.log('sources ok');

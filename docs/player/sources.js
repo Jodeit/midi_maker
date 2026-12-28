@@ -5,6 +5,13 @@
 
 export const SOURCES = ['vocals', 'guitar', 'piano', 'bass', 'other'];
 export const SOURCE_LETTER = { vocals: 'V', guitar: 'G', piano: 'P', bass: 'B', other: 'O' };
+export const SOURCE_NAME = { piano: 'Piano', guitar: 'Guitar', bass: 'Bass', other: 'Other', vocals: 'Vocals' };
+export const SOURCE_COLORS = {
+  dark: { piano: '#2ee6c5', guitar: '#ffc94d', bass: '#6ea8ff', other: '#b88cff', vocals: '#ff6fa5' },
+  darkDim: { piano: '#1b947f', guitar: '#a6822d', bass: '#4268a6', other: '#7454a8', vocals: '#a6476d' },
+  light: { piano: '#0c9e84', guitar: '#c78200', bass: '#2b6be0', other: '#7d4be0', vocals: '#d63674' },
+  lightDim: { piano: '#79cfc0', guitar: '#e6c27a', bass: '#92b5f0', other: '#bca0f0', vocals: '#e89cb8' },
+};
 
 const freq = (p) => 440 * 2 ** ((p - 69) / 12);
 

@@ -282,7 +282,8 @@
  #mixer #mixHands .mixrow{grid-template-columns:7.6em 2em 2em 1fr}
  #mixer #mixRows .mixrow{grid-template-columns:6.2em 2em 2em 2em 1fr}
  #mixer .mixrow button.notes{color:var(--dim)}
- #mixer .mixrow button.notes.in{background:var(--on);color:var(--accent);border-color:var(--accent)}
+ #mixer .mixrow button.notes.in{background:color-mix(in srgb,var(--ic,var(--accent)) 18%,var(--btn));color:var(--ic,var(--accent));border-color:color-mix(in srgb,var(--ic,var(--accent)) 55%,var(--line))}
+ #mixer .mixrow .sdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ic);margin-right:6px;vertical-align:middle}
  #mixer .mixnote{color:var(--dim);font-size:11px;line-height:1.35;margin-top:6px;max-width:300px}
  #mixer #mixSplit{margin-top:8px}
  #mixer .mixrow[hidden]{display:none}
@@ -462,6 +463,15 @@
  #page .pctl{display:inline-flex;align-items:center;gap:4px;background:var(--btn);border-radius:12px;padding:0 4px;height:44px}
  #page .pctl button{height:36px;min-width:36px;padding:0 8px;background:transparent;font-size:14px}
  #page .pctl span{min-width:3.2em;text-align:center;font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums}
+ #pageInstBar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 14px;background:color-mix(in srgb,var(--panel) 88%,var(--bg));border-bottom:1px solid var(--line)}
+ #pageInstBar[hidden]{display:none}
+ #pageInstBar .ipill{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:999px;font-size:12.5px;font-weight:600;
+   background:color-mix(in srgb,var(--ic) 16%,var(--bg));border:1px solid color-mix(in srgb,var(--ic) 48%,var(--line));color:var(--text)}
+ #pageInstBar .ipill i{width:9px;height:9px;border-radius:50%;background:var(--ic);flex:none}
+ #pageInstBar .ipill small{color:var(--dim);font-weight:500;font-size:11px;font-variant-numeric:tabular-nums}
+ #pageInstBar .ipill.off{opacity:.42;background:transparent;border-color:var(--line);text-decoration:line-through}
+ #pageInstBar .imode{margin-left:auto;height:32px;padding:0 10px;border-radius:999px;font-size:12px;color:var(--dim)}
+ #pageInstBar .imode.on{background:var(--on);border-color:var(--accent);color:var(--accent);font-weight:600}
  #leadBody{--ls-size:18px;max-width:1180px;margin:0 auto;padding:18px 22px 48px;font-size:var(--ls-size);line-height:1.45}
  #leadBody.cols2{column-count:2;column-gap:36px}
  @media (max-width:760px){#leadBody.cols2{column-count:1}#leadColsBtn{display:none!important}}
@@ -730,6 +740,7 @@
       <button id="leadColsBtn" type="button" hidden title="Switch between one and two columns">2 col</button>
       <button id="pagePlay" type="button" title="Play or pause (the page follows)">▶ Play</button>
     </div>
+    <div id="pageInstBar" hidden aria-label="Instruments"></div>
     <div id="pageScroll"><canvas id="pageCanvas"></canvas><div id="pageSpacer"></div><div id="leadBody" hidden></div></div>
     <div id="pageFoot"></div>
   </div>
@@ -756,6 +767,7 @@
       <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
       <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
       <label><input id="labels" type="checkbox"> Note names</label>
+      <label title="Color notes by the instrument they came from (Piano teal, Guitar gold, Bass blue, Other purple, Vocals pink) on songs split into parts"><input id="srcColors" type="checkbox" checked> Color by instrument</label>
       <label title="Each chord's number in the key, next to its name: in G, G is 1, D is 5 and Em is 6m. The numbers stay the same in every key"><input id="chordNums" type="checkbox" checked> Chord numbers</label>
       <label title="A dot on every key of the song's key (its scale), so you can see which black keys it uses. The key note's dot is teal"><input id="keyDots" type="checkbox" checked> Key's notes on the keyboard</label>
       <label title="Which finger plays each note: 1 is the thumb, 5 the little finger. A suggestion worked out by the computer"><input id="fingers" type="checkbox"> Finger numbers</label>

@@ -21,7 +21,7 @@ import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeA
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
 import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, buildPhrases, phraseState, captionLines, placeCaptions, heardLines, heardWell } from './lyrics.js';
-import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
+import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER, SOURCE_NAME } from './sources.js';
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart, ladder, LADDER } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
 import { pageLayout, drawPage, pageHit, barSystem } from './page.js';
@@ -46,13 +46,13 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-9';
+export const PLAYER_VERSION = '2026.12.28-10';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
 const backing = new Backing();
 let engine = null, lay = null, W = 0, H = 0, keyH = 0, lookahead = 3, labels = false, theme = 'dark', postedTheme = null;
-let fingers = false, handGuide = false, nowOn = true, mapOn = true, keyDots = true, chordNums = true, micListening = false;
+let fingers = false, handGuide = false, nowOn = true, mapOn = true, keyDots = true, chordNums = true, srcColors = true, micListening = false;
 let currentDemoId = 'prelude', tourStep = -1; // tourStep: -1 = off, 0..2 = active welcome tour step
 // Keyboard zoom: 'full' (whole song), 'focus' (active hand + section for iPad touchscreen), 'real' (1:1 MIDI key width)
 let keyZoom = 'full', keyPan = 0, realKeyPx = 122, realAnchor = 60, realFollow = false;
@@ -240,6 +240,7 @@ async function useSources() {
   if (!ok || song !== s) return;
   refresh(compose());
   mixerUI();
+  if (pageOn && pageMode === 'sheet') { pageEng = null; pageP = null; pageInstUI(); pageDraw(); }
 }
 const withoutSources = (score) => (srcOff.size && song
   ? { ...score, notes: score.notes.filter((n) => !n.src || !srcOff.has(n.src)) } : score);
@@ -1702,6 +1703,7 @@ function applyControls() {
   nowOn = $('nowOn').checked;
   keyDots = $('keyDots').checked;
   chordNums = $('chordNums').checked;
+  srcColors = $('srcColors').checked;
   mapOn = $('mapOn').checked;
   const prevBoth = bothView, prevSheet = sheetView, prevZoom = keyZoom;
   sheetView = $('view').value !== 'falling';
@@ -1716,7 +1718,7 @@ function applyControls() {
   $('speedVal').textContent = $('speed').value + '%';
   storeSet('player.settings', JSON.stringify({
     rh: $('rh').value, lh: $('lh').value, speed: $('speed').value, wait: $('wait').checked, zoom: $('zoom').value, labels,
-    fingers, handGuide, nowOn, mapOn, keyDots, chordNums, lyricsOn: $('lyricsOn').checked, hideHead, view: $('view').value, rhythm: $('rhythm').value,
+    fingers, handGuide, nowOn, mapOn, keyDots, chordNums, srcColors, lyricsOn: $('lyricsOn').checked, hideHead, view: $('view').value, rhythm: $('rhythm').value,
     keyZoom, realKeyPx, realAnchor, realFollow,
     metro: $('metro').checked, count: $('count').checked, theme: $('theme').checked,
     backVol: $('backVol').value,
@@ -1726,7 +1728,7 @@ function applyControls() {
 try {
   const s = JSON.parse(localStorage['player.settings'] || '{}');
   for (const k of ['rh', 'lh', 'speed', 'zoom']) if (s[k] != null) $(k).value = s[k];
-  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'lyricsOn']) if (s[k] != null) $(k).checked = s[k];
+  for (const k of ['wait', 'labels', 'metro', 'count', 'theme', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'srcColors', 'lyricsOn']) if (s[k] != null) $(k).checked = s[k];
   if (s.backVol != null) $('backVol').value = s.backVol;
   // Dec 15: Both (sheet music over falling notes) became the default view; switch everyone over once
   if (s.view) $('view').value = !localStorage['player.viewBoth'] && s.view === 'sheet' ? 'both' : s.view;
@@ -1748,7 +1750,7 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'lyricsOn', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'srcColors', 'lyricsOn', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
 $('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
@@ -1885,10 +1887,16 @@ function soloChannel(id) {
   if (me.muted) me.set(false);
   if (hmix.muted.R || hmix.muted.L) piano.stopAll(); // a hand may just have gone quiet: don't leave its notes ringing
 }
-function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note, notes) {
+function mixRow(id, label, cls, isMuted, setMuted, level, setLevel, note, notes, dotColor = '') {
   const row = document.createElement('div');
   row.className = 'mixrow ' + cls + (isMuted() ? ' muted' : '');
-  const name = Object.assign(document.createElement('span'), { textContent: label });
+  const name = Object.assign(document.createElement('span'), {});
+  if (dotColor) {
+    const dot = Object.assign(document.createElement('i'), { className: 'sdot' });
+    dot.style.setProperty('--ic', dotColor);
+    name.append(dot);
+  }
+  name.append(document.createTextNode(label));
   if (note) { name.title = note; name.append(Object.assign(document.createElement('small'), { textContent: ' (you)' })); }
   const mute = Object.assign(document.createElement('button'), { textContent: 'M', title: 'Mute ' + label });
   mute.className = 'mute' + (isMuted() ? ' on' : '');
@@ -1930,17 +1938,23 @@ window.__splitDone = (title, err) => {
 };
 function mixerUI() {
   const counts = song ? sourceCounts(song.notes) : {};
+  const Tsrc = THEMES[theme].src || {};
   const notesBtn = (p) => {
     if (!counts[p]) return null;
     const off = srcOff.has(p), b = document.createElement('button');
     b.textContent = '♪';
     b.className = 'notes' + (off ? '' : ' in');
+    if (Tsrc[p]) b.style.setProperty('--ic', Tsrc[p]);
     b.title = `${counts[p]} notes to learn came from ${PARTS[p]}: ${off ? 'left out, tap to put them back' : 'tap to leave them out'}`;
-    b.onclick = () => { if (off) srcOff.delete(p); else srcOff.add(p); saveSrcOff(); refresh(compose()); mixerUI(); };
+    b.onclick = () => {
+      if (off) srcOff.delete(p); else srcOff.add(p);
+      saveSrcOff(); refresh(compose()); mixerUI();
+      if (pageOn && pageMode === 'sheet') { pageEng = null; pageP = null; pageInstUI(); pageDraw(); }
+    };
     return b;
   };
   const rows = backing.rows.map((p) => mixRow(p, PARTS[p] || TRACKS[p], 'part', () => !!backing.muted[p],
-    (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v), '', notesBtn(p)));
+    (m) => backing.setMuted(p, m), () => backing.levels[p] ?? 1, (v) => backing.setLevel(p, v), '', notesBtn(p), counts[p] ? (Tsrc[p] || '') : ''));
   $('mixSrcNote').hidden = !Object.keys(counts).length;
   splitUI();
   const hands = ['R', 'L'].map((h) => mixRow('hand' + h, HAND_CH[h], 'hand' + h, () => !!hmix.muted[h],
@@ -2005,6 +2019,7 @@ $('mixReset').onclick = () => {
   saveMix();
   mixerUI();
   onrampUI();
+  if (pageOn && pageMode === 'sheet') { pageEng = null; pageP = null; pageInstUI(); pageDraw(); }
 };
 
 async function togglePlay() {
@@ -3094,6 +3109,55 @@ function leadHeadUI() {
     $('leadBody').style.setProperty('--ls-size', leadFontSize + 'px');
     $('leadBody').classList.toggle('cols2', leadCols === 2);
   }
+  pageInstUI();
+}
+function pageInstUI() {
+  const bar = $('pageInstBar');
+  if (!bar) return;
+  const counts = song && !song.drill ? sourceCounts(song.notes) : {};
+  const order = ['piano', 'guitar', 'bass', 'other', 'vocals'].filter((p) => counts[p] > 0);
+  const show = pageOn && pageMode === 'sheet' && order.length >= 2;
+  bar.hidden = !show;
+  if (!show) return;
+  const Tsrc = THEMES[theme].src || {};
+  const els = [];
+  for (const p of order) {
+    const off = srcOff.has(p);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ipill' + (off ? ' off' : '');
+    btn.style.setProperty('--ic', Tsrc[p] || '#2ee6c5');
+    btn.title = off ? `Show ${SOURCE_NAME[p]} notes on sheet music` : `Hide ${SOURCE_NAME[p]} notes from sheet music`;
+    btn.append(document.createElement('i'), document.createTextNode(SOURCE_NAME[p] + ' '));
+    const sm = document.createElement('small'); sm.textContent = String(counts[p]);
+    btn.append(sm);
+    btn.onclick = () => {
+      if (off) srcOff.delete(p); else srcOff.add(p);
+      saveSrcOff(); refresh(compose());
+      pageEng = null; pageP = null;
+      mixerUI(); pageInstUI(); pageDraw();
+    };
+    els.push(btn);
+  }
+  if (srcOff.size) {
+    const all = document.createElement('button');
+    all.type = 'button'; all.className = 'imode'; all.style.marginLeft = '2px'; all.textContent = 'Show all';
+    all.onclick = () => { srcOff.clear(); saveSrcOff(); refresh(compose()); pageEng = null; pageP = null; mixerUI(); pageInstUI(); pageDraw(); };
+    els.push(all);
+  }
+  const colBtn = document.createElement('button');
+  colBtn.type = 'button';
+  colBtn.className = 'imode' + (srcColors ? ' on' : '');
+  colBtn.textContent = srcColors ? 'Color: Instruments' : 'Color: Hands';
+  colBtn.title = 'Switch note colors between Instruments and Hands';
+  colBtn.onclick = () => {
+    $('srcColors').checked = !srcColors;
+    applyControls();
+    pageInstUI();
+    pageDraw();
+  };
+  els.push(colBtn);
+  bar.replaceChildren(...els);
 }
 function pagePlayFrom(t) {
   if (!engine) return;
@@ -3421,7 +3485,7 @@ function pageDraw() {
   const lyrics = $('lyricsOn').checked ? leadLyricsNow() : [];
   drawPage(pg, Wp, Hp, box.scrollTop, P, {
     eng: P.eng, theme: THEMES[theme], score: engine.score, time: engine.playing || engine.time > 0.05 ? engine.time : null,
-    parts: pageParts, sel: pageSel ? { k0: pageSel.k, k1: pageSel.k + 1 } : null, labels, fingers, lyrics,
+    parts: pageParts, sel: pageSel ? { k0: pageSel.k, k1: pageSel.k + 1 } : null, labels, fingers, srcColors, lyrics,
   });
 }
 /** While playing: draw every frame, and keep the line you're on in view (unless you just scrolled). */
@@ -3873,7 +3937,7 @@ function frame(now) {
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers: fingers || tourStep >= 0,
-      handGuide: showHands, handPostures, sources: !$('mixer').hidden, waiting: engine.waiting, theme: THEMES[theme],
+      handGuide: showHands, handPostures, sources: !$('mixer').hidden, srcColors, waiting: engine.waiting, theme: THEMES[theme],
       waitAt, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
       cutBands: cutBands(), cutMarks: engine.score.cuts?.map((c) => toCut(c.a, engine.score.cuts)), xmap: sheetX,
