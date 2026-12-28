@@ -1,3 +1,5 @@
+import AVFoundation
+import AVKit
 import SwiftUI
 import WebKit
 
@@ -114,7 +116,7 @@ struct YTPreviewContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            YouTubeEmbed(id: video.id)
+            YouTubePreviewPlayer(id: video.id, thumb: video.thumb)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             Text(video.title.isEmpty ? " " : video.title).font(.headline)
@@ -136,6 +138,107 @@ struct YTPreviewContent: View {
         .padding()
         .navigationTitle("Preview")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// Native AVPlayer preview backed by YouTubeDirect's HLS video+audio stream (with direct m4a audio fallback
+/// and YouTube embed last-resort fallback). Avoids YouTube's Error 152-4 / 150 embed restrictions on VEVO
+/// and Official Audio videos and plays without ads.
+struct YouTubePreviewPlayer: View {
+    let id: String
+    let thumb: String
+
+    @State private var player: AVPlayer?
+    @State private var isVideo = true
+    @State private var fallbackEmbed = false
+    @State private var loading = true
+    @State private var statusObserver: NSKeyValueObservation?
+
+    private var thumbURL: URL? {
+        URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg") ?? URL(string: thumb)
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if fallbackEmbed {
+                YouTubeEmbed(id: id)
+            } else if let player {
+                if !isVideo {
+                    AsyncImage(url: thumbURL) { img in img.resizable().scaledToFill() } placeholder: { Color.black }
+                }
+                VideoPlayer(player: player)
+                    .opacity(isVideo ? 1 : 0.92)
+            } else {
+                AsyncImage(url: thumbURL) { img in img.resizable().scaledToFill() } placeholder: { Color.black }
+                    .overlay(Color.black.opacity(0.35))
+                if loading {
+                    ProgressView("Loading preview…")
+                        .tint(.white)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+            }
+        }
+        .task(id: id) {
+            await startPreview()
+        }
+        .onDisappear {
+            stopPreview()
+            AudioWake.wake()
+        }
+    }
+
+    @MainActor
+    private func startPreview() async {
+        stopPreview()
+        fallbackEmbed = false
+        loading = true
+        guard YouTubeEmbed.isValidVideoID(id) else {
+            loading = false
+            fallbackEmbed = true
+            return
+        }
+        do {
+            let stream = try await YouTubeDirect.previewStream(for: id)
+            if Task.isCancelled { return }
+            AudioWake.activateSession()
+            let asset = AVURLAsset(url: stream.url, options: [
+                "AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": stream.userAgent]
+            ])
+            let item = AVPlayerItem(asset: asset)
+            let p = AVPlayer(playerItem: item)
+            p.automaticallyWaitsToMinimizeStalling = true
+            statusObserver = item.observe(\.status, options: [.new]) { item, _ in
+                if item.status == .failed {
+                    DispatchQueue.main.async {
+                        self.stopPreview()
+                        self.fallbackEmbed = true
+                    }
+                }
+            }
+            isVideo = stream.isVideo
+            player = p
+            loading = false
+            p.play()
+        } catch is CancellationError {
+            return
+        } catch {
+            if Task.isCancelled { return }
+            loading = false
+            fallbackEmbed = true
+        }
+    }
+
+    @MainActor
+    private func stopPreview() {
+        statusObserver?.invalidate()
+        statusObserver = nil
+        player?.pause()
+        player?.replaceCurrentItem(with: nil)
+        player = nil
     }
 }
 
@@ -178,8 +281,8 @@ struct YouTubeEmbed: UIViewRepresentable {
         web.scrollView.isScrollEnabled = false
         web.navigationDelegate = context.coordinator
         guard Self.isValidVideoID(id) else { return web }
-        // YouTube refuses embeds without a referrer (error 153); use youtube.com so the embed is isolated from the player's origin
-        let origin = "https://www.youtube.com"
+        // YouTube rejects embeds without a valid non-youtube referrer/origin (errors 152-4 / 153)
+        let origin = "https://jodeit.github.io"
         let html = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
         <style>html,body{margin:0;height:100%;background:#000}iframe{border:0;width:100%;height:100%}</style></head>

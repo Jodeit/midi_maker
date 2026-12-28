@@ -91,6 +91,45 @@ enum YouTubeDirect {
         var seconds: Double?
     }
 
+    struct PreviewStream {
+        var url: URL
+        var userAgent: String
+        var isVideo: Bool
+    }
+
+    /// Direct playback stream for the in-app Preview sheet: prefers YouTube's native HLS video+audio
+    /// manifest (plays in AVPlayer on iPadOS with no ads and no Error 152-4 embed blocks on VEVO/label
+    /// audio), falling back to plain m4a audio if no HLS manifest is present.
+    static func previewStream(for id: String) async throws -> PreviewStream {
+        let c = await config()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let visitor = (c.visitorData ?? true) ? await visitorData(id, session: session) : nil
+        let itags = c.itags ?? [140, 139]
+        var problems: [String] = []
+        for client in c.clients {
+            if Task.isCancelled { throw CancellationError() }
+            do {
+                let json = try await info(id, client: client, visitor: visitor, session: session)
+                let sd = json["streamingData"] as? [String: Any] ?? [:]
+                if let hls = sd["hlsManifestUrl"] as? String, let url = URL(string: hls) {
+                    return PreviewStream(url: url, userAgent: client.userAgent, isVideo: true)
+                }
+                let formats = (sd["adaptiveFormats"] as? [[String: Any]]) ?? []
+                for itag in itags {
+                    if let f = formats.first(where: { ($0["itag"] as? Int) == itag }),
+                       let s = f["url"] as? String, let url = URL(string: s) {
+                        return PreviewStream(url: url, userAgent: client.userAgent, isVideo: false)
+                    }
+                }
+                problems.append("\(client.name): no playable stream")
+            } catch {
+                problems.append("\(client.name): \(error.localizedDescription)")
+            }
+        }
+        throw Failure(message: "Preview unavailable (" + problems.joined(separator: "; ") + ").")
+    }
+
     /// Asks YouTube's player API for the video, as each client in turn, until one gives a plain audio link.
     static func audio(for id: String, config c: Config) async throws -> Audio {
         let session = URLSession(configuration: .ephemeral)
