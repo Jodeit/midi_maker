@@ -221,7 +221,7 @@
  #keyCal input[type=range]{flex:1;min-width:120px}
  #keyCal label{font-size:12px;white-space:nowrap}
  .pop{position:absolute;top:60px;right:10px;z-index:5;background:color-mix(in srgb,var(--panel) 92%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border:1px solid var(--line);border-radius:16px;padding:8px 10px;min-width:240px;box-shadow:0 4px 18px #0005;max-height:calc(100% - 70px);overflow:auto}
- #mixer .mixhead,#coach .mixhead,#about .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0}
+ #mixer .mixhead,#coach .mixhead,#about .mixhead{display:flex;align-items:center;gap:6px;margin:0 -4px 2px 0;position:relative;z-index:1}
  #mixer .mixhead b,#coach .mixhead b,#about .mixhead b{flex:1;font-size:15px}
  /* the gear opens Settings: a full-height drawer from the right. Its own gear (same spot as the header's) closes it, so does a swipe right or a tap beside it */
  #optsScrim{position:fixed;inset:0;z-index:40;background:#05081299;opacity:0;transition:opacity .22s}
@@ -272,7 +272,7 @@
  #mixer .mixrow.muted span{color:var(--dim);text-decoration:line-through}
  #mixer input[type=range]{width:100%}
  #mixer .grip{width:44px;height:5px;border-radius:3px;background:var(--line);margin:-2px auto 4px;cursor:grab;touch-action:none;position:relative}
- #mixer .grip::before{content:'';position:absolute;inset:-12px -30px}
+ #mixer .grip::before{content:'';position:absolute;inset:-10px -24px -3px -24px}
  #mixer .grip:hover,#mixer.dragging .grip{background:var(--accent)}
  #mixer .mixhead b{cursor:grab;touch-action:none}
  #mixer.dragging{cursor:grabbing;box-shadow:0 8px 28px #0008;user-select:none;-webkit-user-select:none}

@@ -320,7 +320,7 @@ export class Backing {
     this.muted[part] = false;
     return this.update();
   }
-  reset() { this.levels = { ...DEFAULT_MIX }; this.muted = {}; return this.update(); }
+  reset() { this.choice = 'mix'; this.levels = { ...DEFAULT_MIX }; this.muted = {}; return this.update(true); }
 
   set volume(v) { this.master = Math.max(0, Math.min(1, v)); this.applyGain(); }
   applyGain() {

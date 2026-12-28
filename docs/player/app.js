@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-7';
+export const PLAYER_VERSION = '2026.12.28-8';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1993,7 +1993,18 @@ $('mixGrip').addEventListener('pointerdown', () => { // double-tap (touch has no
 });
 addEventListener('resize', () => { if (!$('mixer').hidden) placeMixer(mixPos()); });
 $('mixReset').onclick = () => {
-  backing.reset(); hmix.levels = { R: 1, L: 1 }; hmix.muted = {}; saveMix(); mixerUI();
+  backing.unlock();
+  if (previewHear) previewHear = 'both';
+  $('backVol').value = '80';
+  backing.volume = 0.8;
+  backing.reset();
+  hmix.levels = { R: 1, L: 1 };
+  hmix.muted = {};
+  if (srcOff.size) { srcOff.clear(); saveSrcOff(); if (engine && song) refresh(compose()); }
+  applyControls();
+  saveMix();
+  mixerUI();
+  onrampUI();
 };
 
 async function togglePlay() {

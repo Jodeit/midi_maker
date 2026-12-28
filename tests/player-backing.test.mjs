@@ -11,7 +11,7 @@ class FakeAudio {
 }
 globalThis.Audio = FakeAudio;
 globalThis.performance ??= { now: () => Date.now() };
-const { Backing } = await import('../docs/player/backing.js');
+const { Backing, DEFAULT_MIX } = await import('../docs/player/backing.js');
 
 const b = new Backing();
 await b.set({ vocals: 'https://example.com/v.m4a' });
@@ -189,6 +189,12 @@ assert.deepEqual(b.tracks, []); assert.equal(changed, 1);
   assert.ok(b4.parts && b4.parts.vocals && b4.parts.bass && !b4.parts.drums, 'other stems decoded despite one failure');
   await b4.setLevel('bass', 0.5);
   assert.ok(b4.revokeTimers.size >= 1, 'revoke timer tracked');
+  b4.select('off');
+  b4.setMuted('vocals', true);
+  await b4.reset();
+  assert.equal(b4.choice, 'mix', 'reset restores mix mode');
+  assert.equal(!!b4.muted.vocals, false, 'reset clears mutes');
+  assert.equal(b4.levels.bass, DEFAULT_MIX.bass, 'reset restores default levels');
   b4.clear();
   assert.equal(b4.revokeTimers.size, 0, 'clear cancels revoke timers');
   assert.ok(revoked.length >= 1, 'old mix URLs revoked on clear');
