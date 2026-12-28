@@ -496,6 +496,24 @@ export function staffLayout(W, H, zoom = 3, top = 0) {
 }
 
 /**
+ * The staff ('R' treble, 'L' bass) a pressed key belongs on when it didn't hit a written note: that of the note it
+ * was closest to around `time`, so middle C goes on the bass staff while the left hand plays there. On
+ * a tie a hand you play wins over one the app plays; with nothing written nearby, middle C and up is treble.
+ */
+export function pressedStaff(notes, p, time, hands = { R: 'you', L: 'you' }) {
+  let best = null, cost = Infinity;
+  for (const n of notes) {
+    if (n.t > time + 1) break;
+    if (hands[n.hand] === 'hide') continue;
+    const away = Math.max(0, n.t - time, time - n.t - n.d), dp = Math.abs(n.p - p);
+    if (away > 1 || dp > 7) continue;
+    const c = dp * 10 + (hands[n.hand] === 'you' ? 0 : 5) + away;
+    if (c < cost) { cost = c; best = n.hand; }
+  }
+  return best || (p >= 60 ? 'R' : 'L');
+}
+
+/**
  * Draw the grand staff in the area 0..W x 0..H.
  * v = { score, time, eng (from engrave), theme, hands, waitAt, waiting, pulse, loop, zoom, labels }
  */
@@ -653,7 +671,7 @@ export function drawStaff(g, W, H, v) {
     const keyNow = lastAt(keys, now).key, spell = speller(keyNow), alt = keyAlters(keyNow?.sig || 0);
     g.font = mf();
     for (const [p, state] of v.pressed) {
-      const staff = p >= 60 ? 'R' : 'L';
+      const staff = v.pressedHand?.get(p) || (p >= 60 ? 'R' : 'L');
       const clef = lastAt((eng.clefs || {})[staff] || [{ clef: HOME[staff] }], now).clef, C = CLEFS[clef];
       const sp2 = spell(p), y = yIn(staff, clef)(staff, sp2.step), x = playX - s * 1.2;
       const col = state === 'hit' ? T.hit : state === 'miss' ? T.sheetMiss : T.auto;
