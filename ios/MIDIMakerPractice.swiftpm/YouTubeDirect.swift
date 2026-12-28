@@ -226,7 +226,8 @@ enum YouTubeDirect {
             guard let json = try? await info(id, client: client, visitor: visitor, session: session),
                   let list = (json["captions"] as? [String: Any])?["playerCaptionsTracklistRenderer"] as? [String: Any],
                   let tracks = list["captionTracks"] as? [[String: Any]],
-                  let track = pickCaptions(tracks), let base = track["baseUrl"] as? String,
+                  let track = pickCaptions(tracks, title: (json["videoDetails"] as? [String: Any])?["title"] as? String ?? ""),
+                  let base = track["baseUrl"] as? String,
                   var u = URLComponents(string: base) else { continue }
             u.percentEncodedQueryItems = (u.percentEncodedQueryItems ?? []).filter { $0.name != "fmt" } + [URLQueryItem(name: "fmt", value: "json3")]
             guard let url = u.url else { continue }
@@ -246,11 +247,35 @@ enum YouTubeDirect {
 
     private static func isAutomatic(_ track: [String: Any]) -> Bool { (track["kind"] as? String) == "asr" }
 
+    private static let nonLatinLangs: Set<String> = [
+        "ja", "zh", "ko", "ar", "he", "iw", "ru", "uk", "bg", "sr", "el", "th", "hi", "bn", "fa", "ur", "ta", "te", "kn", "ml", "my", "km", "ka", "hy",
+    ]
+
+    /// True when a caption track is in a non-Latin script (e.g. Japanese translation uploaded by Sony Japan on
+    /// English VEVO tracks) while the song's title is pure ASCII/Latin script.
+    static func isScriptMismatch(lang: String, title: String) -> Bool {
+        let code = String(lang.prefix { $0 != "-" }).lowercased()
+        guard nonLatinLangs.contains(code) else { return false }
+        let letters = title.unicodeScalars.filter { $0.properties.isAlphabetic }
+        return !letters.isEmpty && letters.allSatisfy { $0.isASCII }
+    }
+
+    /// True if a saved captions.json file is a mismatched foreign-script translation for this song title.
+    static func captionsMismatchTitle(_ jsonText: String, title: String) -> Bool {
+        guard !jsonText.isEmpty,
+              let data = jsonText.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let lang = obj["lang"] as? String else { return false }
+        return isScriptMismatch(lang: lang, title: title)
+    }
+
     /// The words as sung, not a translation: people's captions in the language YouTube heard (its automatic track says
-    /// which), else in English, else the only ones there are; then the automatic track.
-    static func pickCaptions(_ tracks: [[String: Any]]) -> [String: Any]? {
-        let auto = tracks.first(where: isAutomatic), human = tracks.filter { !isAutomatic($0) }
-        let lang = { (t: [String: Any]) in String((t["languageCode"] as? String ?? "").prefix { $0 != "-" }) }
+    /// which), else in English, else the only ones there are; skipping foreign-script translations on Latin-titled
+    /// songs so LRCLIB can provide the real synced lyrics.
+    static func pickCaptions(_ tracks: [[String: Any]], title: String = "") -> [String: Any]? {
+        let lang = { (t: [String: Any]) in String((t["languageCode"] as? String ?? "").prefix { $0 != "-" }).lowercased() }
+        let usable = tracks.filter { !isScriptMismatch(lang: lang($0), title: title) }
+        let auto = usable.first(where: isAutomatic), human = usable.filter { !isAutomatic($0) }
         if let auto { return human.first { lang($0) == lang(auto) } ?? auto }
         return human.first { lang($0) == "en" } ?? (human.count == 1 ? human[0] : nil)
     }

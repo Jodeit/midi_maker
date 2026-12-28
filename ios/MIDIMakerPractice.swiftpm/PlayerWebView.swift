@@ -4,7 +4,7 @@ import WebKit
 
 /// The web player in a WKWebView, with Web MIDI supplied by CoreMIDI (see MIDIBridge and webMIDIShim).
 /// This app build, shown in the player's header. Bump it with every change to the app.
-let appBuild = "2026.12.28-5"
+let appBuild = "2026.12.28-6"
 
 struct PlayerWebView: UIViewRepresentable {
     let url: URL
@@ -314,7 +314,11 @@ struct PlayerWebView: UIViewRepresentable {
                 guard let midi = try? Data(contentsOf: song.midiURL) else { return }
                 let tracks = Self.backingTracks(song)
                 let tab = (try? String(contentsOf: song.tabURL, encoding: .utf8)) ?? ""
-                let captions = (try? String(contentsOf: song.captionsURL, encoding: .utf8)) ?? ""
+                var captions = (try? String(contentsOf: song.captionsURL, encoding: .utf8)) ?? ""
+                if YouTubeDirect.captionsMismatchTitle(captions, title: song.title) {
+                    captions = ""
+                    try? FileManager.default.removeItem(at: song.captionsURL)
+                }
                 await MainActor.run { [weak self] in
                     guard let self, self.current?.id == song.id else { return } // another song was picked meanwhile
                     self.send(song, midi: midi, tracks: tracks, tab: tab, captions: captions, autoResume: autoResume)
