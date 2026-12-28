@@ -632,6 +632,7 @@ private struct AddSongSheet: View {
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             Form { Group {
                 if source == "file" {
                     Section {
@@ -819,6 +820,12 @@ private struct AddSongSheet: View {
                 try? FileManager.default.removeItem(at: dst)
                 do { try FileManager.default.copyItem(at: url, to: dst); song = dst; error = nil; added = nil }
                 catch { self.error = "Couldn't open that file: \(error.localizedDescription)" }
+            }
+            // More ideas is under the list: go back up to the first of the new songs
+            .onChange(of: ideas.ideas.first?.id) { old, new in
+                guard old != nil, let new, link.isEmpty else { return }
+                DispatchQueue.main.async { withAnimation { proxy.scrollTo(new, anchor: UnitPoint(x: 0.5, y: 0.15)) } }
+            }
             }
         }
     }
