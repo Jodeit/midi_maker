@@ -147,7 +147,7 @@ enum SongIdeas {
         // params: songs only
         let root = try await post("search", ["query": "\(short(s.title)) \(s.artist)".trimmingCharacters(in: .whitespaces),
                                              "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA=="])
-        let want = Set(plain(s.title).split(separator: " ")), by = Set(plain(s.artist).split(separator: " "))
+        let want = Set(plain(s.title).split(separator: " ")), by = Set(plain(s.artist).split(separator: " ")).subtracting(["the", "and", "of", "a"])
         for m in all("musicResponsiveListItemRenderer", in: root).prefix(5) {
             guard let id = (m["playlistItemData"] as? [String: Any])?["videoId"] as? String else { continue }
             let columns = (m["flexColumns"] as? [[String: Any]] ?? []).map {
