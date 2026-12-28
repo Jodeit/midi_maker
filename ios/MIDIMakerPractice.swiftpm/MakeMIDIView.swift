@@ -590,6 +590,8 @@ private struct AddSongSheet: View {
     @State private var added: String?
     @State private var macStatus: Bool?
     @State private var suggestions: [YTSuggestion] = []
+    /// The search a tapped suggestion filled in, so filling it in doesn't count as typing.
+    @State private var tapped = ""
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
     @State private var resultsFor = ""
@@ -663,7 +665,8 @@ private struct AddSongSheet: View {
                         } else {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
                             ForEach(suggestions) { s in
-                                Button { link = s.query; suggestions = []; showPicker = true } label: { YTSuggestionRow(suggestion: s) }
+                                Button { tapped = s.query; link = s.query; suggestions = []; showPicker = true } label: { YTSuggestionRow(suggestion: s) }
+                                    .buttonStyle(.plain)
                             }
                         }
                     } footer: {
@@ -713,6 +716,7 @@ private struct AddSongSheet: View {
                         } else if !suggestions.isEmpty {
                             ForEach(suggestions) { s in
                                 Button { link = s.query; runSearch() } label: { YTSuggestionRow(suggestion: s) }
+                                    .buttonStyle(.plain)
                             }
                         }
                     } footer: {
@@ -816,7 +820,8 @@ private struct AddSongSheet: View {
     private func typed() {
         suggestTask?.cancel()
         let q = link.trimmingCharacters(in: .whitespaces)
-        if isLink || q.isEmpty || (source == "link" && q == resultsFor) { suggestions = []; return }
+        if q != tapped { tapped = "" }
+        if isLink || q.isEmpty || q == tapped || (source == "link" && q == resultsFor) { suggestions = []; return }
         suggestTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
