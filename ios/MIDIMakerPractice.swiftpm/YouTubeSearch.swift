@@ -180,6 +180,8 @@ struct YTSongRow: View {
     let video: YTResult
     @ObservedObject var preview: ListPreview
     let made: Bool
+    /// Why a suggested song is here ("Like Clocks"), after its artist.
+    var note: String? = nil
     var onMake: () -> Void
     var onWatch: () -> Void
     @AppStorage(KeysTheme.lightKey) private var light = false
@@ -209,7 +211,7 @@ struct YTSongRow: View {
                             Text(video.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
                             HStack(spacing: 4) {
                                 if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(KeysTheme.accent(light)) }
-                                Text(video.listDetails).lineLimit(1)
+                                Text([video.listDetails, note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).lineLimit(1)
                             }
                             .font(.caption).foregroundStyle(.secondary)
                         }
