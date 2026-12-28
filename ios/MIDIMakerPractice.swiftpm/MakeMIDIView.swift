@@ -576,10 +576,14 @@ struct MakeMIDIView: View {
 private struct AddSongSheet: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("fastModels") private var fastModels = false
-    /// "ipad" (YouTube, made here), "file", "link" (via the Mac) or "ashell".
+    /// "ipad" (YouTube, made here), "file", "link" (via the Mac), "ashell", or "timings" (how long the last song took).
     @State private var source = "ipad"
     @AppStorage(KeysTheme.lightKey) private var light = false
     @FocusState private var searching: Bool
+    @AppStorage("lastReport") private var report = ""
+    /// A phone on its side: the keyboard takes half the screen, so the search box moves into the top bar.
+    @Environment(\.verticalSizeClass) private var heightClass
+    private var short: Bool { heightClass == .compact }
     @AppStorage("backend") private var savedBackend = ""
     @AppStorage(MacLink.key) private var useMac = false
     private var backend: String { useMac ? savedBackend : "" }
@@ -629,15 +633,16 @@ private struct AddSongSheet: View {
                         Text("Runs on this \(thisDevice) in about half the song's length.")
                     }
                 } else if source == "ipad" {
-                    Section {
-                        searchBox
-                            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    } footer: {
-                        Text("Type a song or artist, or paste a YouTube or Spotify link.")
+                    if !short {
+                        Section {
+                            searchBox
+                                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } footer: {
+                            Text("Type a song or artist, or paste a YouTube or Spotify link.")
+                        }
                     }
-                    .onChange(of: link) { typed() }
                     Section {
                         if isSpotify {
                             Button { findSpotify() } label: {
@@ -650,15 +655,24 @@ private struct AddSongSheet: View {
                         } else if isLink {
                             Button { makeHere() } label: { Label("Make this song", systemImage: "pianokeys") }
                         } else {
-                            Button { showPicker = true } label: {
-                                Label(typedText.isEmpty ? "Browse YouTube" : "Search YouTube for \u{201C}\(typedText)\u{201D}",
-                                      systemImage: "play.rectangle.fill").lineLimit(1)
+                            // on a short screen the suggestions need the room; the keyboard's search key does the same
+                            if !short || suggestions.isEmpty {
+                                Button { showPicker = true } label: {
+                                    Label(typedText.isEmpty ? "Browse YouTube" : "Search YouTube for \u{201C}\(typedText)\u{201D}",
+                                          systemImage: "play.rectangle.fill").lineLimit(1)
+                                }
                             }
                             ForEach(suggestions) { s in
                                 Button { tapped = s.query; link = s.query; suggestions = []; showPicker = true } label: { YTSuggestionRow(suggestion: s) }
                                     .buttonStyle(.plain)
                             }
                         }
+                    }
+                    .onChange(of: link) { typed() }
+                } else if source == "timings" {
+                    Section {
+                        Text(report).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                        Button("Copy details") { UIPasteboard.general.string = report }
                     }
                 } else if source == "ashell" {
                     Section {
@@ -755,6 +769,8 @@ private struct AddSongSheet: View {
                 if let error { Section { Text(error).foregroundStyle(.red) } }
             }.keysRows() }
             .keysFormStyle()
+            .contentMargins(.top, short ? 8 : nil, for: .scrollContent)
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle(sourceTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -765,12 +781,23 @@ private struct AddSongSheet: View {
                         Button { go("ipad") } label: { Label("YouTube", systemImage: "chevron.backward") }.labelStyle(.titleAndIcon)
                     }
                 }
+                ToolbarItem(placement: .principal) {
+                    if short && source == "ipad" {
+                        searchBox.frame(minWidth: 280, idealWidth: 480, maxWidth: 520)
+                    } else {
+                        Text(sourceTitle).font(.headline)
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     if source == "ipad" {
                         Menu {
                             Button { go("file"); showImporter = true } label: { Label("Use an audio file", systemImage: "folder") }
                             if useMac { Button { go("link") } label: { Label("Make it on your Mac", systemImage: "desktopcomputer") } }
                             Button { go("ashell") } label: { Label("YouTube not working?", systemImage: "wrench.and.screwdriver") }
+                            if !report.isEmpty {
+                                Divider()
+                                Button { go("timings") } label: { Label("Last song timings", systemImage: "timer") }
+                            }
                         } label: { Label("More ways to add a song", systemImage: "ellipsis.circle") }
                     }
                 }
@@ -816,6 +843,7 @@ private struct AddSongSheet: View {
         case "file": return "Audio file"
         case "link": return "Make it on your Mac"
         case "ashell": return "YouTube with a-Shell"
+        case "timings": return "Last song timings"
         default: return "Add song"
         }
     }
@@ -831,9 +859,9 @@ private struct AddSongSheet: View {
     /// The big YouTube search box: what this screen is for.
     private var searchBox: some View {
         HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.title3.weight(.semibold)).foregroundStyle(KeysTheme.accent(light))
+            Image(systemName: "magnifyingglass").font((short ? Font.body : .title3).weight(.semibold)).foregroundStyle(KeysTheme.accent(light))
             TextField("Search YouTube", text: $link)
-                .font(.title3)
+                .font(short ? .body : .title3)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .submitLabel(isLink ? .go : .search)
                 .focused($searching)
@@ -849,10 +877,10 @@ private struct AddSongSheet: View {
                 .accessibilityLabel("Clear")
             }
         }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 58)
-        .background(KeysTheme.card(light), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(KeysTheme.accent(light).opacity(searching ? 1 : 0.55), lineWidth: 1.5))
+        .padding(.horizontal, short ? 14 : 20)
+        .frame(minHeight: short ? 36 : 58)
+        .background(KeysTheme.card(light), in: Capsule())
+        .overlay(Capsule().strokeBorder(KeysTheme.accent(light).opacity(searching ? 1 : 0.55), lineWidth: 1.5))
         .contentShape(Rectangle())
         .onTapGesture { searching = true }
     }
