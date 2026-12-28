@@ -589,7 +589,7 @@ private struct AddSongSheet: View {
     @State private var error: String?
     @State private var added: String?
     @State private var macStatus: Bool?
-    @State private var suggestions: [String] = []
+    @State private var suggestions: [YTSuggestion] = []
     @State private var results: [YTResult] = []
     @State private var preview: YTResult?
     @State private var resultsFor = ""
@@ -644,7 +644,7 @@ private struct AddSongSheet: View {
                                 .submitLabel(isLink ? .go : .search)
                                 .onSubmit { isSpotify ? findSpotify() : isLink ? makeHere() : (showPicker = true) }
                             if !link.isEmpty {
-                                Button { link = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                Button { link = ""; suggestions = [] } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
                                     .buttonStyle(.borderless)
                             }
                             Button("Paste") { if let s = UIPasteboard.general.string { link = s.trimmingCharacters(in: .whitespacesAndNewlines) } }
@@ -662,10 +662,14 @@ private struct AddSongSheet: View {
                             Button("Make this song") { makeHere() }
                         } else {
                             Button(link.isEmpty ? "Browse YouTube" : "Search YouTube") { showPicker = true }
+                            ForEach(suggestions) { s in
+                                Button { link = s.query; suggestions = []; showPicker = true } label: { YTSuggestionRow(suggestion: s) }
+                            }
                         }
                     } footer: {
                         Text("Search YouTube or paste a YouTube or Spotify link. Built on this \(thisDevice).")
                     }
+                    .onChange(of: link) { typed() }
                     Section {
                         DisclosureGroup("Backup: a-Shell") {
                             VStack(alignment: .leading, spacing: 8) {
@@ -707,10 +711,8 @@ private struct AddSongSheet: View {
                             Button("Make this song") { startLink() }
                                 .disabled(backend.isEmpty)
                         } else if !suggestions.isEmpty {
-                            ForEach(suggestions, id: \.self) { s in
-                                Button { link = s; runSearch() } label: {
-                                    Label(s, systemImage: "magnifyingglass").foregroundStyle(.primary)
-                                }
+                            ForEach(suggestions) { s in
+                                Button { link = s.query; runSearch() } label: { YTSuggestionRow(suggestion: s) }
                             }
                         }
                     } footer: {
@@ -814,12 +816,11 @@ private struct AddSongSheet: View {
     private func typed() {
         suggestTask?.cancel()
         let q = link.trimmingCharacters(in: .whitespaces)
-        if isLink || q.isEmpty || q == resultsFor || backend.isEmpty { suggestions = []; return }
-        let base = backend, key = backendKey
+        if isLink || q.isEmpty || (source == "link" && q == resultsFor) { suggestions = []; return }
         suggestTask = Task {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if Task.isCancelled { return }
-            let s = await YouTubeSearchAPI.suggest(q, backend: base, key: key)
+            let s = await YouTubeSuggest.fetch(q)
             if Task.isCancelled { return }
             await MainActor.run { if link.trimmingCharacters(in: .whitespaces) == q { suggestions = s } }
         }

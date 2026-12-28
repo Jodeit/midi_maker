@@ -33,7 +33,7 @@ struct YTResult: Identifiable, Decodable, Hashable {
     }
 }
 
-/// Search and type-ahead from the Mac server (it runs yt-dlp and YouTube's autocomplete; no API key).
+/// Search from the Mac server (it runs yt-dlp; no API key). Type-ahead is YouTubeSuggest, on this device.
 enum YouTubeSearchAPI {
     private static func get(_ path: String, q: String, backend: String, key: String, timeout: TimeInterval) async throws -> Data {
         let base = backend.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -52,16 +52,41 @@ enum YouTubeSearchAPI {
         return d
     }
 
-    static func suggest(_ q: String, backend: String, key: String) async -> [String] {
-        struct R: Decodable { let suggestions: [String] }
-        guard let d = try? await get("/api/suggest", q: q, backend: backend, key: key, timeout: 5) else { return [] }
-        return (try? JSONDecoder().decode(R.self, from: d).suggestions) ?? []
-    }
-
     static func search(_ q: String, backend: String, key: String) async throws -> [YTResult] {
         struct R: Decodable { let results: [YTResult] }
         let d = try await get("/api/search", q: q, backend: backend, key: key, timeout: 60)
         return try JSONDecoder().decode(R.self, from: d).results
+    }
+}
+
+/// One type-ahead row: round picture for an artist, square cover for a song, magnifying glass for plain words.
+struct YTSuggestionRow: View {
+    let suggestion: YTSuggestion
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if suggestion.kind == .words {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary).frame(width: 40)
+            } else {
+                AsyncImage(url: suggestion.thumb) { img in img.resizable().scaledToFill() } placeholder: {
+                    Image(systemName: suggestion.kind == .artist ? "person.fill" : "music.note")
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.secondary.opacity(0.2))
+                }
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: suggestion.kind == .artist ? 20 : 6))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(suggestion.title).lineLimit(1).foregroundStyle(.primary)
+                if suggestion.kind != .words {
+                    Text(suggestion.kind == .artist ? "Artist" : suggestion.artist.isEmpty ? "Song" : "Song · \(suggestion.artist)")
+                        .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
     }
 }
 
