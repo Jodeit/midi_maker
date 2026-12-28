@@ -1,6 +1,6 @@
 import Foundation
 
-/// A YouTube video found by YouTubeFinder (or the Mac's /api/search), best match for "the song itself" first.
+/// A YouTube video found by YouTubeFinder (or the Mac's /api/search).
 struct YTResult: Identifiable, Decodable, Hashable {
     let id: String
     let title: String
@@ -30,8 +30,7 @@ struct YTResult: Identifiable, Decodable, Hashable {
     }
 }
 
-/// Searches YouTube straight from this device (no Mac, no API key) and puts the song itself first, by the same rules
-/// as the Mac server's search.py. Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
+/// Searches YouTube straight from this device (no Mac, no API key), most watched first. Foundation only, so ios/tools/ytsuggest_cli.swift can run it on a Mac.
 enum YouTubeFinder {
     struct Failure: LocalizedError { var errorDescription: String? }
 
@@ -48,7 +47,7 @@ enum YouTubeFinder {
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw Failure(errorDescription: "YouTube didn't answer the search (\(code)).") }
-        return rank(parse(d), for: q)
+        return byViews(parse(d))
     }
 
     static func parse(_ d: Data) -> [YTResult] {
@@ -94,31 +93,11 @@ enum YouTubeFinder {
         return parts.reduce(0) { $0 * 60 + ($1 ?? 0) }
     }
 
-    // MARK: ranking (search.py's _score)
-
-    private static let good: [(String, Double)] = [
-        (#"official (music )?video"#, 3), (#"official audio"#, 2), (#"\(audio\)|\[audio\]"#, 1),
-        (#"official lyric video|lyric video"#, 0.8), (#"official visuali[sz]er"#, 1.2), (#"\bofficial\b"#, 0.8)]
-    private static let bad: [(String, Double)] = [
-        (#"\bcover\b|covered by"#, -3), (#"karaoke|instrumental|backing track"#, -3),
-        (#"tutorial|lesson|how to play|chords"#, -3.5), (#"piano (version|cover|tutorial)|synthesia"#, -3.5),
-        (#"reaction|reacts?\b|review"#, -4), (#"\blive\b|concert|acoustic session|tour"#, -1.5),
-        (#"\b(sped up|slowed|reverb|nightcore|8d|remix|mashup|bass boosted)\b"#, -2.5),
-        (#"\b1 hour\b|\bloop\b|\bmix 20\d\d\b|playlist|full album|best of|greatest hits|top \d+"#, -3),
-        (#"#shorts|\bshorts\b"#, -4)]
-
-    static func rank(_ list: [YTResult], for q: String) -> [YTResult] {
-        let q = q.lowercased()
-        func has(_ s: String, _ p: String) -> Bool { s.range(of: p, options: .regularExpression) != nil }
-        func score(_ v: YTResult, _ place: Int) -> Double {
-            let title = v.title.lowercased(), channel = v.channel.lowercased()
-            var s = -0.15 * Double(place) + 0.6 * log10(Double(v.views ?? 0) + 1)
-            // asked for "live" or "cover"? then don't punish it
-            for (p, w) in good + bad where has(title, p) && !has(q, p) { s += w }
-            if channel.hasSuffix("vevo") || channel.hasSuffix(" - topic") || (v.official && !title.contains("official")) { s += 2 }
-            if let d = v.duration, d < 90 || d > 12 * 60 { s -= 3 }
-            return s
-        }
-        return list.enumerated().map { ($0.element, score($0.element, $0.offset)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    /// Most watched first (Tom's choice). Videos without a count go last, in YouTube's order.
+    static func byViews(_ list: [YTResult]) -> [YTResult] {
+        list.enumerated().sorted { a, b in
+            let x = a.element.views ?? -1, y = b.element.views ?? -1
+            return x == y ? a.offset < b.offset : x > y
+        }.map(\.element)
     }
 }

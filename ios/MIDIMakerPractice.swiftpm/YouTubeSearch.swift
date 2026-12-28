@@ -243,6 +243,7 @@ struct YTSongRow: View {
             }
         }
         .padding(.vertical, 2)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }  // else the line starts under "Added"
     }
 
     @ViewBuilder private var playMark: some View {
