@@ -96,7 +96,11 @@ enum YouTubeSuggest {
         if page == "MUSIC_PAGE_TYPE_ARTIST" { return YTSuggestion(kind: .artist, title: title, artist: "", thumb: thumb) }
         switch details.first {
         case "Artist": return YTSuggestion(kind: .artist, title: title, artist: "", thumb: thumb)
-        case "Song", "Video": return YTSuggestion(kind: .song, title: title, artist: details.count > 1 ? details[1] : "", thumb: thumb)
+        case "Song", "Video":
+            // some videos name no artist: "Video • 42K views"
+            let second = details.count > 1 ? details[1] : ""
+            let isCount = second.range(of: #"^[\d.,]+[KMB]? (views?|plays?)$"#, options: .regularExpression) != nil
+            return YTSuggestion(kind: .song, title: title, artist: isCount ? "" : second, thumb: thumb)
         default: return nil
         }
     }
