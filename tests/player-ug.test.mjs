@@ -110,6 +110,29 @@ import { detectChords, audioChromaAsync, rephase } from '../docs/player/detect.j
   const beats = []; for (let t = 0; t <= DUR; t += 0.5) beats.push({ t });
   const heardAudio = detectChords([], beats, { chroma: ch, duration: DUR, change: 0.28 });
   assert.deepEqual(heardAudio.map((c) => c.name), ['G', 'Em', 'C', 'D'], 'audio chords: ' + heardAudio.map((c) => c.name).join(' '));
+
+  // Regression at 32 kHz (real Demucs stem rate): low D2 (73.4 Hz) and G1/G2 (49/98 Hz) bass notes
+  // must resolve cleanly without FFT bin blind spots (e.g. Billy Joel "Just the Way You Are" in D).
+  const R32 = 32000, DUR2 = 8.0, N32 = R32 * DUR2;
+  const rhodes = new Int16Array(N32), bass32 = new Int16Array(N32);
+  const prog2 = [
+    { a: 0, b: 2, notes: [62, 66, 69], bass: 38 },      // D (bass D2 = 73.42 Hz)
+    { a: 2, b: 4, notes: [62, 67, 71], bass: 43 },      // G (bass G2 = 98.00 Hz)
+    { a: 4, b: 6, notes: [62, 67, 70], bass: 43 },      // Gm (bass G2 = 98.00 Hz)
+    { a: 6, b: 8, notes: [61, 64, 69, 71], bass: 45 },  // A / A7 (bass A2 = 110 Hz)
+  ];
+  for (const c of prog2) {
+    for (let i = Math.floor(c.a * R32); i < Math.floor(c.b * R32); i++) {
+      const t = i / R32;
+      let v = 0;
+      for (const m of c.notes) v += Math.sin(2 * Math.PI * hz(m) * t) + 0.3 * Math.sin(4 * Math.PI * hz(m) * t);
+      rhodes[i] = Math.round((v / c.notes.length) * 11000);
+      bass32[i] = Math.round(Math.sin(2 * Math.PI * hz(c.bass) * t) * 14000);
+    }
+  }
+  const ch32 = await audioChromaAsync({ other: rhodes, bass: bass32 }, R32, DUR2);
+  const heard32 = detectChords([], beats, { chroma: ch32, duration: DUR2, change: 0.28 });
+  assert.deepEqual(heard32.map((c) => c.name.replace(/7$/, '')), ['D', 'G', 'Gm', 'A'], '32 kHz low-bass chords: ' + heard32.map((c) => c.name).join(' '));
 }
 console.log('detect tests passed');
 

@@ -55,7 +55,9 @@ function fftInPlace(re, im, { rev, cos, sin }) {
 /**
  * Audio chroma from separated Demucs parts ({ piano, other, guitar, bass } or fallback band/song),
  * returning the same { n, C, B, E } shape as align.js chroma(notes, duration) at HOP = 0.1 s.
- * Catches sustained organ, synth, brass and guitar chords that a piano-only transcriber skips.
+ * Decimates to ~8 kHz before N=4096 FFT (~1.95 Hz/bin) so low bass fundamentals like D2 (73.4 Hz)
+ * and G1/G2 (49/98 Hz) resolve cleanly without bin blind spots, and subtracts each frame's spectral
+ * floor so subtle Rhodes/organ/guitar chord changes stand out clearly for Viterbi decoding.
  */
 export async function audioChromaAsync(parts, rate, duration = 0, gone = () => false) {
   if (!parts || !rate) return null;
@@ -70,49 +72,67 @@ export async function audioChromaAsync(parts, rate, duration = 0, gone = () => f
     ...srcs.map((x) => x.length),
     bassStem ? bassStem.length : 0,
   );
-  if (sampleLen < FFT_N) return null;
+  // Anti-aliased decimation to ~8 kHz gives ~1.95 Hz/bin at N=4096 (vs 7.8 Hz/bin at 32 kHz),
+  // eliminating bass pitch-class blind spots while keeping all chord harmonics up to 2.1 kHz.
+  const dec = Math.max(1, Math.round(rate / 8000));
+  const dRate = rate / dec;
+  const dLen = Math.floor(sampleLen / dec);
+  if (dLen < 512) return null;
 
-  const hopS = Math.round(rate * HOP);
-  const n = Math.max(1, Math.ceil(sampleLen / hopS));
+  const hBuf = new Float32Array(dLen);
+  const bBuf = bassStem ? new Float32Array(dLen) : null;
+  const inv = 1 / (32768 * dec);
+  for (let i = 0; i < dLen; i++) {
+    const base = i * dec;
+    let hs = 0, bs = 0;
+    for (let k = 0; k < dec; k++) {
+      const idx = base + k;
+      for (let s = 0; s < srcs.length; s++) { const a = srcs[s]; if (idx < a.length) hs += a[idx]; }
+      if (bassStem && idx < bassStem.length) bs += bassStem[idx];
+    }
+    hBuf[i] = (hs + bs * 0.45) * inv;
+    if (bBuf) bBuf[i] = bs * inv;
+  }
+
+  const hopS = Math.round(dRate * HOP);
+  const n = Math.max(1, Math.ceil(dLen / hopS));
   const C = new Float32Array(n * 12), B = new Float32Array(n * 12), E = new Float32Array(n);
   const tbl = getFftTables();
   const re = new Float32Array(FFT_N), im = new Float32Array(FFT_N);
-  const bRe = bassStem ? new Float32Array(FFT_N) : null, bIm = bassStem ? new Float32Array(FFT_N) : null;
+  const bRe = bBuf ? new Float32Array(FFT_N) : null, bIm = bBuf ? new Float32Array(FFT_N) : null;
 
-  // Map FFT bins [45 Hz .. 2100 Hz] to pitch classes with gentle tuning tolerance (handles Leslie organ vibrato).
-  const minK = Math.max(1, Math.floor((45 * FFT_N) / rate));
-  const maxK = Math.min((FFT_N >> 1) - 1, Math.ceil((2100 * FFT_N) / rate));
-  const bassMaxK = Math.min(maxK, Math.ceil((230 * FFT_N) / rate));
+  // Map FFT bins [45 Hz .. 2100 Hz] to pitch classes with tuning tolerance (handles Leslie vibrato / Rhodes).
+  const minK = Math.max(1, Math.floor((45 * FFT_N) / dRate));
+  const maxK = Math.min((FFT_N >> 1) - 1, Math.ceil((2100 * FFT_N) / dRate));
+  const bassMaxK = Math.min(maxK, Math.ceil((200 * FFT_N) / dRate));
   const binPc = new Int8Array(maxK + 1).fill(-1);
   const binW = new Float32Array(maxK + 1);
+  const bassFw = new Float32Array(bassMaxK + 1);
   for (let k = minK; k <= maxK; k++) {
-    const f = (k * rate) / FFT_N;
+    const f = (k * dRate) / FFT_N;
     const midi = 69 + 12 * Math.log2(f / 440);
     const nearest = Math.round(midi);
     const cents = (midi - nearest) * 100;
-    if (Math.abs(cents) > 45) continue;
+    if (Math.abs(cents) > 42) continue;
     binPc[k] = ((nearest % 12) + 12) % 12;
-    binW[k] = Math.exp(-0.5 * (cents / 32) ** 2);
+    binW[k] = Math.exp(-0.5 * (cents / 28) ** 2);
+    if (k <= bassMaxK) bassFw[k] = f <= 145 ? 1.0 : 0.45;
   }
 
   let t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const invScale = 1 / 32768;
+  const tmp = new Float32Array(12);
+  const bTmp = new Float32Array(12);
   for (let f = 0; f < n; f++) {
     const center = f * hopS, start = center - (FFT_N >> 1);
     let sq = 0;
     for (let i = 0; i < FFT_N; i++) {
       const idx = start + i;
-      let v = 0;
-      if (idx >= 0) {
-        for (let s = 0; s < srcs.length; s++) { const a = srcs[s]; if (idx < a.length) v += a[idx]; }
-        if (bassStem && idx < bassStem.length) v += bassStem[idx] * 0.55;
-      }
-      v *= invScale;
+      const v = idx >= 0 && idx < dLen ? hBuf[idx] : 0;
       sq += v * v;
       re[i] = v * tbl.win[i];
       im[i] = 0;
       if (bRe) {
-        const bv = idx >= 0 && idx < bassStem.length ? bassStem[idx] * invScale : 0;
+        const bv = idx >= 0 && idx < dLen ? bBuf[idx] : 0;
         bRe[i] = bv * tbl.win[i];
         bIm[i] = 0;
       }
@@ -120,22 +140,34 @@ export async function audioChromaAsync(parts, rate, duration = 0, gone = () => f
     E[f] = Math.sqrt(sq / FFT_N);
     fftInPlace(re, im, tbl);
     const off = f * 12;
+    tmp.fill(0);
+    if (!bRe) bTmp.fill(0);
     for (let k = minK; k <= maxK; k++) {
       const pc = binPc[k];
       if (pc < 0) continue;
-      // Compressed magnitude (log1p) keeps chord tones audible alongside strong fundamentals / overtones.
-      const mag = Math.log1p(Math.hypot(re[k], im[k]) * 0.4) * binW[k];
-      C[off + pc] += mag;
-      if (!bRe && k <= bassMaxK) B[off + pc] += mag;
+      const m = Math.hypot(re[k], im[k]);
+      tmp[pc] += Math.pow(m, 0.85) * binW[k];
+      if (!bRe && k <= bassMaxK) bTmp[pc] += m * m * binW[k] * bassFw[k];
     }
+    // Subtract background bleed floor (35th percentile of 12 pitch classes) for strong chord contrast.
+    const s12 = Float32Array.from(tmp).sort();
+    const floor = s12[4] * 0.85;
+    for (let p = 0; p < 12; p++) C[off + p] = Math.max(0, tmp[p] - floor);
+
     if (bRe) {
       fftInPlace(bRe, bIm, tbl);
+      bTmp.fill(0);
       for (let k = minK; k <= bassMaxK; k++) {
         const pc = binPc[k];
         if (pc < 0) continue;
-        B[off + pc] += Math.log1p(Math.hypot(bRe[k], bIm[k]) * 0.6) * binW[k];
+        const m = Math.hypot(bRe[k], bIm[k]);
+        bTmp[pc] += m * m * binW[k] * bassFw[k];
       }
     }
+    const bs12 = Float32Array.from(bTmp).sort();
+    const bFloor = bs12[6];
+    for (let p = 0; p < 12; p++) B[off + p] = Math.max(0, bTmp[p] - bFloor);
+
     if ((f & 31) === 31) {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       if (now - t0 > 14) {

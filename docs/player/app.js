@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-6';
+export const PLAYER_VERSION = '2026.12.28-7';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -176,13 +176,14 @@ async function useParts() {
   if (layer && chordOpts().style === 'song') { restoreLayer(); refresh(compose()); onrampUI(); }
 }
 // Audio-chroma chord detection from separated Demucs stems (piano + other + guitar + bass): catches sustained
-// Hammond organ, synth, brass and guitar chords that a piano-only transcriber misses. Cached per song.
+// Hammond organ, Rhodes, synth, brass and guitar chords that a piano-only transcriber misses. Cached per song.
+const AUDIO_CHORDS_VER = 2;
 let audioChords = null, audioChordsFor = null, audioChordsBusy = false;
 function loadAudioChords() {
   if (!song) return null;
   try {
     const o = JSON.parse(localStorage['player.audioChords:' + song.title] || 'null');
-    if (o && Math.abs((o.dur || 0) - song.duration) < 1.5 && Array.isArray(o.chords) && o.chords.length >= 2) return o.chords;
+    if (o && o.v === AUDIO_CHORDS_VER && Math.abs((o.dur || 0) - song.duration) < 1.5 && Array.isArray(o.chords) && o.chords.length >= 2) return o.chords;
   } catch {}
   return null;
 }
@@ -201,7 +202,7 @@ async function useAudioChords() {
   const detected = detectChords(s.notes, s.beats, { chroma: ch, duration: s.duration, change: 0.28 });
   if (detected.length >= 2) {
     audioChords = detected;
-    storeSet('player.audioChords:' + s.title, JSON.stringify({ dur: +s.duration.toFixed(2), chords: detected }));
+    storeSet('player.audioChords:' + s.title, JSON.stringify({ v: AUDIO_CHORDS_VER, dur: +s.duration.toFixed(2), chords: detected }));
     if (!localStorage['player.sheetFor:' + s.title]) {
       restoreLayer();
       partUI();
