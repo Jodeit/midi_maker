@@ -140,3 +140,86 @@ console.log('heard words ok');
   assert.ok(Math.abs(tickerX(items, 1.6, 150) - 330) < 1e-6);
 }
 console.log('lyrics anchor interpolation + ticker ok');
+
+// Stationary 2-line phrase bar: upcoming lyrics always visible ahead of time (intro, active, instrumental break)
+{
+  const { buildPhrases, phraseState } = await import('../docs/player/lyrics.js');
+  const raw = [
+    {
+      t: 12.5, end: 15.2, text: "That's life", section: 'Verse 1', note: 'Synced lyrics',
+      parts: [{ t: 12.5, text: "That's " }, { t: 13.6, text: 'life' }],
+    },
+    {
+      t: 15.5, end: 19.2, text: "That's what all the people say",
+      parts: [
+        { t: 15.5, text: "That's " }, { t: 16.0, text: 'what ' }, { t: 16.5, text: 'all ' },
+        { t: 17.0, text: 'the ' }, { t: 17.6, text: 'people ' }, { t: 18.4, text: 'say' },
+      ],
+    },
+    {
+      t: 26.0, end: 29.0, text: 'Riding high in April', section: 'Chorus',
+      // Deliberately out-of-order word timestamp to verify monotonic clamping
+      parts: [{ t: 26.0, text: 'Riding ' }, { t: 25.8, text: 'high ' }, { t: 27.0, text: 'in ' }, { t: 27.6, text: 'April' }],
+    },
+    {
+      t: 29.5, end: 32.0, text: 'Shot down in May',
+      parts: [{ t: 29.5, text: 'Shot ' }, { t: 30.2, text: 'down ' }, { t: 30.8, text: 'in ' }, { t: 31.3, text: 'May' }],
+    },
+  ];
+  const P = buildPhrases(raw);
+  assert.equal(P.length, 4);
+  assert.ok(P[2].words[1].t > P[2].words[0].t, 'clamped out-of-order word monotonically');
+
+  // Intro: line 0 queued on top, line 1 previewed below, countdown positive
+  const intro = phraseState(P, 5.0);
+  assert.equal(intro.mode, 'wait');
+  assert.equal(intro.curIdx, 0);
+  assert.equal(intro.nextIdx, 1);
+  assert.equal(intro.wordIdx, -1);
+  assert.ok(Math.abs(intro.countdown - 7.5) < 0.01);
+
+  // Active on line 0: lights up in place 0.18s early, line 1 previewed below
+  const start0 = phraseState(P, 12.35);
+  assert.equal(start0.mode, 'active');
+  assert.equal(start0.curIdx, 0);
+  assert.equal(start0.nextIdx, 1);
+
+  const mid0 = phraseState(P, 13.7);
+  assert.equal(mid0.wordIdx, 1);
+  assert.equal(mid0.sungIdx, 1);
+
+  // Approaching line 1: bottom preview cues soon
+  const soon1 = phraseState(P, 15.1);
+  assert.equal(soon1.curIdx, 0);
+  assert.equal(soon1.nextIdx, 1);
+  assert.equal(soon1.soon, true);
+
+  // Active on line 1 (short 0.3s gap -> no wait flash)
+  const mid1 = phraseState(P, 17.7);
+  assert.equal(mid1.mode, 'active');
+  assert.equal(mid1.curIdx, 1);
+  assert.equal(mid1.nextIdx, 2);
+  assert.equal(mid1.wordIdx, 4);
+
+  // Long instrumental break (19.2 -> 26.0): pre-promotes Chorus (line 2) to top row and previews line 3 below
+  const brk = phraseState(P, 21.0);
+  assert.equal(brk.mode, 'wait');
+  assert.equal(brk.curIdx, 2);
+  assert.equal(brk.nextIdx, 3);
+  assert.equal(brk.wordIdx, -1);
+  assert.ok(Math.abs(brk.countdown - 5.0) < 0.01);
+
+  // Chorus enters in place with zero vertical shift
+  const ch = phraseState(P, 25.9);
+  assert.equal(ch.mode, 'active');
+  assert.equal(ch.curIdx, 2);
+  assert.equal(ch.nextIdx, 3);
+
+  // After final line finishes: done, no word stuck active
+  const end = phraseState(P, 35.0);
+  assert.equal(end.mode, 'done');
+  assert.equal(end.curIdx, 3);
+  assert.equal(end.nextIdx, -1);
+  assert.equal(end.wordIdx, -1);
+}
+console.log('stationary phrase bar tests ok');

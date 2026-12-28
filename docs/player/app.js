@@ -20,7 +20,7 @@ import { STEPS as PATH_STEPS, KEYS as PATH_KEYS, PASS, makeStep, keyLesson, load
 import { engrave, drawStaff, staffLayout, spacing, loadMusicFont, beatPos, timeAtBeat, keyName } from './staff.js';
 import { simplify } from './simplify.js';
 import { Backing, TRACKS, PARTS, RATE, wav } from './backing.js';
-import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, tickerX, captionLines, placeCaptions, heardLines, heardWell } from './lyrics.js';
+import { vocalEnvelope, refineLyrics, spreadWords, alignToWords, shiftLyrics, buildPhrases, phraseState, captionLines, placeCaptions, heardLines, heardWell } from './lyrics.js';
 import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './sources.js';
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart, ladder, LADDER } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-5';
+export const PLAYER_VERSION = '2026.12.28-6';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1412,10 +1412,8 @@ function saveMidi(score) {
 }
 
 // Lyrics as a ticker across the top: the words slide from right to left and light up as they pass the line
-// where they are sung. Positions are in song time, so the Speed slider and loops just work. Once the song's
-// vocal track has been decoded (for the mixer), the times are nudged onto the singing (lyrics.js).
-const TICK_PX = 150;   // pixels per second of song
-const TICK_AT = 0.3;   // the "now" line, as a share of the width
+// Stationary 2-line phrase bar across the top (matching Lead Sheet timing): current line with in-place word
+// highlight on top, upcoming line previewed below (and pre-promoted during intros/instrumental breaks).
 let vocalEnv = null, lyricKey = null, tick = null;
 const prepCache = new WeakMap();
 const lyricOffKey = () => song && !song.drill && 'player.lyricOff:' + song.title;
@@ -1430,6 +1428,7 @@ function setLyricOff(v) {
   if (k) { if (clean) storeSet(k, String(clean)); else storeDel(k); }
   lyricKey = null;
   lyricSyncUI();
+  if (pageOn && pageMode === 'lead') leadRender();
 }
 function lyricSyncUI() {
   const off = lyricOffNow();
@@ -1509,7 +1508,7 @@ async function requestHeard(force = false) {
   window.webkit.messageHandlers.midi.postMessage({ type: 'words', title, wav: b64 });
 }
 /** Room the lyrics take at the top of the sheet music, so they don't cover its chord names. */
-const lyricH = () => ($('lyric').hidden ? 0 : 58);
+const lyricH = () => ($('lyric').hidden ? 0 : 60);
 const cutLyricsCache = new WeakMap();
 function showLyrics(score, t) {
   // lined up with the vocals on the whole recording, then the cuts taken out
@@ -1521,63 +1520,115 @@ function showLyrics(score, t) {
   }
   const box = $('lyric');
   if (!L) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; $('lyricSync').hidden = true; lyricKey = ''; tick = null; } return; }
-  if (lyricKey !== L) { // lay the words out once per set of lyrics
+  if (lyricKey !== L) {
+    const phrases = buildPhrases(L);
+    if (!phrases.length) { if (lyricKey !== '') { box.replaceChildren(); box.hidden = true; $('lyricSync').hidden = true; lyricKey = ''; tick = null; } return; }
     lyricKey = L;
-    const track = document.createElement('div');
-    track.className = 'track';
-    const items = [];
-    let right = -Infinity;
-    for (const l of L) {
-      if (l.section) {
-        const x = Math.max(l.t * TICK_PX, right + 24);
-        const s = Object.assign(document.createElement('span'), { className: 'sec', textContent: l.section });
-        s.style.left = x + 'px'; track.append(s);
-        right = x + 8 * l.section.length;
-      }
-      if (l.note) { // where the words come from, before the first one
-        const x = Math.max(l.t * TICK_PX, right + 24);
-        const s = Object.assign(document.createElement('span'), { className: 'sec', textContent: l.note });
-        s.style.left = x + 'px'; s.dataset.over = '1'; track.append(s);
-      }
-      for (const p of l.parts || []) {
-        const x = Math.max(p.t * TICK_PX, right + 4);
-        const w = Object.assign(document.createElement('span'), { className: p.unsure ? 'w unsure' : 'w', textContent: p.text.trim() });
-        w.style.left = x + 'px'; track.append(w);
-        items.push({ t: p.t, x, el: w });
-        right = x + 11 * p.text.trim().length; // about the width at 20px; refined below
-      }
-      right += 30; // a gap between lines
-    }
-    box.replaceChildren(track, Object.assign(document.createElement('div'), { className: 'now' }));
+    const curRow = Object.assign(document.createElement('div'), { className: 'lyr-cur' });
+    const tagEl = Object.assign(document.createElement('span'), { className: 'lyr-tag', hidden: true });
+    const wordsEl = Object.assign(document.createElement('span'), { className: 'lyr-words' });
+    curRow.append(tagEl, wordsEl);
+    const nextRow = Object.assign(document.createElement('div'), { className: 'lyr-next' });
+    box.replaceChildren(curRow, nextRow);
     box.hidden = false;
-    // measure the real widths and push later words right where they would overlap, keeping their true x
-    let edge = -Infinity;
-    for (const el of track.children) {
-      if (el.dataset.over) continue; // sits above the words
-      const x = Math.max(parseFloat(el.style.left), edge + (el.classList.contains('sec') ? 24 : 6));
-      el.style.left = x + 'px';
-      edge = x + el.offsetWidth;
-    }
-    for (const it of items) it.x = parseFloat(it.el.style.left);
-    tick = { track, items, sung: -1, lines: L };
+    tick = {
+      phrases, lines: L, curRow, tagEl, wordsEl, nextRow,
+      wordEls: [], curIdx: -2, nextIdx: -2, wordIdx: -2, sungIdx: -2, mode: '', tagText: null, soon: false,
+    };
   }
-  const W = box.clientWidth;
-  // Scroll smoothly across actual word x positions so wide/fast words cross the "now" marker right on time
-  const px = tickerX(tick.items, t, TICK_PX);
-  tick.track.style.transform = `translateX(${(W * TICK_AT - px).toFixed(1)}px)`;
-  let k = tick.sung;
-  while (k + 1 < tick.items.length && tick.items[k + 1].t <= t + 0.03) k++;
-  while (k >= 0 && tick.items[k].t > t + 0.03) k--;
-  if (k !== tick.sung) { // only the words between the old and the new spot change
-    for (let i = Math.max(0, Math.min(k, tick.sung)); i <= Math.max(k, tick.sung) && i < tick.items.length; i++) {
-      tick.items[i].el.classList.toggle('sung', i <= k);
-      tick.items[i].el.classList.toggle('cur', i === k);
+  const st = phraseState(tick.phrases, t);
+  const cur = st.curIdx >= 0 ? tick.phrases[st.curIdx] : null;
+  const next = st.nextIdx >= 0 ? tick.phrases[st.nextIdx] : null;
+
+  if (st.curIdx !== tick.curIdx) {
+    tick.curIdx = st.curIdx;
+    tick.wordIdx = -2;
+    tick.sungIdx = -2;
+    tick.wordEls = [];
+    tick.wordsEl.style.transform = '';
+    tick.curRow.style.justifyContent = '';
+    if (cur) {
+      const frag = document.createDocumentFragment();
+      for (const w of cur.words) {
+        const span = Object.assign(document.createElement('span'), {
+          className: w.unsure ? 'w unsure' : 'w',
+          textContent: w.text,
+        });
+        tick.wordEls.push(span);
+        frag.append(span);
+      }
+      tick.wordsEl.replaceChildren(frag);
+    } else {
+      tick.wordsEl.replaceChildren();
     }
-    tick.sung = k;
+  }
+
+  if (st.nextIdx !== tick.nextIdx) {
+    tick.nextIdx = st.nextIdx;
+    if (next) {
+      if (next.section && next.section !== cur?.section) {
+        const nt = Object.assign(document.createElement('span'), { className: 'lyr-ntag', textContent: next.section });
+        tick.nextRow.replaceChildren(nt, document.createTextNode(next.text));
+      } else {
+        tick.nextRow.textContent = next.text;
+      }
+      tick.nextRow.hidden = false;
+    } else {
+      tick.nextRow.textContent = '';
+      tick.nextRow.hidden = true;
+    }
+  }
+
+  if (st.mode !== tick.mode) {
+    tick.mode = st.mode;
+    tick.curRow.classList.toggle('wait', st.mode === 'wait');
+    tick.curRow.classList.toggle('done', st.mode === 'done');
+  }
+
+  if (st.soon !== tick.soon) {
+    tick.soon = st.soon;
+    tick.nextRow.classList.toggle('soon', st.soon);
+  }
+
+  let tagText = '';
+  if (cur && st.mode === 'wait') {
+    const secs = Math.ceil(st.countdown);
+    const prefix = cur.section || (st.curIdx === 0 && cur.note ? cur.note : 'Up next');
+    tagText = secs >= 2 ? `${prefix} · ${secs}s` : prefix;
+  } else if (cur && st.mode === 'active' && cur.section) {
+    tagText = cur.section;
+  }
+  if (tagText !== tick.tagText) {
+    tick.tagText = tagText;
+    tick.tagEl.textContent = tagText;
+    tick.tagEl.hidden = !tagText;
+  }
+
+  if (st.wordIdx !== tick.wordIdx || st.sungIdx !== tick.sungIdx) {
+    tick.wordIdx = st.wordIdx;
+    tick.sungIdx = st.sungIdx;
+    for (let wi = 0; wi < tick.wordEls.length; wi++) {
+      const el = tick.wordEls[wi];
+      el.classList.toggle('sung', wi <= st.sungIdx);
+      el.classList.toggle('cur', wi === st.wordIdx);
+    }
+    // Only pan horizontally if a very long line overflows a narrow screen
+    const tagW = tick.tagEl.hidden ? 0 : tick.tagEl.offsetWidth + 8;
+    const avail = Math.max(80, tick.curRow.clientWidth - tagW);
+    const over = tick.wordsEl.scrollWidth > avail;
+    tick.curRow.style.justifyContent = over ? 'flex-start' : '';
+    if (over && st.wordIdx >= 0) {
+      const activeEl = tick.wordEls[st.wordIdx];
+      const maxShift = Math.max(0, tick.wordsEl.scrollWidth - avail);
+      const shift = Math.max(0, Math.min(maxShift, activeEl.offsetLeft - avail * 0.35));
+      tick.wordsEl.style.transform = shift > 1 ? `translateX(${-shift.toFixed(0)}px)` : '';
+    } else if (!over && tick.wordsEl.style.transform) {
+      tick.wordsEl.style.transform = '';
+    }
   }
 }
 $('lyric').onclick = () => {
-  if (!tick?.items?.length) return;
+  if (!tick?.phrases?.length) return;
   lyricSyncUI();
   $('lyricSync').hidden = !$('lyricSync').hidden;
 };
@@ -1611,6 +1662,7 @@ function useVocals() {
   const v = backing.parts?.vocals;
   vocalEnv = v ? vocalEnvelope(v, RATE) : null;
   lyricKey = null;
+  if (pageOn && pageMode === 'lead') leadRender();
   requestHeard();
 }
 

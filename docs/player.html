@@ -198,10 +198,11 @@
  #scoreTiming.good{color:var(--accent)} #scoreTiming.off{color:#ffc94d}
  body.light #msg{background:#fff;box-shadow:0 2px 8px #0002}
  input[type=file]{display:none}
- #lyric{position:absolute;top:6px;left:0;right:0;height:46px;overflow:hidden;pointer-events:auto;cursor:pointer;
-   background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 82%,transparent) 8%,color-mix(in srgb,var(--bg) 82%,transparent) 92%,transparent)}
+ #lyric{position:absolute;top:4px;left:0;right:0;height:52px;overflow:hidden;pointer-events:auto;cursor:pointer;
+   display:flex;flex-direction:column;justify-content:center;align-items:center;gap:2px;padding:2px 16px;
+   background:linear-gradient(to right,transparent,color-mix(in srgb,var(--bg) 86%,transparent) 7%,color-mix(in srgb,var(--bg) 86%,transparent) 93%,transparent)}
  #lyric[hidden],#lyric:empty{display:none}
- #lyricSync{position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;
+ #lyricSync{position:absolute;top:60px;left:50%;transform:translateX(-50%);z-index:6;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;
    max-width:calc(100% - 20px);background:color-mix(in srgb,var(--panel) 95%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
    border:1px solid var(--line);border-radius:14px;padding:6px 10px;box-shadow:0 6px 24px #0007}
  #lyricSync[hidden]{display:none}
@@ -294,13 +295,23 @@
  #mixer .mixrow small{color:var(--dim);font-size:11px}
  #mixer .mixrow.handR input[type=range]{accent-color:var(--accent)}
  #mixer .mixrow.handL input[type=range]{accent-color:var(--coral)}
- #lyric .track{position:absolute;left:0;top:0;height:100%;will-change:transform}
- #lyric .w{position:absolute;top:10px;white-space:nowrap;font-size:20px;font-weight:600;color:var(--dim)}
- #lyric .w.unsure{opacity:.5}
+ #lyric .lyr-cur{display:flex;align-items:baseline;justify-content:center;max-width:100%;overflow:hidden;white-space:nowrap;
+   font-size:clamp(16px,2.1vw,20px);line-height:1.2;font-weight:700;transition:opacity .15s}
+ #lyric .lyr-cur.wait{opacity:.75}
+ #lyric .lyr-cur.done{opacity:.42}
+ #lyric .lyr-cur .lyr-words{display:inline-flex;align-items:baseline;white-space:nowrap;will-change:transform}
+ #lyric .lyr-tag{flex:none;margin-right:8px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.06em;
+   text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);
+   border:1px solid color-mix(in srgb,var(--accent) 35%,transparent)}
+ #lyric .w{white-space:pre;color:color-mix(in srgb,var(--text) 62%,transparent)}
+ #lyric .lyr-cur.wait .w{color:var(--dim)}
+ #lyric .w.unsure{opacity:.55}
  #lyric .w.sung{color:var(--text)}
  #lyric .w.cur{color:var(--coral)}
- #lyric .sec{position:absolute;top:2px;white-space:nowrap;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
- #lyric .now{position:absolute;left:30%;top:4px;bottom:4px;width:2px;background:var(--coral);opacity:.6}
+ #lyric .lyr-next{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+   font-size:clamp(12px,1.4vw,13.5px);line-height:1.2;font-weight:500;color:var(--dim);opacity:.72;transition:opacity .15s,color .15s}
+ #lyric .lyr-next.soon{color:var(--text);opacity:.9}
+ #lyric .lyr-next .lyr-ntag{font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--accent);margin-right:6px;font-weight:700}
  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:16px;width:min(720px,94vw)}
  dialog::backdrop{background:#0b1020aa;backdrop-filter:blur(3px)}
  dialog h2{font-size:16px;margin:0 0 4px}
@@ -363,7 +374,7 @@
  .seg.cur{box-shadow:inset 0 -3px 0 #0b1020aa}
  .seg.sel{border-color:var(--text);background:var(--c)}
  body.light .seg.sel{border-color:#16203a}
- #now{position:absolute;left:12px;top:58px;pointer-events:none;font-size:clamp(17px,2.4vw,24px);font-weight:700;line-height:1.25;text-shadow:0 1px 6px #000a;display:flex;flex-direction:column;gap:2px}
+ #now{position:absolute;left:12px;top:60px;pointer-events:none;font-size:clamp(17px,2.4vw,24px);font-weight:700;line-height:1.25;text-shadow:0 1px 6px #000a;display:flex;flex-direction:column;gap:2px}
  #now:empty{display:none}
  #now small{font-size:12px;font-weight:500;color:var(--dim);margin-right:6px;letter-spacing:.04em;text-transform:uppercase}
  body.light #now{text-shadow:0 1px 4px #fff}

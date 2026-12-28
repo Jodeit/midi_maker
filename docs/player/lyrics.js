@@ -98,6 +98,132 @@ export function tickerX(items, t, tickPx = 150) {
 }
 
 /**
+ * Normalize timed lyrics into monotonic phrase rows for the stationary main-view lyric bar,
+ * matching the Lead Sheet's exact line/word timing model so words never rubber-band or jump backward.
+ */
+export function buildPhrases(lyrics) {
+  const norm = (lyrics || [])
+    .filter((l) => l && l.text && l.text.trim() && isFinite(l.t))
+    .slice()
+    .sort((a, b) => a.t - b.t);
+  return norm.map((l, i) => {
+    const nextT = i + 1 < norm.length ? norm[i + 1].t : Infinity;
+    const rawEnd = l.end && l.end > l.t ? l.end : l.t + 6;
+    const lineEnd = Math.min(rawEnd, nextT);
+    let words;
+    if (Array.isArray(l.parts) && l.parts.length) {
+      let prevT = -Infinity;
+      const maxT = nextT < Infinity ? Math.max(l.t, nextT - 0.06) : Infinity;
+      words = l.parts.map((p) => {
+        const t = Math.min(maxT, Math.max(prevT + 0.02, p.t));
+        prevT = t;
+        return { t: +t.toFixed(3), end: +(t + 0.25).toFixed(3), text: p.text, unsure: !!p.unsure };
+      });
+      for (let wi = 0; wi < words.length; wi++) {
+        const wEnd = wi + 1 < words.length
+          ? Math.max(words[wi].t + 0.05, words[wi + 1].t)
+          : Math.max(words[wi].t + 0.35, Math.min(lineEnd, words[wi].t + 1.4));
+        words[wi].end = +(nextT < Infinity ? Math.min(wEnd, nextT) : wEnd).toFixed(3);
+      }
+    } else {
+      const tokens = l.text.trim().split(/\s+/).filter(Boolean);
+      const span = Math.max(0.4, isFinite(lineEnd) ? lineEnd - l.t : Math.min(4.5, tokens.length * 0.45));
+      const step = span / Math.max(1, tokens.length);
+      words = tokens.map((tok, wi) => ({
+        t: +(l.t + wi * step).toFixed(3),
+        end: +(l.t + (wi + 1) * step).toFixed(3),
+        text: tok + (wi + 1 < tokens.length ? ' ' : ''),
+        unsure: false,
+      }));
+    }
+    const t0 = words.length ? words[0].t : l.t;
+    const t1 = words.length ? words[words.length - 1].end : lineEnd;
+    return {
+      idx: i,
+      t0,
+      t1,
+      text: l.text.trim(),
+      section: l.section || '',
+      note: l.note || '',
+      words,
+    };
+  });
+}
+
+/**
+ * Current and upcoming phrase state at song time `t` for the stationary 2-line lyric bar.
+ * Always keeps the upcoming lyric line visible well before it starts (during intros, between lines,
+ * and across instrumental breaks) and lights up words in place using the same lead times as Lead Sheet.
+ */
+export function phraseState(phrases, t) {
+  if (!phrases?.length || !isFinite(t)) {
+    return { curIdx: -1, nextIdx: -1, wordIdx: -1, sungIdx: -1, mode: 'done', countdown: 0, soon: false };
+  }
+  const LINE_LEAD = 0.18;
+  const WORD_LEAD = 0.06;
+  const n = phrases.length;
+
+  // Before the first phrase: show line 0 ready on the top row and line 1 previewed below
+  if (t < phrases[0].t0 - LINE_LEAD) {
+    return {
+      curIdx: 0,
+      nextIdx: n > 1 ? 1 : -1,
+      wordIdx: -1,
+      sungIdx: -1,
+      mode: 'wait',
+      countdown: Math.max(0, phrases[0].t0 - t),
+      soon: false,
+    };
+  }
+
+  // Last phrase whose start (minus lead) has been reached
+  let i = 0;
+  for (let k = 1; k < n; k++) {
+    if (t >= phrases[k].t0 - LINE_LEAD) i = k;
+    else break;
+  }
+  const cur = phrases[i];
+  const next = i + 1 < n ? phrases[i + 1] : null;
+
+  // Instrumental break between phrases: after a calm tail on the finished line, pre-promote the
+  // upcoming phrase onto the top row so it is already in place (and line i+2 previewed below) well before entry.
+  if (next && next.t0 - cur.t1 > 1.8 && t > cur.t1 + 0.7) {
+    return {
+      curIdx: i + 1,
+      nextIdx: i + 2 < n ? i + 2 : -1,
+      wordIdx: -1,
+      sungIdx: -1,
+      mode: 'wait',
+      countdown: Math.max(0, next.t0 - t),
+      soon: false,
+    };
+  }
+
+  // After the very last phrase finishes
+  if (!next && t > cur.t1 + 1.5) {
+    return {
+      curIdx: i,
+      nextIdx: -1,
+      wordIdx: -1,
+      sungIdx: cur.words.length - 1,
+      mode: 'done',
+      countdown: 0,
+      soon: false,
+    };
+  }
+
+  // Active phrase: highlight words in place, clearing active coral once the last word finishes
+  let sungIdx = -1;
+  for (let wi = 0; wi < cur.words.length; wi++) {
+    if (t >= cur.words[wi].t - WORD_LEAD) sungIdx = wi;
+    else break;
+  }
+  const wordIdx = sungIdx >= 0 && t < cur.words[sungIdx].end + 0.08 ? sungIdx : -1;
+  const soon = !!(next && next.t0 - t <= 0.6);
+  return { curIdx: i, nextIdx: next ? i + 1 : -1, wordIdx, sungIdx, mode: 'active', countdown: 0, soon };
+}
+
+/**
  * The one shift (s) that puts the most syllables on a vocal onset. Searched widely (±`range` s, the tab may be
  * timed to a video with a different lead-in), coarse then fine; a far shift has to be clearly better than a
  * near one, so a repeated chorus doesn't pull the words a whole section away.
