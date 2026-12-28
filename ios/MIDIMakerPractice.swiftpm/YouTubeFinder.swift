@@ -1,7 +1,7 @@
 import Foundation
 
 /// A YouTube video found by YouTubeFinder (or the Mac's /api/search).
-struct YTResult: Identifiable, Decodable, Hashable {
+struct YTResult: Identifiable, Codable, Hashable {
     let id: String
     let title: String
     let channel: String

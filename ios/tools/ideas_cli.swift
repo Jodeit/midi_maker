@@ -13,18 +13,15 @@ import Foundation
             if let link = args.first, SongIdeas.isPlaylist(link) {
                 let p = try await SongIdeas.playlist(link)
                 print("playlist \(p.name): \(p.songs.count) songs")
-                seeds = Array(p.songs.prefix(8))
+                seeds = Array(p.songs.prefix(5))
             } else {
                 seeds = args.map { a in
                     let p = a.components(separatedBy: " - ")
                     return p.count > 1 ? IdeaSeed(title: p.dropLast().joined(separator: " - "), artist: p.last!) : IdeaSeed(title: a, artist: "")
                 }
             }
-            for s in seeds {
-                if let id = s.videoID { print("seed \(s.title) - \(s.artist) [\(id)]"); continue }
-                let f = try await SongIdeas.find(s)
-                print("seed \(s.title) - \(s.artist) -> " + (f.map { "\($0.title) - \($0.channel) [\($0.id)]" } ?? "NOT FOUND"))
-            }
+            // asks YouTube about 2 questions a song the first time (IdeaCache keeps the answers); too many and it blocks the network
+            for s in seeds { print("seed \(s.title) - \(s.artist)") }
             let t2 = Date()
             let ideas = try await SongIdeas.suggest(from: seeds, owned: args)
             print("\(ideas.count) ideas in \(String(format: "%.1f", Date().timeIntervalSince(t2))) s (total \(String(format: "%.1f", Date().timeIntervalSince(t))) s)")

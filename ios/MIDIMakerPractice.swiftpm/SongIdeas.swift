@@ -9,12 +9,43 @@ struct IdeaSeed: Hashable {
 }
 
 /// A suggested song, and the seed songs that led to it.
-struct SongIdea: Identifiable, Hashable {
+struct SongIdea: Identifiable, Codable, Hashable {
     let video: YTResult
     let because: [String]
     var id: String { video.id }
     /// "Song - Artist", the name it's saved under.
     var songName: String { video.channel.isEmpty ? video.title : "\(video.title) - \(video.channel)" }
+}
+
+/// What YouTube Music already told us, kept on disk so the same question isn't asked twice. Too many questions in a
+/// short time and Google answers 403 to the whole home network for a while (seen Dec 28 after ~150 in a few minutes).
+actor IdeaCache {
+    static let shared = IdeaCache()
+    private struct Radio: Codable { let at: Date; let songs: [YTResult] }
+    private struct Store: Codable {
+        var ids: [String: String] = [:]
+        var radios: [String: Radio] = [:]
+        var pausedUntil: Date?
+    }
+    private let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("keys-ideas.json")
+    private var store: Store
+
+    init() { store = (try? JSONDecoder().decode(Store.self, from: Data(contentsOf: file))) ?? Store() }
+
+    func id(_ name: String) -> String? { store.ids[name] }
+    /// A radio is good for two weeks.
+    func radio(_ id: String) -> [YTResult]? {
+        store.radios[id].flatMap { Date().timeIntervalSince($0.at) < 14 * 86400 ? $0.songs : nil }
+    }
+    func keep(id: String, for name: String) { store.ids[name] = id; save() }
+    func keep(radio: [YTResult], for id: String) {
+        store.radios[id] = Radio(at: Date(), songs: radio)
+        store.radios = store.radios.filter { Date().timeIntervalSince($0.value.at) < 14 * 86400 }
+        save()
+    }
+    var paused: Bool { (store.pausedUntil ?? .distantPast) > Date() }
+    func pause() { store.pausedUntil = Date().addingTimeInterval(3600); save() }
+    private func save() { if let d = try? JSONEncoder().encode(store) { try? d.write(to: file, options: .atomic) } }
 }
 
 /// Song suggestions from YouTube Music's radio (the songs it would play after a given one), straight from this device:
@@ -32,12 +63,19 @@ enum SongIdeas {
             for (i, s) in seeds.enumerated() {
                 group.addTask {
                     do {
+                        let cache = IdeaCache.shared, name = "\(s.title)|\(s.artist)"
                         var id = s.videoID
+                        if id == nil { id = await cache.id(name) }
+                        let known = id != nil
                         if id == nil { id = try await find(s)?.id }
                         // an old video's name can be the other way round, "Artist - Song"
                         if id == nil, !s.artist.isEmpty { id = try await find(IdeaSeed(title: s.artist, artist: ""))?.id }
                         guard let id else { return (i, .success([])) }
-                        return (i, .success(try await radio(id)))
+                        if !known { await cache.keep(id: id, for: name) }
+                        if let had = await cache.radio(id) { return (i, .success(had)) }
+                        let list = try await radio(id)
+                        if !list.isEmpty { await cache.keep(radio: list, for: id) }
+                        return (i, .success(list))
                     } catch { return (i, .failure(error)) }
                 }
             }
@@ -66,7 +104,7 @@ enum SongIdeas {
         var score: [String: Double] = [:], first: [String: YTResult] = [:], because: [String: [String]] = [:], order: [String] = []
         for (seed, list) in radios {
             var seen = Set<String>()
-            for (rank, v) in list.prefix(30).enumerated() where !v.isLong {
+            for (rank, v) in list.prefix(50).enumerated() where !v.isLong {
                 let key = plain(v.title)
                 guard !key.isEmpty, !have.contains(key), !isOther(v.title),
                       opus(v.title).map({ !haveOpus.contains($0) }) ?? true else { continue }
@@ -127,7 +165,10 @@ enum SongIdeas {
 
     // MARK: YouTube Music
 
+    private static let slowDown = Failure(errorDescription: "YouTube wants a break from suggestions. Try again in an hour. Searching still works.")
+
     private static func post(_ path: String, _ body: [String: Any]) async throws -> Any {
+        if await IdeaCache.shared.paused { throw slowDown }
         var r = URLRequest(url: URL(string: "https://music.youtube.com/youtubei/v1/\(path)?prettyPrint=false")!, timeoutInterval: 12)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -138,6 +179,7 @@ enum SongIdeas {
         r.httpBody = try JSONSerialization.data(withJSONObject: b)
         let (d, resp) = try await URLSession.shared.data(for: r)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 403 || code == 429 { await IdeaCache.shared.pause(); throw slowDown }
         guard code == 200 else { throw Failure(errorDescription: "YouTube didn't answer (\(code)).") }
         return try JSONSerialization.jsonObject(with: d)
     }

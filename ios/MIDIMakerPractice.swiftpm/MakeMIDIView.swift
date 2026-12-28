@@ -907,7 +907,7 @@ private struct AddSongSheet: View {
                     } onWatch: { listPreview.stop(); preview = i.video }
                 }
                 if !ideas.loading || !ideas.ideas.isEmpty {
-                    Button { listPreview.stop(); ideas.load() } label: {
+                    Button { listPreview.stop(); ideas.more() } label: {
                         HStack {
                             Label("More ideas", systemImage: "arrow.clockwise")
                             if ideas.loading { Spacer(); ProgressView() }
