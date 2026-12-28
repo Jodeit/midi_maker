@@ -46,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-8';
+export const PLAYER_VERSION = '2026.12.28-9';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -1429,7 +1429,7 @@ function setLyricOff(v) {
   if (k) { if (clean) storeSet(k, String(clean)); else storeDel(k); }
   lyricKey = null;
   lyricSyncUI();
-  if (pageOn && pageMode === 'lead') leadRender();
+  if (pageOn) { if (pageMode === 'lead') leadRender(); else { pageP = null; pageDraw(); } }
 }
 function lyricSyncUI() {
   const off = lyricOffNow();
@@ -1482,7 +1482,7 @@ function setCaptions(text) {
   if (!L) return;
   song.lyrics = L;
   refresh(compose());
-  if (pageOn && pageMode === 'lead') leadRender();
+  if (pageOn) { if (pageMode === 'lead') leadRender(); else { pageP = null; pageDraw(); } }
 }
 async function requestHeard(force = false) {
   const v = backing.parts?.vocals;
@@ -1502,7 +1502,7 @@ async function requestHeard(force = false) {
     storeSet('player.heard:' + forTitle, JSON.stringify(result.words));
     if (song?.title === forTitle) {
       heard = result.words; lyricKey = null;
-      if (pageOn && pageMode === 'lead') leadRender();
+      if (pageOn) { if (pageMode === 'lead') leadRender(); else { pageP = null; pageDraw(); } }
       if (force) toast('Lyrics lined up with the vocals.');
     }
   };
@@ -1663,7 +1663,7 @@ function useVocals() {
   const v = backing.parts?.vocals;
   vocalEnv = v ? vocalEnvelope(v, RATE) : null;
   lyricKey = null;
-  if (pageOn && pageMode === 'lead') leadRender();
+  if (pageOn) { if (pageMode === 'lead') leadRender(); else { pageP = null; pageDraw(); } }
   requestHeard();
 }
 
@@ -3390,8 +3390,9 @@ function pageEngrave() {
 function pageLayoutNow() {
   const eng = pageEngrave(), W = $('pageScroll').clientWidth;
   const starts = map.map((s) => s.i).filter((i) => i > 0);
-  const id = W + ':' + starts.join(',');
-  if (!pageP || pageP.eng !== eng || pageP.id !== id) { pageP = pageLayout(eng, W, starts); pageP.eng = eng; pageP.id = id; }
+  const hasLyrics = $('lyricsOn').checked && leadLyricsNow().length > 0;
+  const id = W + ':' + starts.join(',') + ':' + (hasLyrics ? '1' : '0');
+  if (!pageP || pageP.eng !== eng || pageP.id !== id) { pageP = pageLayout(eng, W, starts, { hasLyrics }); pageP.eng = eng; pageP.id = id; }
   return pageP;
 }
 const kOfBar = (P, i) => P.bars.findIndex((b) => b.i === i);
@@ -3417,9 +3418,10 @@ function pageDraw() {
   const learned = loadLearned();
   const selPart = pageSel ? partOfK(P, pageSel.k) : -1;
   pageParts = map.map((s, idx) => ({ k: s.i, name: s.name, order: s.order, level: s.level, done: learned.has(s.group), selected: idx === selPart }));
+  const lyrics = $('lyricsOn').checked ? leadLyricsNow() : [];
   drawPage(pg, Wp, Hp, box.scrollTop, P, {
     eng: P.eng, theme: THEMES[theme], score: engine.score, time: engine.playing || engine.time > 0.05 ? engine.time : null,
-    parts: pageParts, sel: pageSel ? { k0: pageSel.k, k1: pageSel.k + 1 } : null, labels, fingers,
+    parts: pageParts, sel: pageSel ? { k0: pageSel.k, k1: pageSel.k + 1 } : null, labels, fingers, lyrics,
   });
 }
 /** While playing: draw every frame, and keep the line you're on in view (unless you just scrolled). */

@@ -3,6 +3,7 @@
 // broken into systems of whole bars: 4 to a line (8 on a wide screen) so phrases line up, and a new line at every
 // part of the song and every key change. Pure drawing and geometry; the page's buttons live in app.js.
 import { spacing, drawItems, drawSig, beatPos, CLEFS, HOME, G, digits, MUSIC_FONT, musicFontReady, keyName } from './staff.js';
+import { buildPhrases } from './lyrics.js';
 
 const LEVEL_COL = ['#2ee6c5', '#ffc94d', '#ff7a59']; // easier, harder, hardest (the song map's colours)
 
@@ -10,10 +11,12 @@ const lastAt = (list, b) => { let r = list[0]; for (const x of list) if (x.b <= 
 
 /**
  * Systems for notation `eng` on a page `W` px wide. starts: bar indexes where a part begins (a new line each).
- * Returns { s, systems: [{ i0, i1, bA, bB, y, h, trebleTop, bassTop, x0, x1, xn, scale, sig, clefs, first }], height,
+ * opts.hasLyrics: reserve a dedicated lyric lane between the treble and bass staves.
+ * Returns { s, systems: [{ i0, i1, bA, bB, y, h, trebleTop, bassTop, lyricY, x0, x1, xn, scale, sig, clefs, first }], height,
  * bars (with a pickup bar first when notes come before bar 1), sp }.
  */
-export function pageLayout(eng, W, starts = []) {
+export function pageLayout(eng, W, starts = [], opts = {}) {
+  const hasLyrics = !!opts.hasLyrics;
   const s = Math.max(7, Math.min(10.5, W / 115));
   const margin = Math.max(10, s * 1.6);
   const sp = spacing(eng, 3.2);
@@ -61,13 +64,15 @@ export function pageLayout(eng, W, starts = []) {
     }
     const tag = s * 2.6; // a part's name tag above the line
     const trebleTop = y + tag + Math.min(up, 9) * s;
-    const bassTop = trebleTop + 4 * s + s * 6.5;
+    const interGap = hasLyrics ? s * 8.4 : s * 6.5;
+    const bassTop = trebleTop + 4 * s + interGap;
+    const lyricY = hasLyrics ? trebleTop + 4 * s + s * 4.6 : null;
     const h = bassTop + 4 * s + Math.min(down, 9) * s - y;
     const x0 = margin, xn = margin + panel(first);
     const sig = lastAt(keys, bA + 1e-6).key?.sig || 0;
     const clefs = {};
     for (const st of ['R', 'L']) clefs[st] = lastAt((eng.clefs || {})[st] || [{ b: -1e9, clef: HOME[st] }], bA + 1e-6)?.clef || HOME[st];
-    systems.push({ k0, k1: k, bA, bB, y, h, trebleTop, bassTop, x0, xn, x1: xn + w * scale, scale, sig, clefs, first, key: lastAt(keys, bA + 1e-6).key });
+    systems.push({ k0, k1: k, bA, bB, y, h, trebleTop, bassTop, lyricY, x0, xn, x1: xn + w * scale, scale, sig, clefs, first, key: lastAt(keys, bA + 1e-6).key });
     y += h + s * 1.2;
   }
   return { s, systems, height: y + s * 2, bars, sp, pad, W };
@@ -100,10 +105,25 @@ export function pageHit(P, x, y) {
 /** The y range of bar k's system (for scrolling it into view). */
 export function barSystem(P, k) { return P.systems.find((q) => k >= q.k0 && k < q.k1) || null; }
 
+/** Flatten timed lyrics into beat-positioned words for grand-staff engraving. */
+export function pageLyricWords(lyrics, beats = []) {
+  if (!lyrics?.length) return [];
+  const phrases = buildPhrases(lyrics);
+  const out = [];
+  for (const ph of phrases) {
+    for (const w of ph.words) {
+      const text = w.text.trim();
+      if (!text) continue;
+      out.push({ b: beatPos(beats, w.t), t: w.t, end: w.end, text, unsure: w.unsure });
+    }
+  }
+  return out;
+}
+
 /**
  * Draw the part of the page between scroll and scroll + H.
  * v = { eng, theme, time (or null), parts: [{ k (bar index into P.bars), name, order, level, done }],
- *   sel: { k0, k1 } bars to highlight, title, meterLabel, labels, fingers }
+ *   sel: { k0, k1 } bars to highlight, title, meterLabel, labels, fingers, lyrics }
  */
 export function drawPage(g, W, H, scroll, P, v) {
   const T = v.theme, s = P.s, eng = v.eng;
@@ -117,6 +137,7 @@ export function drawPage(g, W, H, scroll, P, v) {
   const lw = Math.max(1, s * 0.11);
   const partAt = new Map((v.parts || []).map((p) => [p.k, p]));
   const now = v.time != null ? beatPos(v.score.beats || [], v.time) : null;
+  const lyricWords = v.lyrics?.length ? pageLyricWords(v.lyrics, v.score.beats || []) : null;
   for (const sys of P.systems) {
     if (sys.y + sys.h < scroll || sys.y > scroll + H) continue;
     g.save(); g.translate(0, -scroll);
@@ -224,6 +245,37 @@ export function drawPage(g, W, H, scroll, P, v) {
     // the notes
     drawItems(g, { theme: T, hands: { R: 'you', L: 'you' }, time: v.time, labels: v.labels, fingers: v.fingers, exact: true },
       eng, L, s, mf, xOf, yIn, sys.bA, sys.bB);
+
+    // lyrics between the treble and bass staves (drawn after notes with a subtle backing so words stay crisp)
+    if (lyricWords?.length) {
+      const ly = sys.lyricY ?? (sys.trebleTop + 4 * s + s * 3.8);
+      const fs = Math.round(Math.max(11, s * 1.25));
+      const regFont = `500 ${fs}px system-ui, sans-serif`;
+      const curFont = `700 ${fs}px system-ui, sans-serif`;
+      g.textBaseline = 'middle';
+      g.textAlign = 'left';
+      let lastX = sys.xn - s * 0.6;
+      const maxX = sys.x1 + s * 1.4;
+      for (const w of lyricWords) {
+        if (w.b < sys.bA - 1e-6) continue;
+        if (w.b >= sys.bB - 1e-6) break;
+        const active = v.time != null && v.time >= w.t - 0.06 && v.time < w.end + 0.08;
+        g.font = active ? curFont : regFont;
+        const tw = g.measureText(w.text).width;
+        const x = Math.max(xOf(w.b) - s * 0.25, lastX + 4);
+        if (x > maxX) continue;
+        // Subtle background mask keeps text readable even if a ledger line or stem crosses the lane
+        g.fillStyle = T.bg;
+        g.globalAlpha = 0.82;
+        g.fillRect(x - 2, ly - fs * 0.62, tw + 4, fs * 1.24);
+        g.fillStyle = active ? T.hitLine : T.ink;
+        g.globalAlpha = active ? 1 : (w.unsure ? 0.55 : (v.time != null && w.end <= v.time ? 0.72 : 0.92));
+        g.fillText(w.text, x, ly);
+        lastX = x + tw;
+      }
+      g.globalAlpha = 1;
+      g.textBaseline = 'alphabetic';
+    }
     g.restore();
   }
 }

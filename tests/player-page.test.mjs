@@ -2,7 +2,7 @@
 // taps that land on the right bar. Also: a pickup before bar 1 is engraved (staff.js), not dropped.
 import assert from 'node:assert/strict';
 import { engrave } from '../docs/player/staff.js';
-import { pageLayout, pageHit } from '../docs/player/page.js';
+import { pageLayout, pageHit, pageLyricWords } from '../docs/player/page.js';
 import { barGrid } from '../docs/player/beats.js';
 
 // 3/4 at 120 bpm, a one-beat pickup, then 20 bars of three quarter notes
@@ -29,4 +29,16 @@ const s0 = P.systems[0];
 const hit = pageHit(P, s0.xn + (s0.x1 - s0.xn) * (2.5 / (counts[0] + 0.33)), s0.trebleTop + 10);
 assert.ok(hit && P.bars[hit.k].n >= 2 && P.bars[hit.k].n <= 3, 'tap lands on bar ' + P.bars[hit?.k]?.n);
 assert.equal(pageHit(P, 50, -100), null);
+
+// With lyrics enabled, pageLayout reserves a wider inter-staff lyric lane and pageLyricWords maps beat positions
+const PL = pageLayout(eng, 1180, [8], { hasLyrics: true });
+assert.ok(PL.systems[0].bassTop - PL.systems[0].trebleTop > P.systems[0].bassTop - P.systems[0].trebleTop, 'lyrics reserve inter-staff lane');
+assert.ok(PL.systems[0].lyricY > PL.systems[0].trebleTop + 4 * PL.s && PL.systems[0].lyricY < PL.systems[0].bassTop, 'lyricY sits between treble and bass');
+const lyr = [
+  { t: 1.0, end: 3.0, text: 'Slow down you crazy child', parts: [{ t: 1.0, text: 'Slow ' }, { t: 1.5, text: 'down ' }, { t: 2.0, text: 'you ' }, { t: 2.4, text: 'crazy ' }, { t: 2.8, text: 'child' }] },
+];
+const pw = pageLyricWords(lyr, score.beats);
+assert.equal(pw.length, 5);
+assert.equal(pw[0].text, 'Slow');
+assert.ok(Math.abs(pw[0].b - 2.0) < 0.05 && pw[4].b > pw[0].b, 'words mapped to ascending beat positions');
 console.log('page ok');
