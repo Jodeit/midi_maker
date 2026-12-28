@@ -445,6 +445,40 @@
  #pageFoot button.go{background:var(--accent);color:#04201b;font-weight:700}
  #pageName{height:42px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--text);padding:0 12px;font:inherit;width:12em}
  #pageBtn{padding:4px 10px;font-size:13px;white-space:nowrap}
+ #page .pseg{display:inline-flex;background:var(--btn);border-radius:12px;padding:3px;gap:3px;height:44px;align-items:center}
+ #page .pseg button{height:38px;padding:0 12px;border-radius:9px;background:transparent;font-size:13.5px;white-space:nowrap}
+ #page .pseg button.on{background:var(--accent);color:#04201b;font-weight:700;border-color:var(--accent)}
+ #page .pctl{display:inline-flex;align-items:center;gap:4px;background:var(--btn);border-radius:12px;padding:0 4px;height:44px}
+ #page .pctl button{height:36px;min-width:36px;padding:0 8px;background:transparent;font-size:14px}
+ #page .pctl span{min-width:3.2em;text-align:center;font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums}
+ #leadBody{--ls-size:18px;max-width:1180px;margin:0 auto;padding:18px 22px 48px;font-size:var(--ls-size);line-height:1.45}
+ #leadBody.cols2{column-count:2;column-gap:36px}
+ @media (max-width:760px){#leadBody.cols2{column-count:1}#leadColsBtn{display:none!important}}
+ .ls-sec{break-inside:avoid;margin:0 0 22px;padding:12px 14px 14px;background:color-mix(in srgb,var(--panel) 72%,transparent);border:1px solid var(--line);border-radius:14px}
+ body.light .ls-sec{background:#fff}
+ .ls-sech{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding-bottom:7px;border-bottom:1px solid color-mix(in srgb,var(--line) 70%,transparent);flex-wrap:wrap}
+ .ls-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 4px;border-radius:999px;font-size:13px;font-weight:700;background:color-mix(in srgb,var(--c) 18%,var(--bg));border:1px solid color-mix(in srgb,var(--c) 45%,transparent);color:var(--text)}
+ .ls-pill i{width:20px;height:20px;border-radius:50%;background:var(--c);color:#06141a;font-style:normal;font-size:11.5px;font-weight:800;display:grid;place-items:center}
+ .ls-sec-acts{margin-left:auto;display:flex;gap:5px}
+ .ls-sec-acts button{padding:4px 9px;font-size:12px;border-radius:8px;height:auto}
+ .ls-bars{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0;padding:6px 8px;border-radius:10px;border-left:3px solid transparent;cursor:pointer;transition:background .15s,border-color .15s}
+ .ls-bars:hover,.ls-line:hover{background:color-mix(in srgb,var(--btn) 65%,transparent)}
+ .ls-bars.cur,.ls-line.cur{background:color-mix(in srgb,var(--accent) 11%,transparent);border-left-color:var(--accent)}
+ .ls-bar-sep{color:var(--dim);opacity:.45;font-weight:300;user-select:none}
+ .ls-line{display:flex;flex-wrap:wrap;align-items:flex-end;row-gap:6px;margin:4px 0;padding:5px 8px 6px;border-radius:10px;border-left:3px solid transparent;cursor:pointer;transition:background .15s,border-color .15s}
+ .ls-w{display:inline-flex;flex-direction:column;align-items:flex-start;margin-right:.06em;max-width:100%}
+ .ls-ch{display:inline-flex;gap:4px;min-height:1.45em;align-items:flex-end;margin-bottom:2px}
+ .ls-c{display:inline-flex;align-items:baseline;gap:4px;padding:1px 7px;border-radius:7px;font-size:.82em;font-weight:700;line-height:1.25;background:color-mix(in srgb,var(--accent) 16%,var(--btn));color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 32%,transparent);cursor:pointer;height:auto;transition:background .12s,transform .12s}
+ .ls-c:hover{background:color-mix(in srgb,var(--accent) 28%,var(--btn))}
+ .ls-c.cur{background:var(--accent);color:#04201b;border-color:var(--accent);box-shadow:0 0 12px color-mix(in srgb,var(--accent) 45%,transparent)}
+ .ls-c.sel{outline:2px solid var(--coral);outline-offset:1px}
+ .ls-c .ls-num{font-size:.76em;font-weight:600;opacity:.75}
+ body.light .ls-c{color:#0b7d68;background:#e4f7f3;border-color:#9fe2d5}
+ body.light .ls-c.cur{background:#10b394;color:#fff}
+ .ls-txt{white-space:pre-wrap;font-weight:500;color:var(--text)}
+ .ls-txt.unsure{opacity:.58}
+ .ls-txt.cur{color:var(--coral);font-weight:700}
+ .ls-empty{text-align:center;color:var(--dim);padding:48px 20px;font-size:15px;line-height:1.5}
 </style></head><body>
 <header>
   <div class="bar">
@@ -673,11 +707,19 @@
     <div class="phead">
       <button id="pageClose" type="button" title="Back to the player" aria-label="Back to the player">✕ Close</button>
       <b id="pageTitle"></b><span id="pageKey"></span>
-      <label class="chip" title="Beats in a bar. Auto works it out from the song; change it if the bar lines look wrong"><small>Time</small><select id="pageTime"><option value="auto">Auto</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></label>
-      <span class="bar1" title="Move every bar line a beat earlier or later, when bar 1 starts on the wrong beat"><small>Bar lines</small><button id="bar1Back" type="button" aria-label="Bar lines a beat earlier">◀</button><button id="bar1Fwd" type="button" aria-label="Bar lines a beat later">▶</button></span>
+      <div id="pageModeSeg" class="pseg" role="group" aria-label="Whole song view">
+        <button type="button" data-m="lead" class="on">Lead sheet</button>
+        <button type="button" data-m="sheet">Sheet music</button>
+      </div>
+      <label id="pageTimeChip" class="chip" title="Beats in a bar. Auto works it out from the song; change it if the bar lines look wrong"><small>Time</small><select id="pageTime"><option value="auto">Auto</option><option value="2">2/4</option><option value="3">3/4</option><option value="4">4/4</option></select></label>
+      <span id="pageBar1" class="bar1" title="Move every bar line a beat earlier or later, when bar 1 starts on the wrong beat"><small>Bar lines</small><button id="bar1Back" type="button" aria-label="Bar lines a beat earlier">◀</button><button id="bar1Fwd" type="button" aria-label="Bar lines a beat later">▶</button></span>
+      <span id="leadKeyWrap" class="pctl" hidden title="Transpose chords and recording up or down"><button id="leadKeyDown" type="button" aria-label="Key down">−</button><span id="leadKeyVal">Key</span><button id="leadKeyUp" type="button" aria-label="Key up">＋</button></span>
+      <button id="leadNumsBtn" type="button" hidden title="Show chord numbers (1, 4, 5, 6m) next to chord names"># 1–6</button>
+      <span id="leadSizeWrap" class="pctl" hidden title="Lead sheet text size"><button id="leadSizeDown" type="button" aria-label="Smaller text">A−</button><button id="leadSizeUp" type="button" aria-label="Larger text">A+</button></span>
+      <button id="leadColsBtn" type="button" hidden title="Switch between one and two columns">2 col</button>
       <button id="pagePlay" type="button" title="Play or pause (the page follows)">▶ Play</button>
     </div>
-    <div id="pageScroll"><canvas id="pageCanvas"></canvas><div id="pageSpacer"></div></div>
+    <div id="pageScroll"><canvas id="pageCanvas"></canvas><div id="pageSpacer"></div><div id="leadBody" hidden></div></div>
     <div id="pageFoot"></div>
   </div>
   <div id="optsScrim" hidden></div>

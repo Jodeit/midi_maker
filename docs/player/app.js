@@ -25,6 +25,7 @@ import { attributeSources, sourceCounts, SOURCES, SOURCE_LETTER } from './source
 import { assignFingers, detectKey, transposeKey, easiestShift, songMap, nextNotes, meter, spell, splitPart, mergeParts, resizePart, ladder, LADDER } from './learn.js';
 import { regrid, withMeter, barLengthOf } from './beats.js';
 import { pageLayout, drawPage, pageHit, barSystem } from './page.js';
+import { buildLeadSheet, activeLeadPos } from './leadsheet.js';
 import * as resume from './resume.js';
 import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
@@ -45,7 +46,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2026.12.28-3';
+export const PLAYER_VERSION = '2026.12.28-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -208,6 +209,7 @@ async function useAudioChords() {
     }
   }
   onrampUI();
+  if (pageOn && pageMode === 'lead') leadRender();
 }
 // Which instrument each of the song's notes came from (sources.js), once the mixer has decoded the parts.
 // The ♪ on a part's row in Mix leaves that instrument's notes out (kept per song).
@@ -310,6 +312,11 @@ function setShift(n) {
   backing.setShift(keyShift);
   if (engine && original) refresh(compose());
   verUI();
+  if (pageOn) {
+    pageEng = null; pageP = null;
+    pageTimeUI();
+    if (pageMode === 'lead') leadRender(); else pageDraw();
+  }
 }
 const keyLabel = (k) => k ? k.name.replace(' major', '').replace(' minor', 'm') : '';
 function keyUI() {
@@ -1475,6 +1482,7 @@ function setCaptions(text) {
   if (!L) return;
   song.lyrics = L;
   refresh(compose());
+  if (pageOn && pageMode === 'lead') leadRender();
 }
 async function requestHeard(force = false) {
   const v = backing.parts?.vocals;
@@ -1494,6 +1502,7 @@ async function requestHeard(force = false) {
     storeSet('player.heard:' + forTitle, JSON.stringify(result.words));
     if (song?.title === forTitle) {
       heard = result.words; lyricKey = null;
+      if (pageOn && pageMode === 'lead') leadRender();
       if (force) toast('Lyrics lined up with the vocals.');
     }
   };
@@ -2973,6 +2982,332 @@ function partsNow() {
   return list.filter((p) => !cutAt(p.t, cuts)).map((p) => ({ t: toCut(p.t, cuts), name: p.name }));
 }
 let pageOn = false, pageEng = null, pageP = null, pageSel = null, pageNaming = false, pageParts = [], pageUserScroll = 0, pageAutoScroll = false;
+let pageMode = localStorage['player.pageMode'] === 'sheet' ? 'sheet' : 'lead';
+let leadSheet = null, leadSelChord = null, leadCur = { rowId: -1, chordIdx: -1, wordId: -1 };
+let leadFontSize = Math.max(14, Math.min(28, +(localStorage['player.leadSize'] || 18)));
+let leadCols = localStorage['player.leadCols'] === '2' ? 2 : 1;
+const LEVEL_COL_LS = ['#2ee6c5', '#ffc94d', '#ff7a59'];
+
+function leadLyricsNow() {
+  if (!engine) return [];
+  const sc = engine.score;
+  let L = prepLyrics(sc.lyrics0 || sc.lyrics) || heardLyrics() || [];
+  if (L.length && sc.cuts?.length) L = cutLyrics(L, sc.cuts);
+  return L;
+}
+function leadChordsNow() {
+  if (!engine) return [];
+  if (engine.score.chords?.length) return engine.score.chords;
+  if (layer?.chords?.length) {
+    const s = shiftNow();
+    const cuts = cutsNow();
+    let cs = layer.chords.map((c) => (s ? { ...c, name: transposeName(c.name, s), label: c.label && transposeName(c.label, s) } : { ...c }));
+    if (cuts.length) cs = cutScore({ notes: [], chords: cs, duration: song?.duration || engine.score.duration }, cuts).chords || [];
+    return cs;
+  }
+  return [];
+}
+function leadHeadUI() {
+  const isLead = pageMode === 'lead';
+  for (const b of $('pageModeSeg').children) b.classList.toggle('on', b.dataset.m === pageMode);
+  $('pageTimeChip').hidden = isLead;
+  $('pageBar1').hidden = isLead;
+  $('leadKeyWrap').hidden = !isLead || !song || !!song.drill || !songKey;
+  $('leadNumsBtn').hidden = !isLead;
+  $('leadSizeWrap').hidden = !isLead;
+  $('leadColsBtn').hidden = !isLead;
+  $('pageCanvas').hidden = isLead;
+  $('pageSpacer').hidden = isLead;
+  $('leadBody').hidden = !isLead;
+  if (isLead) {
+    const curK = songKey ? transposeKey(songKey, keyShift) : keyInfo;
+    $('leadKeyVal').textContent = curK ? keyLabel(curK) : 'Key';
+    $('leadKeyDown').disabled = keyShift <= -6;
+    $('leadKeyUp').disabled = keyShift >= 6;
+    $('leadNumsBtn').classList.toggle('on', chordNums);
+    $('leadColsBtn').classList.toggle('on', leadCols === 2);
+    $('leadColsBtn').textContent = leadCols === 2 ? '1 col' : '2 col';
+    $('leadBody').style.setProperty('--ls-size', leadFontSize + 'px');
+    $('leadBody').classList.toggle('cols2', leadCols === 2);
+  }
+}
+function leadRender() {
+  if (!pageOn || pageMode !== 'lead' || !engine) return;
+  leadHeadUI();
+  const learned = loadLearned();
+  const curK = songKey ? transposeKey(songKey, keyShift) : (keyInfo || detectKey(engine.score.notes, engine.score.sheet?.key || ''));
+  const secs = map.map((s, idx) => ({ a: s.a, b: s.b, name: s.name, order: s.order, level: s.level, done: learned.has(s.group), idx }));
+  leadSheet = buildLeadSheet({
+    chords: leadChordsNow(),
+    lyrics: leadLyricsNow(),
+    sections: secs,
+    duration: engine.score.duration,
+    key: curK,
+    chordNums,
+  });
+  leadCur = { rowId: -1, chordIdx: -1, wordId: -1 };
+  const body = $('leadBody');
+  body.textContent = '';
+
+  if (!leadSheet.sections.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ls-empty';
+    empty.textContent = (audioChordsBusy || backing.status === 'decoding')
+      ? 'Listening to the recording for chords…'
+      : 'No chords or lyrics on this song yet. Switch to Sheet music, or paste/find a chord tab.';
+    body.append(empty);
+    leadFootUI();
+    return;
+  }
+
+  const makeChordBtn = (c) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ls-c' + (leadSelChord && Math.abs(leadSelChord.t - c.t) < 0.08 ? ' sel' : '');
+    btn.dataset.chord = String(c.idx);
+    btn.append(document.createTextNode(c.label));
+    if (c.num) {
+      const n = document.createElement('span');
+      n.className = 'ls-num';
+      n.textContent = c.num;
+      btn.append(n);
+    }
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      leadSelChord = (leadSelChord && Math.abs(leadSelChord.t - c.t) < 0.08) ? null : c;
+      leadSyncSel();
+      leadFootUI();
+    };
+    return btn;
+  };
+
+  for (const sec of leadSheet.sections) {
+    const card = document.createElement('section');
+    card.className = 'ls-sec';
+    if (sec.name || sec.partIdx >= 0) {
+      const head = document.createElement('div');
+      head.className = 'ls-sech';
+      const pill = document.createElement('span');
+      pill.className = 'ls-pill';
+      pill.style.setProperty('--c', LEVEL_COL_LS[sec.level] || LEVEL_COL_LS[0]);
+      if (sec.order != null) {
+        const num = document.createElement('i');
+        num.textContent = String(sec.order);
+        pill.append(num);
+      }
+      pill.append(document.createTextNode((sec.name || 'Section') + (sec.done ? ' ✓' : '')));
+      head.append(pill);
+      if (sec.partIdx >= 0) {
+        const acts = document.createElement('div');
+        acts.className = 'ls-sec-acts';
+        const playSec = document.createElement('button');
+        playSec.type = 'button'; playSec.textContent = '▶ Play';
+        playSec.onclick = () => {
+          engine.loop = null;
+          engine.seek(sec.t0); piano.stopAll();
+          if (!engine.playing) togglePlay();
+          pageUserScroll = 0;
+        };
+        const learnSec = document.createElement('button');
+        learnSec.type = 'button'; learnSec.textContent = 'Learn';
+        learnSec.onclick = () => { closePage(); if (sel !== sec.partIdx) selectPart(sec.partIdx); };
+        acts.append(playSec, learnSec);
+        head.append(acts);
+      }
+      card.append(head);
+    }
+
+    for (const row of sec.rows) {
+      if (row.kind === 'bars') {
+        const div = document.createElement('div');
+        div.className = 'ls-bars';
+        div.dataset.row = String(row.id);
+        row.chords.forEach((c, ci) => {
+          if (ci > 0) {
+            const sep = document.createElement('span');
+            sep.className = 'ls-bar-sep'; sep.textContent = '|';
+            div.append(sep);
+          }
+          div.append(makeChordBtn(c));
+        });
+        div.onclick = () => {
+          engine.seek(row.t0); piano.stopAll();
+          if (!engine.playing) togglePlay();
+          pageUserScroll = 0;
+          leadUpdateActive(true);
+        };
+        card.append(div);
+      } else {
+        const div = document.createElement('div');
+        div.className = 'ls-line';
+        div.dataset.row = String(row.id);
+        const anyChord = row.words.some((w) => w.chords.length);
+        for (const w of row.words) {
+          const ws = document.createElement('span');
+          ws.className = 'ls-w';
+          if (anyChord) {
+            const ch = document.createElement('span');
+            ch.className = 'ls-ch';
+            for (const c of w.chords) ch.append(makeChordBtn(c));
+            ws.append(ch);
+          }
+          const txt = document.createElement('span');
+          txt.className = 'ls-txt' + (w.unsure ? ' unsure' : '');
+          txt.dataset.word = String(w.id);
+          txt.textContent = w.text;
+          ws.append(txt);
+          div.append(ws);
+        }
+        div.onclick = () => {
+          engine.seek(row.t0); piano.stopAll();
+          if (!engine.playing) togglePlay();
+          pageUserScroll = 0;
+          leadUpdateActive(true);
+        };
+        card.append(div);
+      }
+    }
+    body.append(card);
+  }
+  leadUpdateActive(false);
+  leadFootUI();
+}
+function leadSyncSel() {
+  const body = $('leadBody');
+  for (const el of body.querySelectorAll('.ls-c.sel')) el.classList.remove('sel');
+  if (leadSelChord) {
+    const el = body.querySelector(`.ls-c[data-chord="${leadSelChord.idx}"]`);
+    if (el) el.classList.add('sel');
+  }
+}
+function leadUpdateActive(scrollIfNeeded) {
+  if (!pageOn || pageMode !== 'lead' || !leadSheet || !engine) return;
+  const active = (engine.playing || engine.time > 0.05) ? activeLeadPos(leadSheet, engine.time) : { rowId: -1, chordIdx: -1, wordId: -1 };
+  const body = $('leadBody');
+  if (active.rowId !== leadCur.rowId) {
+    if (leadCur.rowId >= 0) body.querySelector(`[data-row="${leadCur.rowId}"]`)?.classList.remove('cur');
+    const nextEl = active.rowId >= 0 ? body.querySelector(`[data-row="${active.rowId}"]`) : null;
+    if (nextEl) {
+      nextEl.classList.add('cur');
+      if (scrollIfNeeded && performance.now() - pageUserScroll > 2500) {
+        const box = $('pageScroll');
+        const r = nextEl.getBoundingClientRect(), br = box.getBoundingClientRect();
+        if (r.top < br.top + 24 || r.bottom > br.bottom - 48) {
+          pageAutoScroll = true;
+          box.scrollTop = Math.max(0, box.scrollTop + (r.top - br.top) - br.height * 0.28);
+        }
+      }
+    }
+  }
+  if (active.chordIdx !== leadCur.chordIdx) {
+    if (leadCur.chordIdx >= 0) body.querySelector(`.ls-c[data-chord="${leadCur.chordIdx}"]`)?.classList.remove('cur');
+    if (active.chordIdx >= 0) body.querySelector(`.ls-c[data-chord="${active.chordIdx}"]`)?.classList.add('cur');
+  }
+  if (active.wordId !== leadCur.wordId) {
+    if (leadCur.wordId >= 0) body.querySelector(`.ls-txt[data-word="${leadCur.wordId}"]`)?.classList.remove('cur');
+    if (active.wordId >= 0) body.querySelector(`.ls-txt[data-word="${active.wordId}"]`)?.classList.add('cur');
+  }
+  leadCur = active;
+}
+function leadEditChord(chord, newLabel) {
+  if (!song || !chord) return;
+  const rawT = +fromCut(chord.t, cutsNow()).toFixed(3);
+  const s = shiftNow();
+  const ce = loadChordEdits();
+  // Match any existing edit key near rawT so re-editing replaces it cleanly.
+  const existing = Object.keys(ce).find((k) => Math.abs(+k - rawT) < 0.12);
+  const keyT = existing ?? rawT.toFixed(3);
+  if (!newLabel) {
+    ce[keyT] = '';
+  } else {
+    const nativeLabel = s ? transposeName(newLabel, -s) : newLabel;
+    ce[keyT] = nativeLabel;
+  }
+  saveChordEdits(ce);
+  restoreLayer();
+  refresh(compose());
+  leadSelChord = null;
+  leadRender();
+}
+function leadFootUI() {
+  const foot = $('pageFoot');
+  const el = (tag, text, cls, on) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; if (on) e.onclick = on; if (tag === 'button') e.type = 'button'; return e; };
+  if (!engine) return;
+  if (!leadSelChord) {
+    const what = el('div', null, 'what');
+    const bits = [];
+    if (localStorage['player.sheetFor:' + (song?.title || '')]) bits.push('Tab chords');
+    else if (layer?.fromAudio) bits.push('Chords heard from recording');
+    else if (layer?.heard) bits.push('Chords from notes');
+    const L = leadLyricsNow();
+    if (L.length && L[0]?.note) bits.push(L[0].note);
+    else if (L.length) bits.push('Lyrics');
+    what.innerHTML = '<b>Tap a line</b> to jump &amp; play, or <b>tap a chord</b> to edit it.' + (bits.length ? ' · ' + bits.join(' · ') : '');
+    foot.replaceChildren(what);
+    return;
+  }
+  const c = leadSelChord;
+  const what = el('div', null, 'what');
+  what.innerHTML = `<b></b> at ${fmt(c.t)}` + (c.num ? ` (${c.num})` : '');
+  what.querySelector('b').textContent = c.label;
+  const out = [what];
+  out.push(el('button', '▶ Play from here', '', () => {
+    engine.seek(c.t); piano.stopAll();
+    if (!engine.playing) togglePlay();
+    pageUserScroll = 0;
+  }));
+  if (song) {
+    const inp = el('input'); inp.id = 'pageName'; inp.type = 'text'; inp.value = c.label; inp.placeholder = 'e.g. G7';
+    inp.style.width = '7.5em';
+    const save = () => {
+      const v = inp.value.trim();
+      if (!v) return;
+      if (!parseChord(v)) { toast('Try a chord like G, Bm7, or D/F#'); return; }
+      leadEditChord(c, v);
+    };
+    inp.onkeydown = (e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') { leadSelChord = null; leadSyncSel(); leadFootUI(); } };
+    out.push(inp, el('button', 'Save', 'go', save), el('button', 'Remove', '', () => leadEditChord(c, '')));
+  }
+  out.push(el('button', '✕', '', () => { leadSelChord = null; leadSyncSel(); leadFootUI(); }));
+  foot.replaceChildren(...out);
+}
+function setPageMode(mode) {
+  pageMode = mode === 'sheet' ? 'sheet' : 'lead';
+  storeSet('player.pageMode', pageMode);
+  pageSel = null; pageNaming = false; leadSelChord = null;
+  leadHeadUI();
+  if (pageMode === 'lead') {
+    leadRender();
+    leadUpdateActive(true);
+  } else {
+    pageP = null;
+    pageTimeUI(); pageFootUI(); pageDraw();
+  }
+}
+for (const b of $('pageModeSeg').children) b.onclick = () => setPageMode(b.dataset.m);
+$('leadKeyDown').onclick = () => setShift(keyShift - 1);
+$('leadKeyUp').onclick = () => setShift(keyShift + 1);
+$('leadNumsBtn').onclick = () => {
+  chordNums = !chordNums;
+  $('chordNums').checked = chordNums;
+  applyControls();
+  leadRender();
+};
+$('leadSizeDown').onclick = () => {
+  leadFontSize = Math.max(14, leadFontSize - 2);
+  storeSet('player.leadSize', String(leadFontSize));
+  leadHeadUI();
+};
+$('leadSizeUp').onclick = () => {
+  leadFontSize = Math.min(28, leadFontSize + 2);
+  storeSet('player.leadSize', String(leadFontSize));
+  leadHeadUI();
+};
+$('leadColsBtn').onclick = () => {
+  leadCols = leadCols === 2 ? 1 : 2;
+  storeSet('player.leadCols', String(leadCols));
+  leadHeadUI();
+};
 function pageEngrave() {
   const sc = engine.score, key = keyInfo || detectKey(sc.notes, sc.sheet?.key || ''), easy = $('rhythm').value === 'easy';
   const id = (key?.sig ?? '') + ':' + easy;
@@ -3017,6 +3352,12 @@ function pageDraw() {
 /** While playing: draw every frame, and keep the line you're on in view (unless you just scrolled). */
 function pageFrame() {
   setText('pagePlay', engine.playing ? '❚❚ Pause' : '▶ Play');
+  if (pageMode === 'lead') {
+    if (!engine.playing) { if (pageFrame.was) leadUpdateActive(false); pageFrame.was = false; return; }
+    pageFrame.was = true;
+    leadUpdateActive(true);
+    return;
+  }
   if (!engine.playing) { if (pageFrame.was) pageDraw(); pageFrame.was = false; return; }
   pageFrame.was = true;
   const P = pageLayoutNow(), box = $('pageScroll');
@@ -3145,12 +3486,25 @@ $('bar1Fwd').onclick = () => setMeter((o) => { o.shift += 1; });
 function openPage() {
   if (!engine) return;
   menu(null); pop('opts', false);
-  pageOn = true; pageSel = null; pageNaming = false; pageP = null;
+  if (onrampOpen) closeOnramp({ restore: true });
+  pageOn = true; pageSel = null; pageNaming = false; pageP = null; leadSelChord = null;
+  // Default to Lead sheet when the song has chords or lyrics, else Sheet music (unless user picked a mode)
+  if (!localStorage['player.pageMode']) {
+    pageMode = (leadChordsNow().length || leadLyricsNow().length) ? 'lead' : 'sheet';
+  }
   $('page').hidden = false;
   $('lyricSync').hidden = true;
   keyBarUI();
   $('pageTitle').textContent = engine.score.title;
-  pageTimeUI(); pageFootUI();
+  pageTimeUI();
+  leadHeadUI();
+  if (pageMode === 'lead') {
+    leadRender();
+    pageUserScroll = 0;
+    leadUpdateActive(true);
+    return;
+  }
+  pageFootUI();
   // start at the line you're on
   const P = pageLayoutNow(), b = beatPos(engine.score.beats || [], Math.max(0, engine.time));
   const sys = P.systems.find((q) => b >= q.bA - 1e-6 && b < q.bB);
@@ -3167,11 +3521,11 @@ $('pageBtn').onclick = openPage;
 $('pageOpen').onclick = openPage;
 $('pageClose').onclick = closePage;
 $('pagePlay').onclick = () => togglePlay();
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && pageOn) { if (pageSel) { pageSel = null; pageNaming = false; pageFootUI(); pageDraw(); } else closePage(); } });
-addEventListener('resize', () => { if (pageOn) { pageP = null; pageDraw(); } });
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && pageOn) { if (leadSelChord) { leadSelChord = null; leadSyncSel(); leadFootUI(); } else if (pageSel) { pageSel = null; pageNaming = false; pageFootUI(); pageDraw(); } else closePage(); } });
+addEventListener('resize', () => { if (pageOn && pageMode === 'sheet') { pageP = null; pageDraw(); } });
 $('pageScroll').addEventListener('scroll', () => {
   if (pageAutoScroll) pageAutoScroll = false; else pageUserScroll = performance.now();
-  pageDraw();
+  if (pageMode === 'sheet') pageDraw();
 }, { passive: true });
 $('pageCanvas').addEventListener('click', (e) => {
   if (!engine || pageNaming) return;
