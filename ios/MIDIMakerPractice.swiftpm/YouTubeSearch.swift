@@ -3,36 +3,6 @@ import AVKit
 import SwiftUI
 import WebKit
 
-/// A YouTube video from the Mac's /api/search, best match for "the song itself" first.
-struct YTResult: Identifiable, Decodable, Hashable {
-    let id: String
-    let title: String
-    let channel: String
-    let views: Int?
-    let duration: Double?
-    let thumb: String
-    let official: Bool
-
-    var link: String { "https://www.youtube.com/watch?v=\(id)" }
-
-    var details: String {
-        var parts: [String] = []
-        if !channel.isEmpty { parts.append(channel) }
-        if let v = views { parts.append(Self.short(v) + " views") }
-        if let d = duration, d > 0 { parts.append(String(format: "%d:%02d", Int(d) / 60, Int(d) % 60)) }
-        return parts.joined(separator: " · ")
-    }
-
-    static func short(_ n: Int) -> String {
-        switch n {
-        case 1_000_000_000...: return String(format: "%.1fB", Double(n) / 1e9).replacingOccurrences(of: ".0B", with: "B")
-        case 1_000_000...: return String(format: "%.1fM", Double(n) / 1e6).replacingOccurrences(of: ".0M", with: "M")
-        case 1_000...: return "\(n / 1000)K"
-        default: return "\(n)"
-        }
-    }
-}
-
 /// Search from the Mac server (it runs yt-dlp; no API key). Type-ahead is YouTubeSuggest, on this device.
 enum YouTubeSearchAPI {
     private static func get(_ path: String, q: String, backend: String, key: String, timeout: TimeInterval) async throws -> Data {
@@ -112,6 +82,177 @@ struct YTResultRow: View {
         }
         .contentShape(Rectangle())
     }
+}
+
+/// Plays one search result's sound in the list itself, so songs can be tried without leaving it.
+@MainActor
+final class ListPreview: ObservableObject {
+    enum Phase: Equatable { case loading, playing, paused, failed }
+    @Published private(set) var id: String?
+    @Published private(set) var phase = Phase.paused
+    @Published var time = 0.0
+    @Published private(set) var length = 0.0
+    /// True while the slider is held, so playback doesn't pull it back.
+    var scrubbing = false
+
+    private var player: AVPlayer?
+    private var ticker: Any?
+    private var status: NSKeyValueObservation?
+    private var ended: NSObjectProtocol?
+    private var task: Task<Void, Never>?
+
+    /// Play, or pause and carry on if this one is already up.
+    func toggle(_ v: YTResult) {
+        if id == v.id, let player {
+            if phase == .playing { player.pause(); phase = .paused } else {
+                if length > 0 && time >= length - 0.5 { seek(to: 0) }
+                AudioWake.activateSession(); player.play(); phase = .playing
+            }
+            return
+        }
+        if id == v.id && phase == .loading { stop(); return }
+        clear()
+        id = v.id; phase = .loading; time = 0; length = v.duration ?? 0
+        task = Task {
+            do {
+                let stream = try await YouTubeDirect.previewStream(for: v.id)
+                guard !Task.isCancelled, id == v.id else { return }
+                start(stream.url, userAgent: stream.userAgent)
+            } catch {
+                guard !Task.isCancelled, id == v.id else { return }
+                phase = .failed
+            }
+        }
+    }
+
+    private func start(_ url: URL, userAgent: String) {
+        AudioWake.activateSession()
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": ["User-Agent": userAgent]]))
+        item.preferredPeakBitRate = 600_000  // only the sound is used, so take the smallest picture
+        let p = AVPlayer(playerItem: item)
+        status = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let failed = item.status == .failed, ready = item.status == .readyToPlay
+            Task { @MainActor in
+                guard let self, self.player?.currentItem === item else { return }
+                if failed { self.clear(); self.phase = .failed } else if ready && self.phase == .loading { self.phase = .playing }
+            }
+        }
+        ended = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.phase = .paused }
+        }
+        ticker = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 2), queue: .main) { [weak self] t in
+            Task { @MainActor in
+                guard let self, !self.scrubbing, self.player != nil else { return }
+                self.time = max(0, t.seconds.isFinite ? t.seconds : 0)
+            }
+        }
+        player = p
+        p.play()
+    }
+
+    func seek(to t: Double) {
+        time = t
+        player?.seek(to: CMTime(seconds: t, preferredTimescale: 600))
+    }
+
+    /// Stops and forgets the song (the screen closed, or a new search).
+    func stop() {
+        let was = id != nil
+        clear()
+        id = nil; phase = .paused; time = 0; length = 0
+        if was { AudioWake.wake() }
+    }
+
+    private func clear() {
+        task?.cancel(); task = nil
+        status?.invalidate(); status = nil
+        if let ended { NotificationCenter.default.removeObserver(ended) }
+        ended = nil
+        if let ticker { player?.removeTimeObserver(ticker) }
+        ticker = nil
+        player?.pause(); player?.replaceCurrentItem(with: nil); player = nil
+        scrubbing = false
+    }
+}
+
+/// A search result you can listen to and make right in the list: tap it to play, drag the slider to skip ahead, Make to add it.
+struct YTSongRow: View {
+    let video: YTResult
+    @ObservedObject var preview: ListPreview
+    let made: Bool
+    var onMake: () -> Void
+    var onWatch: () -> Void
+    @AppStorage(KeysTheme.lightKey) private var light = false
+
+    private var mine: Bool { preview.id == video.id }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 12) {
+                Button { preview.toggle(video) } label: {
+                    HStack(spacing: 12) {
+                        AsyncImage(url: URL(string: video.thumb)) { img in img.resizable().scaledToFill() } placeholder: {
+                            Rectangle().fill(.secondary.opacity(0.2))
+                        }
+                        .frame(width: 96, height: 54)
+                        .overlay(Color.black.opacity(mine ? 0.45 : 0.15))
+                        .overlay { playMark }
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(video.title).font(.subheadline).lineLimit(2).foregroundStyle(.primary)
+                            HStack(spacing: 4) {
+                                if video.official { Image(systemName: "checkmark.seal.fill").foregroundStyle(KeysTheme.accent(light)) }
+                                Text(video.details).lineLimit(1)
+                            }
+                            .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel((mine && preview.phase == .playing ? "Pause " : "Play ") + video.title)
+                if made {
+                    Label("Added", systemImage: "checkmark").font(.subheadline.weight(.semibold))
+                        .foregroundStyle(KeysTheme.accent(light))
+                } else {
+                    Button(action: onMake) { Text("Make").font(.subheadline.weight(.semibold)) }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                        .tint(KeysTheme.accent(light))
+                        .foregroundStyle(Color(red: 0.04, green: 0.06, blue: 0.13))
+                        .accessibilityLabel("Make " + video.title)
+                }
+            }
+            if mine {
+                HStack(spacing: 10) {
+                    if preview.phase == .failed {
+                        Text("This one won't play here.").font(.caption).foregroundStyle(.secondary)
+                        Spacer()
+                    } else {
+                        Text(Self.clock(preview.time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        Slider(value: $preview.time, in: 0...max(preview.length, 1)) { held in
+                            preview.scrubbing = held
+                            if !held { preview.seek(to: preview.time) }
+                        }
+                        .disabled(preview.phase == .loading || preview.length <= 0)
+                        .accessibilityLabel("Position")
+                    }
+                    Button("Watch", action: onWatch).font(.caption.weight(.semibold)).buttonStyle(.borderless)
+                }
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder private var playMark: some View {
+        if mine && preview.phase == .loading { ProgressView().tint(.white) } else {
+            Image(systemName: mine && preview.phase == .playing ? "pause.fill" : "play.fill")
+                .font(.title3).foregroundStyle(.white).shadow(radius: 3)
+        }
+    }
+
+    private static func clock(_ t: Double) -> String { String(format: "%d:%02d", Int(t) / 60, Int(t) % 60) }
 }
 
 /// Watch a search result before building it: YouTube's embedded player, plus "Make this song".
