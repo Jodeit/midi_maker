@@ -78,3 +78,57 @@ export function splitByPitch(notes, split = 60) {
 const NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 export const noteName = (p) => NAMES[p % 12] + (Math.floor(p / 12) - 1);
 export const isBlack = (p) => [1, 3, 6, 8, 10].includes(p % 12);
+
+/**
+ * Clean Demucs/Transkun transcription ghost notes (2-frame <55 ms bleed blips, pre-echoes,
+ * quiet zero-gap vibrato re-trigger chains, and ultra-quiet bleed) while preserving real passages.
+ */
+export function cleanGhostNotes(notes) {
+  if (!notes || notes.length < 12) return notes || [];
+  const vels = notes.map((n) => Math.round((n.v ?? 0.7) * 127)).sort((a, b) => a - b);
+  const medV = vels[vels.length >> 1];
+  const quietCut = Math.min(30, Math.floor(medV * 0.48));
+  const loudBlip = Math.max(72, medV + 14);
+  const stutterVel = Math.max(42, Math.floor(medV * 0.68));
+
+  const byPitch = new Map();
+  for (const n of notes) {
+    if (!byPitch.has(n.p)) byPitch.set(n.p, []);
+    byPitch.get(n.p).push({ ...n, _vel: Math.round((n.v ?? 0.7) * 127), _lastT: n.t });
+  }
+  const merged = [];
+  for (const list of byPitch.values()) {
+    list.sort((a, b) => a.t - b.t);
+    const out = [];
+    for (const cur of list) {
+      if (out.length) {
+        const prev = out[out.length - 1];
+        const gap = cur.t - (prev.t + prev.d);
+        const dt = cur.t - prev._lastT;
+        if (prev.d < 0.09 && dt < 0.12 && cur._vel >= prev._vel - 4) {
+          out[out.length - 1] = cur;
+          continue;
+        }
+        if (gap < 0.045 && dt < 0.19 && cur._vel < stutterVel && cur._vel <= prev._vel + 6) {
+          prev.d = Math.max(prev.d, cur.t + cur.d - prev.t);
+          prev._vel = Math.max(prev._vel, cur._vel);
+          prev.v = Math.max(prev.v ?? 0.7, cur.v ?? 0.7);
+          prev._lastT = cur.t;
+          continue;
+        }
+      }
+      out.push(cur);
+    }
+    merged.push(...out);
+  }
+  const kept = [];
+  for (const n of merged) {
+    if (n.d < 0.04) continue;
+    if (n.d < 0.055 && n._vel < loudBlip) continue;
+    if (n._vel < quietCut) continue;
+    if (n._vel < quietCut + 4 && n.d < 0.18) continue;
+    const { _vel, _lastT, ...rest } = n;
+    kept.push(rest);
+  }
+  return kept.sort((a, b) => a.t - b.t || a.p - b.p);
+}

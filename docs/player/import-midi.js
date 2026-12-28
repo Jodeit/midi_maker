@@ -1,4 +1,4 @@
-import { buildScore } from './score.js';
+import { buildScore, cleanGhostNotes } from './score.js';
 
 /** Standard MIDI file bytes -> score. Uses the @tonejs/midi global (loaded by player.html). */
 export function importMidi(bytes, title) {
@@ -21,6 +21,11 @@ export function importMidi(bytes, title) {
     tempos: (m.header.tempos || []).length,
     onGrid: ticks.length ? on / ticks.length : 0,
   };
+  // Unquantized audio transcriptions (Transkun/Demucs) carry 2-frame bleed blips and vibrato stutter chains;
+  // clean them on load (written/demo MIDIs sit on grid and pass through untouched).
+  if (score.midi.onGrid < 0.7 && score.notes.length >= 20) {
+    score.notes = cleanGhostNotes(score.notes);
+  }
   // midi_maker metadata embedded in track 0: lead-in trim (server/pipeline.py), plus optional demo sections/chords/key
   const sections = [], chords = [];
   for (const e of m.header.meta || []) {

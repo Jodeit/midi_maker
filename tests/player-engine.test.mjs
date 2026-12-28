@@ -177,3 +177,33 @@ for (const style of ['block', 'pulse', 'pop', 'arpeggio', 'ballad']) {
   for (const t of a.tracks) for (const n of t.notes) assert.ok(n.d > 0 && n.t + n.d <= a.duration + 1e-6 && n.p >= 28 && n.p <= 88, style);
 }
 console.log('chord sheet tests passed');
+
+// ghost-note cleaner (score.js): drops 2-frame bleed blips, pre-echoes, vibrato stutters, and quiet bleed
+{
+  const { cleanGhostNotes } = await import('../docs/player/score.js');
+  const v = (x) => x / 127;
+  const base = Array.from({ length: 14 }, (_, i) => ({ t: 20 + i * 0.5, d: 0.4, p: 60 + (i % 4), v: v(64), hand: 'R' }));
+  const sample = [
+    ...base,
+    { t: 0.57, d: 0.042, p: 58, v: v(48), hand: 'R' }, // pre-echo blip right before real note
+    { t: 0.64, d: 0.45, p: 58, v: v(57), hand: 'R' },  // real note -> kept
+    { t: 2.00, d: 0.046, p: 33, v: v(55), hand: 'L' }, // 2-frame sub-bass hum blip -> dropped
+    { t: 3.00, d: 0.25, p: 51, v: v(20), hand: 'L' },  // ultra-quiet bleed -> dropped
+    // 4-fragment quiet vibrato stutter chain on D4 -> merged into 1 held note
+    { t: 10.64, d: 0.146, p: 62, v: v(35), hand: 'R' },
+    { t: 10.79, d: 0.136, p: 62, v: v(37), hand: 'R' },
+    { t: 10.92, d: 0.137, p: 62, v: v(37), hand: 'R' },
+    { t: 11.06, d: 0.164, p: 62, v: v(31), hand: 'R' },
+    // Loud accented staccato -> kept
+    { t: 15.00, d: 0.048, p: 72, v: v(86), hand: 'R' },
+  ];
+  const cleaned = cleanGhostNotes(sample);
+  assert.equal(cleaned.filter((n) => n.p === 58).length, 1, 'pre-echo removed, real Bb3 kept');
+  assert.equal(cleaned.filter((n) => n.p === 33).length, 0, '2-frame sub-bass blip dropped');
+  assert.equal(cleaned.filter((n) => n.p === 51).length, 0, 'quiet bleed dropped');
+  const d4 = cleaned.filter((n) => n.p === 62 && n.t < 20);
+  assert.equal(d4.length, 1, 'vibrato stutter chain merged into one note');
+  assert.ok(d4[0].d > 0.55, 'merged duration spans full chain: ' + d4[0].d);
+  assert.equal(cleaned.filter((n) => n.p === 72).length, 1, 'loud accented staccato preserved');
+}
+console.log('ghost note cleaner tests passed');

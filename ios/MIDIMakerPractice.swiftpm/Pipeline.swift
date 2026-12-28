@@ -124,7 +124,7 @@ enum Pipeline {
 
             // 3. Hands + MIDI
             update("Splitting hands", 1)
-            let notes = found.notes
+            let notes = Transkun.cleanGhostNotes(found.notes)
             let (rh, lh) = Hands.split(notes.filter { $0.pitch > 0 })
             try MIDIFile.write(right: rh, left: lh).write(to: staged.midiURL)
 
@@ -198,7 +198,8 @@ enum Pipeline {
             opt.style = style
             let found = try writeNotes(mix, opt, parts: song) { update(stage, $0) }
             try Task.checkCancellation()
-            let (rh, lh) = Hands.split(found.notes.filter { $0.pitch > 0 })
+            let cleaned = Transkun.cleanGhostNotes(found.notes)
+            let (rh, lh) = Hands.split(cleaned.filter { $0.pitch > 0 })
             let new = dir.appendingPathComponent("out.mid")
             try MIDIFile.write(right: rh, left: lh).write(to: new)
             _ = try FileManager.default.replaceItemAt(song.midiURL, withItemAt: new)

@@ -249,6 +249,63 @@ public final class Transkun {
         return notes.sorted(by: sortKey).filter { $0.start < $0.end }
     }
 
+    /// Removes common Demucs/Transkun transcription ghost notes while preserving real musical passages:
+    /// 1) Pre-echo blips immediately preceding a louder strike of the same pitch,
+    /// 2) Quiet zero-gap vibrato/bleed stutter chains on the same pitch (merged into one held note),
+    /// 3) Sub-55 ms 1-2 frame bleed blips (unless accented) and ultra-quiet background bleed.
+    static func cleanGhostNotes(_ input: [TranscribedNote]) -> [TranscribedNote] {
+        let pedals = input.filter { $0.pitch <= 0 }
+        let raw = input.filter { $0.pitch > 0 }
+        guard raw.count >= 12 else { return input }
+        let vels = raw.map(\.velocity).sorted()
+        let medV = vels[vels.count / 2]
+        let quietCut = min(30, Int(Double(medV) * 0.48))
+        let loudBlip = max(72, medV + 14)
+        let stutterVel = max(42, Int(Double(medV) * 0.68))
+
+        var byPitch: [Int: [TranscribedNote]] = [:]
+        for n in raw { byPitch[n.pitch, default: []].append(n) }
+
+        var merged: [TranscribedNote] = []
+        merged.reserveCapacity(raw.count)
+        for (_, list) in byPitch {
+            let sorted = list.sorted(by: sortKey)
+            var out: [(note: TranscribedNote, lastStart: Double)] = []
+            for cur in sorted {
+                if !out.isEmpty {
+                    let prev = out[out.count - 1].note
+                    let prevDur = prev.end - prev.start
+                    let gap = cur.start - prev.end
+                    let dt = cur.start - out[out.count - 1].lastStart
+                    // Pre-echo blip immediately before the real strike of the same pitch
+                    if prevDur < 0.09 && dt < 0.12 && cur.velocity >= prev.velocity - 4 {
+                        out[out.count - 1] = (cur, cur.start)
+                        continue
+                    }
+                    // Quiet zero-gap vibrato/bleed re-trigger chain -> merge into one held note
+                    if gap < 0.045 && dt < 0.19 && cur.velocity < stutterVel && cur.velocity <= prev.velocity + 6 {
+                        out[out.count - 1].note.end = max(prev.end, cur.end)
+                        out[out.count - 1].note.velocity = max(prev.velocity, cur.velocity)
+                        out[out.count - 1].lastStart = cur.start
+                        continue
+                    }
+                }
+                out.append((cur, cur.start))
+            }
+            for item in out { merged.append(item.note) }
+        }
+
+        let kept = merged.filter { n in
+            let dur = n.end - n.start
+            if dur < 0.04 { return false }
+            if dur < 0.055 && n.velocity < loudBlip { return false }
+            if n.velocity < quietCut { return false }
+            if n.velocity < quietCut + 4 && dur < 0.18 { return false }
+            return true
+        }
+        return (pedals + kept).sorted(by: sortKey)
+    }
+
     // MARK: - One 16 s segment
 
     private func predictSegment(_ features: MLMultiArray) throws -> (MLMultiArray, MLMultiArray, MLMultiArray, MLMultiArray) {
