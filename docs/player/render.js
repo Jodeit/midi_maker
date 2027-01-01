@@ -292,8 +292,9 @@ export function draw(g, W, H, v) {
       let base = bot - 5;
       if (mark && bot > 20) { // laptop keys: the letter to press, where the note meets the keyboard
         const f0 = g.font;
-        g.font = `800 ${Math.round(Math.min(22, k.w * 0.5))}px system-ui, sans-serif`;
-        g.fillStyle = T.label; g.fillText(v.laptop.label(n), k.x + k.w / 2, base - 2);
+        const key = v.laptop.label(n);
+        g.font = `800 ${Math.round(Math.min(22, k.w * (key.length > 1 ? 0.27 : 0.5)))}px system-ui, sans-serif`;
+        g.fillStyle = T.label; g.fillText(key, k.x + k.w / 2, base - 2);
         g.font = f0; base -= 22;
       }
       if (v.fingers && f && !(v.laptop && mode === 'auto') && base - top > 10 && k.w > 10) { // finger number in a small disc where the note meets the keys
@@ -483,10 +484,8 @@ export function drawKeys(g, W, H, v) {
 export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, waitAt = null, opts = {}) {
   const out = { R: null, L: null };
   if (!score?.notes?.length || !lay?.keys) return out;
-  const loop = opts.loop || null, F = opts.finger || ((n) => n.f);
-  // opts.rest(hand, x): where a finger with no note of its own rests, near x
-  // opts.keyOf(note): its key's place when it isn't a piano key (laptop keys)
-  const keyX = (n) => { const k = opts.keyOf ? opts.keyOf(n) : lay.keys.get(n.p); return k ? { x: k.x + k.w / 2, black: k.black } : null; };
+  const loop = opts.loop || null, F = (n) => n.f;
+  const keyX = (n) => { const k = lay.keys.get(n.p); return k ? { x: k.x + k.w / 2, black: k.black } : null; };
 
   for (const h of ['R', 'L']) {
     const show = opts.previewHands ? opts.previewHands.includes(h) : hands[h] === 'you';
@@ -565,7 +564,6 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
       if (prev && next) x = prev.x + ((f - prev.f) / (next.f - prev.f)) * (next.x - prev.x);
       else if (prev) x = prev.x + (f - prev.f) * step * dir;
       else x = next.x + (f - next.f) * step * dir;
-      if (opts.rest) x = opts.rest(h, x);
       fingers.push({ f, x, black: false, p: null, active: false, waiting: false });
     }
     const palmX = fingers[1].x * 0.25 + fingers[2].x * 0.5 + fingers[3].x * 0.25;
