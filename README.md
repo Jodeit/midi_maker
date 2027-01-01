@@ -34,6 +34,23 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 
 Engine tests: `node tests/player-engine.test.mjs`.
 
+## Quest (WebXR + thumb microgestures)
+
+`docs/quest.html` puts the practice player's falling-notes canvas on a panel in
+front of you in the Quest Browser (passthrough where `immersive-ar` is
+available) and wires Meta's thumb microgestures — thumb tap/swipe on the side
+of your curled index finger, exposed by Quest Browser as buttons 5–9 on each
+hand's emulated gamepad — to the player:
+
+- **tap** play/pause · **swipe left/right** seek ∓5s · **swipe forward/back** speed ±5%
+
+Open the GitHub Pages URL + `/quest.html` in Quest Browser, load a song in the
+embedded player, then **Enter VR**. No native build or sideloading: the mapping
+lives in `docs/player/microgestures.js` (unit-tested in
+`tests/microgestures.test.mjs`). Still to verify on a real headset: panel
+placement/size, gesture feel while hands are on a real piano, and whether
+passthrough keeps the physical keyboard readable under the panel.
+
 ## Setup (once, on your Mac)
 
 ```bash

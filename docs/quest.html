@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIDI Maker — Quest</title>
+<style>
+  body { margin:0; font-family:system-ui,sans-serif; background:#111; color:#eee; }
+  header { display:flex; gap:1rem; align-items:center; padding:.6rem 1rem; flex-wrap:wrap; }
+  header p { margin:0; opacity:.85; font-size:.9rem; }
+  button { font-size:1rem; padding:.5rem 1rem; border-radius:.5rem; border:0; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:default; }
+  iframe { width:100vw; height:calc(100vh - 64px); border:0; display:block; background:#fff; }
+  #status { font-size:.85rem; opacity:.75; }
+</style>
+</head>
+<body>
+<header>
+  <button id="enter" disabled>Enter VR</button>
+  <p>Thumb on the side of your curled index finger:
+     <b>tap</b> play/pause · <b>swipe ◀ ▶</b> seek ∓5s · <b>swipe ▲ ▼</b> speed ±5%</p>
+  <span id="status">checking WebXR…</span>
+</header>
+<iframe id="player" src="player.html" title="MIDI Maker practice player"></iframe>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { MicrogestureEdges, GESTURE_ACTIONS, isHandSource } from './player/microgestures.js';
+
+const status = document.getElementById('status');
+const enterBtn = document.getElementById('enter');
+const frame = document.getElementById('player');
+
+// --- drive the existing player (same origin) -------------------------------
+const playerDoc = () => frame.contentDocument;
+const playerWin = () => frame.contentWindow;
+
+function act(action) {
+  const doc = playerDoc(), win = playerWin();
+  const engine = win?.__player?.engine;
+  if (!doc || !engine) return;
+  status.textContent = action;
+  if (action === 'toggle-play') doc.getElementById('play')?.click();
+  else if (action === 'seek-back' || action === 'seek-forward') {
+    const seek = doc.getElementById('seek');
+    seek.value = String(Math.max(0, engine.time + (action === 'seek-forward' ? 5 : -5)));
+    seek.dispatchEvent(new Event('input', { bubbles: true }));
+  } else if (action === 'speed-up' || action === 'speed-down') {
+    const speed = doc.getElementById('speed');
+    speed.value = String(Math.max(25, Math.min(150,
+      +speed.value + (action === 'speed-up' ? 5 : -5))));
+    speed.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+}
+
+// --- WebXR scene: the player's falling-notes canvas on a panel ------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.xr.enabled = true;
+renderer.setSize(2, 2); // real size comes from the headset
+document.body.appendChild(renderer.domElement);
+renderer.domElement.style.display = 'none';
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 50);
+
+let panel = null;
+function makePanel() {
+  const stage = playerDoc()?.getElementById('stage');
+  if (!stage) return false;
+  const texture = new THREE.CanvasTexture(stage);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  panel = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.4, 1.35),
+    new THREE.MeshBasicMaterial({ map: texture, transparent: true }));
+  panel.position.set(0, 1.45, -2.2); // in front, slightly above eye line
+  scene.add(panel);
+  return true;
+}
+
+// --- microgestures ----------------------------------------------------------
+const edges = { left: new MicrogestureEdges(), right: new MicrogestureEdges(), none: new MicrogestureEdges() };
+function pollGestures() {
+  const session = renderer.xr.getSession();
+  if (!session) return;
+  for (const source of session.inputSources) {
+    if (!isHandSource(source) || !source.gamepad) continue;
+    const detector = edges[source.handedness] || edges.none;
+    for (const gesture of detector.update(source.gamepad.buttons)) {
+      const action = GESTURE_ACTIONS[gesture];
+      if (action) act(action);
+    }
+  }
+}
+
+renderer.setAnimationLoop(() => {
+  pollGestures();
+  if (panel) panel.material.map.needsUpdate = true;
+  renderer.render(scene, camera);
+});
+
+// --- session ---------------------------------------------------------------
+async function init() {
+  if (!navigator.xr) { status.textContent = 'no WebXR in this browser — open in Quest Browser'; return; }
+  const ar = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
+  const vr = ar || await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
+  if (!vr) { status.textContent = 'immersive WebXR not supported here'; return; }
+  status.textContent = 'ready — load a song below, then Enter VR';
+  enterBtn.disabled = false;
+  enterBtn.onclick = async () => {
+    if (!panel && !makePanel()) { status.textContent = 'player still loading — try again in a second'; return; }
+    const session = await navigator.xr.requestSession(ar ? 'immersive-ar' : 'immersive-vr', {
+      optionalFeatures: ['local-floor', 'hand-tracking', 'bounded-floor'],
+    });
+    await renderer.xr.setSession(session);
+    status.textContent = 'in VR — tap thumb to index finger to play';
+  };
+}
+init();
+</script>
+</body>
+</html>
