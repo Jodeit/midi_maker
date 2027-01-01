@@ -1,5 +1,6 @@
 // Canvas drawing: falling notes above an on-screen keyboard. Pure drawing, no state.
 import { isBlack, noteName } from './score.js';
+import { column, drawLaptop } from './laptop.js';
 import { SOURCE_LETTER as SRC_LETTER, SOURCE_COLORS } from './sources.js';
 
 // Notes that have reached the keys fade to OLD_ALPHA over FADE_SEC; a held key settles to KEY_HELD of its colour.
@@ -250,18 +251,21 @@ export function draw(g, W, H, v) {
       if (n.t + n.d < v.time - 0.05) continue;
       const mode = v.hands[n.hand];
       if (mode === 'hide') continue;
-      const k = lay.keys.get(n.p);
+      const k = v.laptop ? column(lay, v.laptop.map, n) : lay.keys.get(n.p);
       if (!k || k.black !== pass) continue;
       const y1 = yOf(n.t), y0 = yOf(n.t + n.d);
-      const top = Math.max(-4, y0), bot = Math.min(rollH, y1);
-      if (bot <= top) continue;
+      const bot = Math.min(rollH, y1);
+      if (bot <= Math.max(-4, y0)) continue;
+      const mark = v.laptop && mode === 'you' && !n.hit && !n.miss; // room for its key's letter, however short the note
+      const top = Math.max(-4, mark ? Math.min(y0, bot - 26) : y0);
+      const f = v.laptop ? v.laptop.finger(n) : n.f;
       const pad = k.black ? 1 : 2;
       const srcCol = v.srcColors && n.src && T.src?.[n.src] ? (mode === 'auto' ? (T.srcDim?.[n.src] || T.src[n.src]) : T.src[n.src]) : null;
       const col = n.miss ? T.miss : srcCol || (mode === 'auto' ? T.dim[n.hand] : T.hand[n.hand]);
       const held = v.waitAt != null && mode === 'you' && !n.hit && Math.abs(n.t - v.waitAt) < 0.03;
       // once a note reaches the keys it fades, so the ones still coming (the new ones) stand out;
       // a note you played dims right away, one the song is waiting for stays bright
-      g.globalAlpha = held ? 1 : n.hit ? 0.3
+      g.globalAlpha = v.laptop && mode === 'auto' ? 0.35 : held ? 1 : n.hit ? 0.3
         : n.t > v.time ? 1 : Math.max(OLD_ALPHA, 1 - (v.time - n.t) / FADE_SEC * (1 - OLD_ALPHA));
       roundRect(g, k.x + pad, top, k.w - pad * 2, Math.max(4, bot - top), Math.min(8, k.w / 2.6));
       if (n.fill && !n.miss) { // fills (Part: Chords + fills) are lighter with a solid edge, so the chords stand out
@@ -286,11 +290,17 @@ export function draw(g, W, H, v) {
       } else if (v.editing && n.added) { g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 1; g.setLineDash([2, 3]); g.stroke(); g.setLineDash([]); }
       g.globalAlpha = 1;
       let base = bot - 5;
-      if (v.fingers && n.f && bot - top > 15 && k.w > 10) { // finger number in a small disc where the note meets the keys
-        const r = Math.max(6, Math.min(9, k.w * 0.4)), cy = bot - r - 3;
+      if (mark && bot > 20) { // laptop keys: the letter to press, where the note meets the keyboard
+        const f0 = g.font;
+        g.font = `800 ${Math.round(Math.min(22, k.w * 0.5))}px system-ui, sans-serif`;
+        g.fillStyle = T.label; g.fillText(v.laptop.label(n), k.x + k.w / 2, base - 2);
+        g.font = f0; base -= 22;
+      }
+      if (v.fingers && f && !(v.laptop && mode === 'auto') && base - top > 10 && k.w > 10) { // finger number in a small disc where the note meets the keys
+        const r = Math.max(6, Math.min(9, k.w * 0.4)), cy = base + 2 - r;
         g.beginPath(); g.arc(k.x + k.w / 2, cy, r, 0, Math.PI * 2);
         g.fillStyle = T.label; g.globalAlpha = n.t > v.time ? 0.9 : 0.5; g.fill(); g.globalAlpha = 1;
-        g.fillStyle = col; g.textBaseline = 'middle'; g.fillText(String(n.f), k.x + k.w / 2, cy + 0.5); g.textBaseline = 'alphabetic';
+        g.fillStyle = col; g.textBaseline = 'middle'; g.fillText(String(f), k.x + k.w / 2, cy + 0.5); g.textBaseline = 'alphabetic';
         base = cy - r - 4;
       }
       if (v.sources && n.src && base - top > 12 && k.w > 10) { // Mix open: which instrument the note came from
@@ -360,7 +370,7 @@ export function draw(g, W, H, v) {
   }
 
   // off-screen note indicators when zoomed in: only for hands you play (or visible hands in Just listen)
-  if (lay.mode && lay.mode !== 'full') {
+  if (lay.mode && lay.mode !== 'full' && !v.laptop) {
     const hasYou = v.hands.R === 'you' || v.hands.L === 'you';
     let offLo = null, offHi = null;
     for (const n of v.score.notes) {
@@ -405,6 +415,7 @@ export function draw(g, W, H, v) {
 export function drawKeys(g, W, H, v) {
   const { lay, keyH } = v;
   const T = v.theme || THEMES.dark;
+  if (v.laptop) return drawLaptop(g, W, H, v, T, WAIT_COLOR);
   const rollH = H - keyH;
   g.fillStyle = T.keyBed || T.bg; // shows between the white keys
   g.fillRect(0, rollH, W, keyH);
@@ -472,8 +483,10 @@ export function drawKeys(g, W, H, v) {
 export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, waitAt = null, opts = {}) {
   const out = { R: null, L: null };
   if (!score?.notes?.length || !lay?.keys) return out;
-  const loop = opts.loop || null;
-  const keyX = (p) => { const k = lay.keys.get(p); return k ? { x: k.x + k.w / 2, black: k.black } : null; };
+  const loop = opts.loop || null, F = opts.finger || ((n) => n.f);
+  // opts.rest(hand, x): where a finger with no note of its own rests, near x
+  // opts.keyOf(note): its key's place when it isn't a piano key (laptop keys)
+  const keyX = (n) => { const k = opts.keyOf ? opts.keyOf(n) : lay.keys.get(n.p); return k ? { x: k.x + k.w / 2, black: k.black } : null; };
 
   for (const h of ['R', 'L']) {
     const show = opts.previewHands ? opts.previewHands.includes(h) : hands[h] === 'you';
@@ -482,7 +495,7 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
     if (waitAt != null) {
       for (const n of score.notes) {
         if (n.t > waitAt + 0.035) break;
-        if (n.hand === h && !n.hit && Math.abs(n.t - waitAt) <= 0.035 && n.f >= 1 && n.f <= 5) focus.push(n);
+        if (n.hand === h && !n.hit && Math.abs(n.t - waitAt) <= 0.035 && F(n) >= 1 && F(n) <= 5) focus.push(n);
       }
       waiting = focus.length > 0;
     }
@@ -492,7 +505,7 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
       let t0 = null;
       for (const n of score.notes) {
         if (n.t > hiT) break;
-        if (n.hand !== h || n.t < loT || n.hit || !(n.f >= 1 && n.f <= 5)) continue;
+        if (n.hand !== h || n.t < loT || n.hit || !(F(n) >= 1 && F(n) <= 5)) continue;
         if (t0 == null) t0 = n.t;
         if (n.t - t0 <= 0.04) focus.push(n);
         else break;
@@ -504,7 +517,7 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
       let t0 = null;
       for (const n of score.notes) {
         if (loop && n.t > loop.b + 0.05) break;
-        if (n.hand !== h || n.t < a || !(n.f >= 1 && n.f <= 5)) continue;
+        if (n.hand !== h || n.t < a || !(F(n) >= 1 && F(n) <= 5)) continue;
         if (t0 == null) t0 = n.t;
         if (n.t - t0 <= 0.04) focus.push(n);
         else break;
@@ -515,8 +528,8 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
     const dir = h === 'R' ? 1 : -1; // right hand: 1..5 goes left->right; left hand: 1..5 goes right->left
     const anchors = new Map();
     for (const n of focus) {
-      const k = keyX(n.p);
-      if (k) anchors.set(n.f, { f: n.f, x: k.x, black: k.black, p: n.p, active: true, waiting });
+      const k = keyX(n);
+      if (k) anchors.set(F(n), { f: F(n), x: k.x, black: k.black, p: n.p, active: true, waiting });
     }
     if (!anchors.size) continue;
 
@@ -524,19 +537,19 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
     const t0 = focus[0].t;
     for (const n of score.notes) {
       if (n.t > t0 + 1.6) break;
-      if (n.hand !== h || n.t <= t0 + 0.035 || !(n.f >= 1 && n.f <= 5) || anchors.has(n.f)) continue;
+      if (n.hand !== h || n.t <= t0 + 0.035 || !(F(n) >= 1 && F(n) <= 5) || anchors.has(F(n))) continue;
       if (loop && n.t > loop.b + 0.05) break;
-      const k = keyX(n.p);
+      const k = keyX(n);
       if (!k) continue;
       // Keep anatomical order & comfortable span relative to already anchored fingers
       let fits = true;
       for (const [af, a] of anchors) {
-        const df = n.f - af;
+        const df = F(n) - af;
         const dx = (k.x - a.x) * dir;
         if (df * dx <= 0) { fits = false; break; }
         if (Math.abs(dx) > Math.abs(df) * lay.ww * 2.4 + lay.ww * 0.5) { fits = false; break; }
       }
-      if (fits) anchors.set(n.f, { f: n.f, x: k.x, black: k.black, p: n.p, active: false, waiting: false });
+      if (fits) anchors.set(F(n), { f: F(n), x: k.x, black: k.black, p: n.p, active: false, waiting: false });
       if (anchors.size === 5) break;
     }
 
@@ -552,6 +565,7 @@ export function handPosture(score, time, lay, hands = { R: 'you', L: 'auto' }, w
       if (prev && next) x = prev.x + ((f - prev.f) / (next.f - prev.f)) * (next.x - prev.x);
       else if (prev) x = prev.x + (f - prev.f) * step * dir;
       else x = next.x + (f - next.f) * step * dir;
+      if (opts.rest) x = opts.rest(h, x);
       fingers.push({ f, x, black: false, p: null, active: false, waiting: false });
     }
     const palmX = fingers[1].x * 0.25 + fingers[2].x * 0.5 + fingers[3].x * 0.25;
