@@ -47,7 +47,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2027.01.01-3';
+export const PLAYER_VERSION = '2027.01.01-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -4089,3 +4089,61 @@ requestAnimationFrame(frame);
 window.__player = { get engine() { return engine; }, get backing() { return backing; }, get mic() { return mic; }, openFile, show, loopEdges, startTour,
   setBacking: (tracks) => backing.set(tracks), openChords: (text) => openChordDialog(text), openUG, setSheet, setCaptions,
   press: (p, vel = 0.7) => { keyDown(p, vel); keyUp(p); }, down: (p, vel = 0.7) => keyDown(p, vel), up: (p) => keyUp(p) }; // press: play a key as if from a keyboard (tests, automation)
+// The controls for a page that shows the player somewhere else (quest.html puts the notes on a panel in VR, where the
+// toolbar and the menus can't be seen).
+const HANDS_ORDER = ['right', 'left', 'both', 'listen'];
+window.__player.remote = {
+  /** Call it in the click that enters VR: sound needs a click, and nothing may cover the notes. */
+  enter() {
+    backing.unlock(); piano.start().catch(() => {});
+    if (tourStep >= 0) finishTour({ play: false });
+    if (pageOn) closePage();
+    menu(null); pop('opts', false); for (const k of ['mixer', 'about', 'path', 'webSongs', 'news', 'welcome']) $(k).hidden = true;
+  },
+  resize,
+  togglePlay,
+  pause() { if (engine?.playing) togglePlay(); },
+  /** Back or ahead by s seconds, inside the loop if there is one. */
+  seekBy(s) {
+    if (!engine) return;
+    const l = engine.loop, t = engine.time + s;
+    engine.seek(l ? Math.max(l.a, Math.min(l.b - 0.1, t)) : t);
+    piano.stopAll(); lastSeek = ''; keepSpot(true);
+  },
+  speedBy(d) { setSpeed(+$('speed').value + d); },
+  /** Start of the loop here, then its end, then off: the same three presses as the Loop button. */
+  loop() { $('loop').click(); },
+  /** Learn the part after (1) or before (-1) the one you're in; before the first one is the whole song. */
+  part(d) {
+    if (!engine || !map.length) return false;
+    const at = sel >= 0 ? sel : map.findIndex((s) => engine.time < s.b);
+    const to = sel < 0 ? (d > 0 ? Math.max(0, at) : -1) : at + d;
+    if (to >= map.length) return false;
+    if (to < 0) { if (sel < 0) return false; closeCoach(true); return true; }
+    selectPart(to);
+    engine.seek(map[to].a); piano.stopAll(); lastSeek = '';
+    return true;
+  },
+  hands() { $('hands').value = HANDS_ORDER[(HANDS_ORDER.indexOf($('hands').value) + 1) % HANDS_ORDER.length]; keyPan = 0; handsToRL(); },
+  wait() { $('wait').checked = !$('wait').checked; applyControls(); },
+  state() {
+    const e = engine;
+    if (!e) return null;
+    return {
+      title: e.score.title || '', playing: e.playing, waiting: e.playing && e.waiting, clock: $('clock').textContent,
+      speed: +$('speed').value, hands: YOU_HANDS[$('hands').value], listen: $('hands').value === 'listen', wait: $('wait').checked,
+      loop: e.loop ? 'on' : e._a != null ? 'start' : 'off', part: sel >= 0 && map[sel] ? map[sel].name : '', parts: map.length,
+      lyric: $('lyric').hidden ? '' : $('lyric').querySelector('.lyr-words')?.textContent || '',
+      keyboard: midi.inputs.map((i) => i.name).join(', '), stats: $('stats').textContent, msg: $('msg').textContent,
+    };
+  },
+  /** [{ name, sub, open }]: yours first (the last played on top), then the built-in ones. */
+  async songs() {
+    const mine = await weblib.list().catch(() => []), builtIn = new Set(DEMOS.map((d) => d.title));
+    return [
+      ...mine.filter((s) => !builtIn.has(s.name)).map((s) => ({ name: s.name, sub: s.parts ? 'with the recording' : 'notes only', open: () => openWebSong(s.name) })),
+      ...DEMOS.map((d) => ({ name: d.title, sub: d.subtitle, open: async () => { webOpening++; openDemo(false, d.id, { autoResume: true }); } })),
+    ];
+  },
+  addFiles,
+};
