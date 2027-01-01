@@ -28,7 +28,7 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 - **Practice:** *Wait for me* stops at each of your notes until you play it; speed 25–150%; A–B loop (press **Loop** at the start, again at the end); metronome and a one-bar count-in; bar lines with measure numbers; note names; light or dark theme.
 - **Input:** a USB/Bluetooth MIDI keyboard via Web MIDI (Chrome, Edge, Firefox on desktop/Android; **not Safari or iPad**), tapping the on-screen keys, or the computer keys `A W S E D F T G Y H U J K` for C4–C5.
 - **Learning path and chord numbers:** ⚙︎ > Learning path goes through every key: scale, main chords, the six chords most songs use (1, 4, 5, 2m, 3m, 6m), three ways to play them, the same chord in new places, and reading. Chord names show their number in the key. The practice coach's last step adds about 3 beats a minute after two clean passes in a row.
-- **Laptop keys:** on a computer without a piano, play from the typing position (`docs/player/laptop.js`): fingers on A S D F and J K L ;, thumbs on the space bar. Each finger plays the notes it would play on a piano, one row up for a black key, with letters, finger numbers and shadow hands, and a small piano that shows where the notes really are. Return plays and pauses. **Songs** keeps songs you add (a `.mid`, or a folder with its recordings and tabs) in the browser.
+- **Songs** (top left, web version) keeps songs you add, a `.mid` or a folder with its recordings and tabs, in the browser (`docs/player/weblib.js`).
 - Load a file by URL with `player.html?midi=<url>` (the host must allow CORS).
 - **iPad with a MIDI keyboard:** use the small app in [`ios/`](ios/README.md) (Swift Playgrounds, no Mac needed). It gives the player Web MIDI through CoreMIDI, for USB and Bluetooth keyboards.
 
@@ -76,7 +76,7 @@ headset; a song you open is copied into the headset's browser. WebXR needs https
 **Without a headset:** `http://localhost:8017/quest.html?emulate` runs it in Meta's WebXR emulator (IWER) in Chrome;
 `__quest.device.hands.right.updateGestureButton('tap', 1)` (then `0`) makes a gesture.
 
-The page is `docs/quest.js`; gestures are in `docs/player/microgestures.js` (`tests/microgestures.test.mjs`); it presses
+The page is `docs/quest.js`; gestures are in `docs/player/microgestures.js` (`tests/player-microgestures.test.mjs`); it presses
 the player's controls through `window.__player.remote` in `docs/player/app.js`.
 
 ## Setup (once, on your Mac)

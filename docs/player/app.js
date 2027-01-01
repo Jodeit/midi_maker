@@ -31,7 +31,6 @@ import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
 import { makeDemo, DEMOS } from './demo.js';
-import { mapSong, pressPitches, laptopLayout, laptopHandsAt, codeAt, KEYS as LAPTOP_KEYS, ROLE as LAPTOP_ROLE } from './laptop.js';
 import * as weblib from './weblib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -48,7 +47,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2027.01.01-3';
+export const PLAYER_VERSION = '2027.01.01-4';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -72,36 +71,6 @@ function sheetFor(score) {
   }
   return sheetEng.eng;
 }
-// Laptop keys (You play > Laptop keys, web only): the song laid out on the computer's keyboard (laptop.js)
-const lapDown = new Map(); // code held down -> { ps: pitches it plays, r: 'hit' | 'miss' | 'free' }
-let lapFor = null, lapSong = null;
-const laptopOn = () => keyZoom === 'laptop' && !editing;
-/** Which key plays each note, worked out again only when the notes change. */
-function laptopMap() {
-  if (lapFor !== engine.score.notes) { lapFor = engine.score.notes; lapSong = mapSong(lapFor); }
-  return lapSong;
-}
-const keyLetter = (n) => LAPTOP_KEYS.get(laptopMap().keyOf.get(n))?.label || '';
-const keyFinger = (n) => laptopMap().slot.get(n)?.f;
-function laptopPress(code) {
-  if (!engine || lapDown.has(code)) return;
-  piano.start();
-  const hits = pressPitches(laptopMap(), code, engine);
-  if (!hits.length) return;
-  let r = 'miss';
-  for (const { p, v } of hits) { keyDown(p, v); if (pressed.get(p) !== 'miss') r = pressed.get(p); }
-  lapDown.set(code, { ps: hits.map((x) => x.p), r });
-}
-function laptopRelease(code) {
-  const k = lapDown.get(code);
-  if (!k) return;
-  lapDown.delete(code);
-  // The space bar is both thumbs: one press can hold both their notes.
-  // Like the mic, a key let go doesn't take its chord note back: many laptops can't register a whole
-  // chord of keys held at once, so a chord may be rolled
-  for (const p of k.ps) keyUp(p, true);
-}
-addEventListener('blur', () => { for (const c of [...lapDown.keys()]) laptopRelease(c); });
 const pressed = new Map(); // pitch -> 'hit' | 'miss' | 'free'
 const pressedHand = new Map(); // pitch -> 'R' | 'L': the staff a pressed key is drawn on
 const say = (t, err) => { $('msg').textContent = t || ''; $('msg').className = err ? 'err' : ''; };
@@ -482,7 +451,6 @@ function startEdit() {
   if (keyShift) toast(`Editing in the song's own key (${songKey?.name || 'original'}). It moves back when you're done.`);
   else if (cut) toast('The whole song shows while you edit; the measures you cut are marked.');
   editUI();
-  if (keyZoom === 'laptop') updateKeyLayout(); // notes are edited over a piano
   keyBarUI();
 }
 function endEdit(keep) {
@@ -492,7 +460,6 @@ function endEdit(keep) {
   editing = null;
   if (keyShift || loadCuts().length || engine.score.cuts) refresh(compose());
   editUI();
-  if (keyZoom === 'laptop') updateKeyLayout();
   keyBarUI();
   const cut = loadCuts().reduce((n, c) => n + c.b - c.a, 0);
   toast(!keep ? 'Changes undone.'
@@ -852,14 +819,7 @@ function youUI() {
 for (const b of $('youHands').children) b.onclick = () => { $('hands').value = b.dataset.v; keyPan = 0; handsToRL(); };
 for (const b of $('youMode').children) b.onclick = () => { $('wait').checked = b.dataset.v === 'wait'; applyControls(); };
 for (const b of $('youOther').querySelectorAll('button')) b.onclick = () => { $('other').value = b.dataset.v; handsToRL(); };
-for (const b of $('youZoomSeg').children) b.onclick = () => setKeyZoom(b.dataset.v);
-function setKeyZoom(v) {
-  for (const c of [...lapDown.keys()]) laptopRelease(c);
-  if (v === 'laptop' && keyZoom !== 'laptop') $('fingers').checked = $('handGuide').checked = true; // what it's for (each has its own switch in the gear)
-  $('keyZoom').value = v; keyPan = 0;
-  applyControls();
-  $('laptopBtn').classList.toggle('on', v === 'laptop');
-}
+for (const b of $('youZoomSeg').children) b.onclick = () => { $('keyZoom').value = b.dataset.v; keyPan = 0; applyControls(); };
 /** Swap the notes in place (part or Simplify changed): same song, same spot, backing keeps playing. */
 function refresh(score) {
   if (!engine) return present(score);
@@ -974,7 +934,7 @@ function openDemo(startChunk = false, id = 'prelude', opts = {}) {
   let savedZoom = null;
   try { savedZoom = JSON.parse(localStorage['player.settings'] || '{}').keyZoom; } catch {}
   if (startChunk || !savedZoom) {
-    if (keyZoom !== 'laptop') $('keyZoom').value = keyZoom = 'focus';
+    $('keyZoom').value = keyZoom = 'focus';
     keyPan = 0;
   }
   if (startChunk) {
@@ -1019,16 +979,6 @@ const TOUR_STEPS = [
     showJump: false,
   },
 ];
-// the same tour on a laptop's keyboard
-const TOUR_LAPTOP = [
-  { body: 'No piano needed: rest your hands as if to type, fingers on A S D F and J K L ;, thumbs on the space bar. Each finger keeps its own key and plays the notes it would play on a piano. For a black key, the same finger goes one row up.' },
-  { title: 'Follow the teal bars down to your keys',
-    body: 'Each bar falls to the key that plays it, with its letter on it. Press the key as its bar meets the glowing line. Keys plays Bach’s gentle left hand underneath automatically.',
-    hint: 'Look at the first 3 teal bars: one finger each, left to right.' },
-  { title: 'Put your hand where the shadow hand is',
-    body: 'The see-through hand shows which finger goes on which key (1 = thumb, 5 = little finger). With Wait for me on, the music waits for every note, so take your time.',
-    hint: 'Press the glowing amber key now, with your thumb!' },
-];
 let tourSavedCount = null;
 function startTour() {
   pop('opts', false);
@@ -1037,7 +987,7 @@ function startTour() {
   currentDemoId = 'prelude';
   // Warm, uncluttered setup for a first-time user: Falling notes + zoomed Right hand + Finger numbers + Hand shadow
   $('view').value = 'falling';
-  if (keyZoom !== 'laptop') $('keyZoom').value = keyZoom = 'focus';
+  $('keyZoom').value = keyZoom = 'focus';
   $('hands').value = 'right';
   $('other').value = 'auto';
   $('wait').checked = true;
@@ -1059,7 +1009,7 @@ function startTour() {
 }
 async function renderTour() {
   if (tourStep < 0 || tourStep >= TOUR_STEPS.length) { $('welcome').hidden = true; return; }
-  const st = { ...TOUR_STEPS[tourStep], ...(keyZoom === 'laptop' ? TOUR_LAPTOP[tourStep] : null) };
+  const st = TOUR_STEPS[tourStep];
   $('welcome').hidden = false;
   $('tourEyebrow').textContent = st.eyebrow;
   $('tourTitle').textContent = st.title;
@@ -1870,27 +1820,11 @@ try {
   localStorage['player.viewBoth'] = '1';
   if (s.hideHead === false) $('hideHead').checked = false;
   if (s.rhythm) $('rhythm').value = s.rhythm;
-  if (s.keyZoom) $('keyZoom').value = keyZoom = s.keyZoom;
+  if (s.keyZoom && s.keyZoom !== 'laptop') $('keyZoom').value = keyZoom = s.keyZoom;
   if (s.realKeyPx >= 60 && s.realKeyPx <= 160) realKeyPx = s.realKeyPx;
   if (s.realAnchor >= 21 && s.realAnchor <= 108) realAnchor = s.realAnchor;
   if (typeof s.realFollow === 'boolean') realFollow = s.realFollow;
 } catch {}
-// Laptop keys are for the web version on a computer, and what it starts with there (a MIDI keyboard or the
-// on-screen piano is a tap away: the Laptop keys button, or You play > Keyboard)
-if (window.__nativeMIDI) {
-  $('keyZoom').querySelector('[value=laptop]').remove(); $('youZoomSeg').querySelector('[data-v=laptop]').remove();
-  if (keyZoom === 'laptop') $('keyZoom').value = keyZoom = 'full';
-} else if (matchMedia('(hover:hover) and (pointer:fine)').matches) {
-  $('laptopBtn').hidden = false;
-  if (!localStorage['player.laptopSeen']) {
-    storeSet('player.laptopSeen', '1');
-    $('keyZoom').value = keyZoom = 'laptop';
-    $('fingers').checked = $('handGuide').checked = true;
-    $('view').value = 'falling';
-  }
-  $('laptopBtn').classList.toggle('on', keyZoom === 'laptop');
-}
-$('laptopBtn').onclick = () => setKeyZoom(keyZoom === 'laptop' ? 'full' : 'laptop');
 $('keyWidthSlider').value = String(realKeyPx);
 $('keyFollowChk').checked = realFollow;
 // Speed: − / + in 5% steps (a slider was too fiddly by finger); tap the number for 100%
@@ -1901,9 +1835,9 @@ $('speedOut').onclick = () => setSpeed(100);
 // no iOS long-press menu on the notes
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('selectstart', (e) => { if (!e.target.closest?.('textarea,input')) e.preventDefault(); });
-for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'srcColors', 'lyricsOn', 'view', 'hideHead']) $(id).oninput = applyControls;
+for (const id of ['rh', 'lh', 'speed', 'wait', 'zoom', 'labels', 'metro', 'count', 'theme', 'backVol', 'fingers', 'handGuide', 'nowOn', 'mapOn', 'keyDots', 'chordNums', 'srcColors', 'lyricsOn', 'view', 'keyZoom', 'hideHead']) $(id).oninput = applyControls;
 $('view').onchange = applyControls;
-$('keyZoom').onchange = () => setKeyZoom($('keyZoom').value);
+$('keyZoom').onchange = () => { keyPan = 0; applyControls(); };
 $('rhythm').onchange = applyControls;
 
 // Hands (which hand you play) + Other hand (the computer plays it, or it's hidden) set the per-hand rh / lh values.
@@ -2511,21 +2445,13 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.target.tagName === 'TEXTAREA' || $('chordDlg').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return; // the browser's own shortcuts
-  if (laptopOn() && !pageOn) { // the letters are piano keys
-    // the space bar is the thumbs while the music runs, and starts it when it doesn't; Return does both
-    const panel = e.target.closest?.('.pop,#welcome,#onramp,#news,#opts');
-    if (e.code === 'Space' && e.repeat) { e.preventDefault(); return; }
-    if (e.code === 'Enter' && !panel) { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
-    if (LAPTOP_ROLE.has(e.code) && (e.code !== 'Space' || engine?.playing)) { e.preventDefault(); if (!e.repeat) laptopPress(e.code); return; }
-    if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); setSpeed(+$('speed').value + (e.code === 'ArrowUp' ? 5 : -5)); return; }
-  }
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.code === 'ArrowLeft') engine?.seek(engine.time - 5);
   else if (e.code === 'ArrowRight') engine?.seek(engine.time + 5);
   else if (e.code === 'KeyL') $('loop').click();
   else if (QWERTY[e.key] != null && !e.repeat) { piano.start(); keyDown(QWERTY[e.key] + octave, 0.7); }
 });
-addEventListener('keyup', (e) => { if (lapDown.has(e.code)) { laptopRelease(e.code); return; } if (QWERTY[e.key] != null) keyUp(QWERTY[e.key] + octave); });
+addEventListener('keyup', (e) => { if (QWERTY[e.key] != null) keyUp(QWERTY[e.key] + octave); });
 // computer-keyboard fallback: one octave from C4 on the home row
 const QWERTY = { a: 0, w: 1, s: 2, e: 3, d: 4, f: 5, t: 6, g: 7, y: 8, h: 9, u: 10, j: 11, k: 12 };
 let octave = 60;
@@ -2778,11 +2704,6 @@ canvas.addEventListener('pointerdown', (e) => {
       return;
     }
   }
-  if (lay?.mode === 'laptop' && e.offsetY >= H - keyH) { // a click on a laptop key plays it
-    const code = codeAt(lay, e.offsetX, e.offsetY);
-    if (code) { canvas.setPointerCapture(e.pointerId); laptopPress(code); touches.set(e.pointerId, code); }
-    return;
-  }
   const p = keyAt(lay, keyH, H, e.offsetX, e.offsetY);
   if (p == null) {
     if (!engine || drag) return;
@@ -2833,7 +2754,7 @@ const lift = (e) => {
     drag = null;
     return;
   }
-  const p = touches.get(e.pointerId); if (p != null) { if (typeof p === 'string') laptopRelease(p); else keyUp(p); touches.delete(e.pointerId); }
+  const p = touches.get(e.pointerId); if (p != null) { keyUp(p); touches.delete(e.pointerId); }
 };
 canvas.addEventListener('pointerup', lift);
 canvas.addEventListener('pointercancel', lift);
@@ -3195,7 +3116,7 @@ function learnFrame() {
   if (nowOn && !sheetView) { // (sheet music is for reading the notes yourself)
     const h = engine.hands, mine = h.R === 'you' || h.L === 'you';
     const show = mine ? { R: h.R === 'you' ? 'you' : 'hide', L: h.L === 'you' ? 'you' : 'hide' } : h;
-    const nn = laptopOn() ? {} : nextNotes(engine.score.notes, engine.time, show, { flats: keyInfo ? keyInfo.flats : true, fingers });
+    const nn = nextNotes(engine.score.notes, engine.time, show, { flats: keyInfo ? keyInfo.flats : true, fingers });
     if (nn.R) html += `<span class="rh"><small>Right</small>${nn.R}</span>`;
     if (nn.L) html += `<span class="lh"><small>Left</small>${nn.L}</span>`;
   }
@@ -3980,10 +3901,7 @@ function keyView() {
 function updateKeyLayout() {
   if (!engine || !W || !H) return;
   const sc = engine.score;
-  if (laptopOn()) {
-    keyH = Math.round(Math.max(170, Math.min(H * (bothView ? 0.45 : 0.52), W * 0.32, 430)));
-    lay = laptopLayout(W, H, keyH);
-  } else if (keyZoom === 'focus') {
+  if (keyZoom === 'focus') {
     const r = focusRange(sc, engine.hands, engine.loop);
     lay = layout(r.lo, r.hi, W, { mode: 'focus', pan: keyPan });
     const frac = bothView ? 0.34 : sheetView ? 0.40 : 0.46;
@@ -4004,7 +3922,7 @@ function updateKeyLayout() {
 }
 function keyBarUI() {
   const bar = $('keyBar');
-  const show = keyZoom !== 'full' && keyZoom !== 'laptop' && !!lay && !pageOn && !editing;
+  const show = keyZoom !== 'full' && !!lay && !pageOn && !editing;
   bar.hidden = !show;
   if (!show) return;
   bar.style.bottom = Math.round(keyH + 8) + 'px';
@@ -4080,7 +3998,7 @@ function smoothHands(target, dt) {
       for (let i = 0; i < t.fingers.length; i++) {
         const pf = prev.fingers[i], tf = t.fingers[i];
         pf.x += (tf.x - pf.x) * alpha;
-        pf.b = (pf.b ?? +pf.black) + (+tf.black - (pf.b ?? +pf.black)) * alpha; pf.black = tf.black; pf.p = tf.p; pf.active = tf.active; pf.waiting = tf.waiting;
+        pf.black = tf.black; pf.p = tf.p; pf.active = tf.active; pf.waiting = tf.waiting;
       }
     }
     out[h] = handAnim[h];
@@ -4101,15 +4019,14 @@ function frame(now) {
     engine.tick(backing.clock(engine, dt));
     backing.follow(engine);
     const waitAt = engine.playing ? engine.waitAt : null;
-    const lap = lay.mode === 'laptop' ? { map: laptopMap(), down: lapDown, label: keyLetter, finger: keyFinger } : null;
     const showHands = (handGuide || tourStep >= 0) && !editing;
     const handPostures = showHands
-      ? smoothHands(lap ? laptopHandsAt(lay, { score: engine.score, time: engine.time, lookahead: 4, waitAt, laptop: lap }, tourStep >= 0 ? ['R'] : ['R', 'L'].filter((h) => engine.hands[h] === 'you')) : handPosture(engine.score, engine.time, lay, engine.hands, waitAt, { loop: engine.loop, previewHands: tourStep >= 0 ? ['R'] : null }), dt)
+      ? smoothHands(handPosture(engine.score, engine.time, lay, engine.hands, waitAt, { loop: engine.loop, previewHands: tourStep >= 0 ? ['R'] : null }), dt)
       : null;
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
       pressed, pressedHand, active: engine.active(), loop: engine.loop, loopEdges, labels, fingers: fingers || tourStep >= 0,
-      laptop: lap, handGuide: showHands, handPostures, sources: !$('mixer').hidden, srcColors, waiting: engine.waiting, theme: THEMES[theme],
+      handGuide: showHands, handPostures, sources: !$('mixer').hidden, srcColors, waiting: engine.waiting, theme: THEMES[theme],
       waitAt, pulse: 0.5 + 0.5 * Math.sin(now / 160),
       sel: editing?.sel, editing: !!editing, ghost: editing?.ghost, selChord: editing?.chord ?? null,
       cutBands: cutBands(), cutMarks: engine.score.cuts?.map((c) => toCut(c.a, engine.score.cuts)), xmap: sheetX,
@@ -4121,9 +4038,9 @@ function frame(now) {
       const sh = sheetH(H), strip = H - keyH - sh;
       if (strip > 1) {
         g.save(); g.translate(0, sh);
-        draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: lap ? waitAt : null });
+        draw(g, W, H - sh, { ...view, lookahead: lookahead * strip / (H - keyH), waitAt: null });
         g.restore();
-      } else drawKeys(g, W, H, { ...view, waitAt: lap ? waitAt : null });
+      } else drawKeys(g, W, H, { ...view, waitAt: null });
       drawStaff(g, W, sh, { ...view, eng: sheetFor(engine.score), zoom: lookahead, top: lyricH(), hits: editing ? sheetHits : null, simplified: +$('simplify').value || 0 });
     } else draw(g, W, H, view);
     if (engine.loop && !editing) { // the loop's drag handles, over the notes (one you hold stays in view at the edge)
@@ -4181,7 +4098,6 @@ window.__player.remote = {
     backing.unlock(); piano.start().catch(() => {});
     if (tourStep >= 0) finishTour({ play: false });
     if (pageOn) closePage();
-    if (keyZoom === 'laptop') setKeyZoom('full'); // there's a piano in front of you, not this computer
     menu(null); pop('opts', false); for (const k of ['mixer', 'about', 'path', 'webSongs', 'news', 'welcome']) $(k).hidden = true;
   },
   resize,
@@ -4231,5 +4147,3 @@ window.__player.remote = {
   },
   addFiles,
 };
-// the laptop keys the song wants now (tests, automation)
-window.__wanted = () => { const e = engine, t = e.waiting ? e.waitAt : e.time; return [...new Set(e.score.notes.filter((n) => e.mine(n) && !n.hit && Math.abs(n.t - t) < 0.05).map((n) => laptopMap().keyOf.get(n)))]; };
