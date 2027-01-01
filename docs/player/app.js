@@ -2547,7 +2547,7 @@ function keyUp(p, fromMic = false) {
   piano.up(p); pressed.delete(p);
   if (!fromMic && engine?.release(p)) chordHint = performance.now();
 }
-let chordHint = 0; // when Wait for me last took back a key let go before its whole chord was down
+let chordHint = -1e9; // when Wait for me last took back a key let go before its whole chord was down
 
 // ---------- Listen with mic: an acoustic piano heard through the iPad's microphone ----------
 // The notes it hears count like a MIDI keyboard's: Wait for me, scoring, the reading drill.
