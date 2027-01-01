@@ -31,7 +31,7 @@ import * as practice from './practice.js';
 import { keepAudioAlive } from './wake.js';
 import { normCuts, cutScore, cutLyrics, toCut, fromCut, cutAt, measures, measureAt, measuresLabel } from './trim.js';
 import { makeDemo, DEMOS } from './demo.js';
-import { mapSong, pressPitches, laptopLayout, column, codeAt, restAt, KEYS as LAPTOP_KEYS, ROLE as LAPTOP_ROLE } from './laptop.js';
+import { mapSong, pressPitches, laptopLayout, laptopHandsAt, codeAt, KEYS as LAPTOP_KEYS, ROLE as LAPTOP_ROLE } from './laptop.js';
 import * as weblib from './weblib.js';
 
 const $ = (id) => document.getElementById(id);
@@ -48,7 +48,7 @@ function maxEnd(list, init = 0) {
   return m;
 }
 // Shown in the header so you can tell an update has arrived. Bump it with every change to the player.
-export const PLAYER_VERSION = '2027.01.01-1';
+export const PLAYER_VERSION = '2027.01.01-2';
 $('ver').textContent = 'v' + PLAYER_VERSION + (window.__appBuild ? ' · app ' + window.__appBuild : '');
 const canvas = $('stage'), g = canvas.getContext('2d');
 const piano = new Piano();
@@ -82,7 +82,7 @@ function laptopMap() {
   return lapSong;
 }
 const keyLetter = (n) => LAPTOP_KEYS.get(laptopMap().keyOf.get(n))?.label || '';
-const keyFinger = (n) => (!n.myF && laptopMap().fingers.get(n)) || n.f;
+const keyFinger = (n) => laptopMap().slot.get(n)?.f;
 function laptopPress(code) {
   if (!engine || lapDown.has(code)) return;
   piano.start();
@@ -96,7 +96,8 @@ function laptopRelease(code) {
   const k = lapDown.get(code);
   if (!k) return;
   lapDown.delete(code);
-  // like the mic, a key let go doesn't take its chord note back: many laptops can't register a whole
+  // The space bar is both thumbs: one press can hold both their notes.
+  // Like the mic, a key let go doesn't take its chord note back: many laptops can't register a whole
   // chord of keys held at once, so a chord may be rolled
   for (const p of k.ps) keyUp(p, true);
 }
@@ -1020,7 +1021,7 @@ const TOUR_STEPS = [
 ];
 // the same tour on a laptop's keyboard
 const TOUR_LAPTOP = [
-  { body: 'No piano needed: your laptop’s keyboard is the piano. Your right hand plays the top letter row, your left hand the bottom one, and the black keys are in the row above each, so your fingers move as they would on a piano.' },
+  { body: 'No piano needed: rest your hands as if to type, fingers on A S D F and J K L ;, thumbs on the space bar. Each finger keeps its own key and plays the notes it would play on a piano. For a black key, the same finger goes one row up.' },
   { title: 'Follow the teal bars down to your keys',
     body: 'Each bar falls to the key that plays it, with its letter on it. Press the key as its bar meets the glowing line. Keys plays Bach’s gentle left hand underneath automatically.',
     hint: 'Look at the first 3 teal bars: one finger each, left to right.' },
@@ -2510,8 +2511,12 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.target.tagName === 'TEXTAREA' || $('chordDlg').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return; // the browser's own shortcuts
-  if (laptopOn() && !pageOn) { // every letter is a piano key
-    if (LAPTOP_ROLE.has(e.code)) { e.preventDefault(); if (!e.repeat) laptopPress(e.code); return; }
+  if (laptopOn() && !pageOn) { // the letters are piano keys
+    // the space bar is the thumbs while the music runs, and starts it when it doesn't; Return does both
+    const panel = e.target.closest?.('.pop,#welcome,#onramp,#news,#opts');
+    if (e.code === 'Space' && e.repeat) { e.preventDefault(); return; }
+    if (e.code === 'Enter' && !panel) { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
+    if (LAPTOP_ROLE.has(e.code) && (e.code !== 'Space' || engine?.playing)) { e.preventDefault(); if (!e.repeat) laptopPress(e.code); return; }
     if (e.code === 'ArrowUp' || e.code === 'ArrowDown') { e.preventDefault(); setSpeed(+$('speed').value + (e.code === 'ArrowUp' ? 5 : -5)); return; }
   }
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
@@ -3976,7 +3981,7 @@ function updateKeyLayout() {
   if (!engine || !W || !H) return;
   const sc = engine.score;
   if (laptopOn()) {
-    keyH = Math.round(Math.max(150, Math.min(H * (bothView ? 0.42 : 0.5), W * 0.3, 400)));
+    keyH = Math.round(Math.max(170, Math.min(H * (bothView ? 0.45 : 0.52), W * 0.32, 430)));
     lay = laptopLayout(W, H, keyH);
   } else if (keyZoom === 'focus') {
     const r = focusRange(sc, engine.hands, engine.loop);
@@ -4099,7 +4104,7 @@ function frame(now) {
     const lap = lay.mode === 'laptop' ? { map: laptopMap(), down: lapDown, label: keyLetter, finger: keyFinger } : null;
     const showHands = (handGuide || tourStep >= 0) && !editing;
     const handPostures = showHands
-      ? smoothHands(handPosture(engine.score, engine.time, lay, engine.hands, waitAt, { keyOf: lap && ((n) => column(lay, lap.map, n)), finger: lap && keyFinger, rest: lap && ((h, x) => restAt(lay, h, x)), loop: engine.loop, previewHands: tourStep >= 0 ? ['R'] : null }), dt)
+      ? smoothHands(lap ? laptopHandsAt(lay, { score: engine.score, time: engine.time, lookahead: 4, waitAt, laptop: lap }, tourStep >= 0 ? ['R'] : ['R', 'L'].filter((h) => engine.hands[h] === 'you')) : handPosture(engine.score, engine.time, lay, engine.hands, waitAt, { loop: engine.loop, previewHands: tourStep >= 0 ? ['R'] : null }), dt)
       : null;
     const view = {
       score: engine.score, time: engine.time, lookahead, lay, keyH, hands: engine.hands,
