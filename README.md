@@ -36,20 +36,28 @@ Engine tests: `node tests/player-engine.test.mjs`.
 
 ## Quest (WebXR + thumb microgestures)
 
-`docs/quest.html` puts the practice player's falling-notes canvas on a panel in
-front of you in the Quest Browser (passthrough where `immersive-ar` is
-available) and wires Meta's thumb microgestures — thumb tap/swipe on the side
-of your curled index finger, exposed by Quest Browser as buttons 5–9 on each
-hand's emulated gamepad — to the player:
+`docs/quest.html` shows the practice player's notes on a panel in front of you in the Quest Browser, with your room and
+your piano around it. You run it with Meta's thumb microgestures: your thumb on the side of your index finger.
 
-- **tap** play/pause · **swipe left/right** seek ∓5s · **swipe forward/back** speed ±5%
+| | Right hand | Left hand |
+| --- | --- | --- |
+| tap | play / pause | loop: start, end, off |
+| swipe left / right | 5 s back / ahead | part before / after |
+| swipe forward / back | speed +5% / -5% | which hand you play / songs |
 
-Open the GitHub Pages URL + `/quest.html` in Quest Browser, load a song in the
-embedded player, then **Enter VR**. No native build or sideloading: the mapping
-lives in `docs/player/microgestures.js` (unit-tested in
-`tests/microgestures.test.mjs`). Still to verify on a real headset: panel
-placement/size, gesture feel while hands are on a real piano, and whether
-passthrough keeps the physical keyboard readable under the panel.
+While the music is paused you can also point and pinch: the buttons above the notes (songs, loop, hands, wait for me,
+size, recenter, exit), or the panel itself to move it. Holding the Meta button brings the panel back in front of you. With
+a MIDI keyboard, gestures don't count for 0.7 s after a key press, so a thumb passing under isn't taken for one.
+
+**From this Mac:** plug in the Quest and double-click `serve-quest.command`. It serves the player over adb
+(`quest/serve.py`, port 8017, only reachable from this Mac) and lists the songs in `../keys-web-songs/Songs` in the
+headset; a song you open is copied into the headset's browser. WebXR needs https or localhost, which this is.
+
+**Without a headset:** `http://localhost:8017/quest.html?emulate` runs it in Meta's WebXR emulator (IWER) in Chrome;
+`__quest.device.hands.right.updateGestureButton('tap', 1)` (then `0`) makes a gesture.
+
+The page is `docs/quest.js`; gestures are in `docs/player/microgestures.js` (`tests/microgestures.test.mjs`); it presses
+the player's controls through `window.__player.remote` in `docs/player/app.js`.
 
 ## Setup (once, on your Mac)
 
