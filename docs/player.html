@@ -423,7 +423,6 @@
  .wsong b,.wsong span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
  .wsong b{font-weight:600}.wsong span{color:var(--dim);font-size:12.5px}
  .wsong .wdel{color:var(--dim)}
- #laptopBtn{font-weight:600;white-space:nowrap}#laptopBtn.on{background:color-mix(in srgb,var(--accent) 20%,var(--btn));border-color:var(--accent);color:var(--accent)}
  #about{left:10px;right:auto;width:min(440px,calc(100% - 20px))}
  #about p{margin:0 0 8px;color:var(--text)}
  #about p b{color:var(--accent);font-weight:600}
@@ -527,7 +526,6 @@
   <button id="verBtn" type="button" class="chip menu" aria-haspopup="true" title="Version: the full song, or an easier one (fewer notes, or chords first)"><small>Version</small><span id="verVal">Full song</span></button>
   <button id="youBtn" type="button" class="chip menu" aria-haspopup="true" title="Which hands you play, and whether the music waits for you"><small>You play</small><span id="youVal">Right hand · Wait for me</span></button>
   <select id="hands" hidden><option value="right">Right hand</option><option value="left">Left hand</option><option value="both">Both hands</option><option value="listen">Just listen</option></select>
-  <button id="laptopBtn" type="button" class="withtxt" hidden title="Play on this computer's keyboard: hands where you type, each finger plays what it would on a piano, thumbs on the space bar">⌨ Laptop keys</button>
   <span class="step" title="Playback speed: tap − or +, tap the number for 100%"><button id="slower" type="button" aria-label="Slower">−</button><button id="speedOut" type="button" class="chip" title="Back to 100%"><small>Speed</small><span id="speedVal">100%</span></button><button id="faster" type="button" aria-label="Faster">+</button>
     <input id="speed" type="range" min="25" max="150" step="1" value="100" hidden></span>
   </div>
@@ -745,8 +743,8 @@
       <div class="mseg"><button type="button" data-v="auto">Computer plays it</button><button type="button" data-v="hide">Hidden</button></div>
     </div>
     <div id="youZoom">
-      <div class="mhead sub">Keyboard</div>
-      <div class="mseg" id="youZoomSeg"><button type="button" data-v="full">Full song</button><button type="button" data-v="focus">Focus hand</button><button type="button" data-v="real">Real size</button><button type="button" data-v="laptop" title="Play on this computer's keyboard">Laptop</button></div>
+      <div class="mhead sub">Keyboard zoom</div>
+      <div class="mseg" id="youZoomSeg"><button type="button" data-v="full">Full song</button><button type="button" data-v="focus">Focus hand</button><button type="button" data-v="real">Real size</button></div>
     </div>
     <input id="wait" type="checkbox" checked hidden>
     <select id="other" hidden><option value="auto">Computer plays it</option><option value="hide">Hidden</option></select>
@@ -790,7 +788,7 @@
     <section>
       <h3>Screen</h3>
       <label title="Falling notes, sheet music (treble and bass clef) that scrolls past a play line, to practise reading, or both: sheet music on top, falling notes under it">View <select id="view"><option value="both">Both</option><option value="falling">Falling notes</option><option value="sheet">Sheet music</option></select></label>
-      <label title="Zoom the on-screen keyboard: Full song shows the whole range, Focus hand zooms into your active hand and section for bigger touchscreen keys, Real key size matches actual physical piano key width for lining up over a MIDI keyboard">Keyboard zoom <select id="keyZoom"><option value="full">Full song</option><option value="laptop">Laptop keys</option><option value="focus">Focus hand &amp; section</option><option value="real">Real key size (MIDI)</option></select></label>
+      <label title="Zoom the on-screen keyboard: Full song shows the whole range, Focus hand zooms into your active hand and section for bigger touchscreen keys, Real key size matches actual physical piano key width for lining up over a MIDI keyboard">Keyboard zoom <select id="keyZoom"><option value="full">Full song</option><option value="focus">Focus hand &amp; section</option><option value="real">Real key size (MIDI)</option></select></label>
       <label id="rhythmRow" hidden title="Easier to read: notes placed on the nearest eighth, no sixteenths or triplets. Exact: sixteenths and triplets, closer to how it was played">Rhythm <select id="rhythm"><option value="easy">Easier to read</option><option value="exact">Exact</option></select></label>
       <label class="slide" title="How far ahead you see the notes coming"><span>Note speed</span><input id="zoom" type="range" min="1.5" max="8" step="0.5" value="3" style="direction:rtl"></label>
       <label><input id="labels" type="checkbox"> Note names</label>
