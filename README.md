@@ -34,6 +34,26 @@ The page (`docs/`) is static and hosted on GitHub Pages. The heavy work runs in 
 
 Engine tests: `node tests/player-engine.test.mjs`.
 
+## Quest app (your real piano, notes falling onto its keys)
+
+`quest/android` is a native Quest app (Kotlin, Meta Spatial SDK 0.15). You see your room and your piano; the notes fall down
+a slope onto the real keys, a key lights up while it is its turn, and yellow means the song waits for it. The web player
+runs on a panel above the piano and keeps the time, the sound and the songs; the app feeds it the piano's MIDI
+(`app/src/main/assets/bridge.js`) and draws the notes itself (`NoteField.kt`).
+
+**Install:** plug in the Quest and run `quest/install-apk.command`. It tests, builds, installs, and copies the songs
+in `../keys-web-songs/Songs` (only song files). The app is in the library under Unknown sources.
+
+**Line up:** put one index fingertip on the lowest key and the other on the highest, at the back of the keys, and hold still
+for a second and a half. "Line up keys" does it again. With MIDI, the keys you press then correct small sideways errors.
+
+**Piano:** USB works by itself in the Quest's port; "Bluetooth piano" looks for one. Thumb gestures are the same as below,
+and are ignored for 0.7 s after a key is pressed.
+
+**Without wearing it** (debug build): `adb shell am start -n com.jodeit.keysquest/.KeysActivity --ez test true --es place ahead`
+puts a piano in front of the headset, `--es act toggle-play` plays, and `--es midi 144,60,90` presses a key on a pretend MIDI
+piano (`src/debug`). More in `KeysActivity.kt`. `adb logcat -s Keys` is its log.
+
 ## Quest (WebXR + thumb microgestures)
 
 `docs/quest.html` shows the practice player's notes on a panel in front of you in the Quest Browser, with your room and
